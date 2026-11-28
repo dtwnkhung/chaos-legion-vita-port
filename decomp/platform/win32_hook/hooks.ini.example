@@ -1,0 +1,14 @@
+[settings]
+log_path=..\chaos_legion_vita\analysis\decomp_verify\verify.log
+default_mode=1
+
+[hooks]
+; Modes: 0 = original, 1 = replace with decomp, verify = A/B compare orig vs decomp
+0x00401000=verify
+0x00578c50=verify
+0x00576c90=verify
+0x004028a0=verify
+0x00402dd0=verify
+0x004012a0=verify
+0x00401350=verify
+0x004ddbb0=verify

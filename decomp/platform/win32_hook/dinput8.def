@@ -1,0 +1,4 @@
+LIBRARY dinput8
+EXPORTS
+  DirectInput8Create@20=CL_DirectInput8Create@20
+  DirectInput8Create=CL_DirectInput8Create@20
