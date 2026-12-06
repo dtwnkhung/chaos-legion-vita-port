@@ -25429,13 +25429,15 @@ extern "C" uint32_t CL_CDECL CL_Fx_DrawTileMaskGrid64(
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Vfs_ShutdownAll(void) {
+  extern void CL_CDECL CL_VfsPool_FreeRaw(void* ptr);
   CL_VfsAux_Reset();
   CL_Unk004f6ba0();
   auto* pool = CL_GLOBAL_PTR(cl_globals::CLVfsPoolNode, g_VfsNodePool, 0x00a69530);
   const size_t count = (0x00a73170U - 0x00a69530U) / 8U;
   for (size_t i = 0U; i < count; ++i) {
     if (pool[i].buf != 0U) {
-      std::free(reinterpret_cast<void*>(pool[i].buf));
+      CL_VfsPool_FreeRaw(reinterpret_cast<void*>(pool[i].buf));
+      pool[i].buf = 0U;
     }
   }
   CL_VfsSlot_ResetAll();

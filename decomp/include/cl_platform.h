@@ -101,6 +101,8 @@ void     cl_plat_post_close(uint32_t hwnd);
 
 #if defined(CL_VITA)
 void     cl_plat_trainer_open(void);
+bool     cl_plat_diag_enabled(void);
+void     cl_plat_diag_log(const char* fmt, ...);
 #endif
 
 } // namespace cl_decomp

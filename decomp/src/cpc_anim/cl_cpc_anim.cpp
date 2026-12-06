@@ -2272,60 +2272,16 @@ extern "C" uint32_t* CL_CDECL CL_MemTrack_FindFreeSlot(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void* CL_CDECL CL_Mem_AllocZeroTracked(uint32_t size, int32_t bucket) {
-  if (size == 0U) return nullptr; // 0x004ef545..0x004ef54c
-  if (CL_PORT_GUARD(bucket < 0 || bucket >= 4, "tracked allocation bucket outside port storage")) return nullptr;
-  // 0x004ef564/0x004ef56b: original explicitly zeroes every allocated byte.
-  void* mem = calloc(1U, size);
-#ifdef CL_HOST_TEST
-  extern void CL_CDECL CL_VfsPool_TrackHostAlloc(void* ptr, uint32_t size, int32_t bucket);
-  CL_VfsPool_TrackHostAlloc(mem, size, bucket);
-#endif
-  auto* slot = reinterpret_cast<cl_globals::CLVfsPoolNode*>(CL_MemTrack_FindFreeSlot());
-  if (slot) {
-    uintptr_t* heads = CL_GLOBAL_PTR(uintptr_t, g_VfsListHeads, 0x00a69520);
-    slot->buf = reinterpret_cast<uintptr_t>(mem);
-    slot->next = heads[bucket];
-    heads[bucket] = reinterpret_cast<uintptr_t>(slot);
-  }
-  return mem;
+  extern void* CL_CDECL CL_VfsPool_Alloc(uint32_t size, int32_t list_idx);
+  return CL_VfsPool_Alloc(size, bucket);
 }
 
 // 0x004ef5b0 FUN_004ef5b0 (CL_Mem_FreeTracked)
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Mem_FreeTracked(void* ptr, int32_t bucket) {
-  if (!ptr || bucket < 0 || bucket >= 4) return; // 0x4ef5b5: test %esi,%esi; je 0x4ef628
-  const uintptr_t target = reinterpret_cast<uintptr_t>(ptr);
-#ifdef CL_HOST_TEST
-  extern void CL_CDECL CL_VfsPool_TrackHostFree(void* ptr, int32_t bucket);
-  CL_VfsPool_TrackHostFree(ptr, bucket);
-#endif
-  free(ptr);
-  uintptr_t* heads = CL_GLOBAL_PTR(uintptr_t, g_VfsListHeads, 0x00a69520);
-  auto* prev = reinterpret_cast<cl_globals::CLVfsPoolNode*>(heads[bucket]);
-  if (!prev) return; // 0x4ef5cd: test %edx,%edx; je 0x4ef628
-  auto* next = reinterpret_cast<cl_globals::CLVfsPoolNode*>(prev->next);
-  if (prev->buf == target) {
-    prev->buf = 0U;
-    if (next) {
-      heads[bucket] = reinterpret_cast<uintptr_t>(next);
-    }
-    prev->next = 0U;
-    return;
-  }
-  while (next && next->buf != target) {
-    auto* nn = reinterpret_cast<cl_globals::CLVfsPoolNode*>(next->next);
-    if (!nn || nn == next) return; // 0x4ef601: test %ecx,%ecx; je 0x4ef628
-    prev = next;
-    next = nn;
-  }
-  if (next && next->buf == target) {
-    next->buf = 0U;
-    if (next->next != 0U) {
-      prev->next = next->next;
-      next->next = 0U;
-    }
-  }
+  extern void CL_CDECL CL_VfsPool_Free(void* ptr, int32_t list_idx);
+  CL_VfsPool_Free(ptr, bucket);
 }
 
 // 0x004ef630 FUN_004ef630 (CL_BoneNode_Alloc)

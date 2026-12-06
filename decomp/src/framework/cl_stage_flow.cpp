@@ -670,6 +670,12 @@ extern "C" void CL_CDECL CL_NowLoading_Init(void) {
         h = 0U;
       }
       h = CL_2DTex_LoadFile(".\\TIM\\pc\\NowLoading.tga", 0U);
+#if defined(CL_VITA)
+      cl_plat_diag_log("NowLoading_Init tex=0x%x saved_loop=%u skip=%u",
+                       static_cast<unsigned>(h),
+                       static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_SavedLoopActive_00693d38, 0x00693d38)),
+                       static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_NowLoadingSkip_00694d90, 0x00694d90)));
+#endif
       CL_GLOBAL_VAR(uint8_t, g_FadeCaptureReq, 0x00694d89) = 1U;
       CL_NowLoading_DrawQuad();
     }
@@ -4789,10 +4795,20 @@ extern "C" void CL_CDECL CL_Combat_ReturnToGameMode00424ec0(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Combat_ExitToGameMode00420f60(void) {
+#if defined(CL_VITA)
+  const uint8_t* mc_d = reinterpret_cast<const uint8_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30));
+  const int16_t* gm_d = reinterpret_cast<const int16_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_GameModeWork, 0x00ad99a0));
+  cl_plat_diag_log("Combat_ExitToGameMode stg=%u gm=(%d,%d,%d)",
+                   static_cast<unsigned>(mc_d[0x10]),
+                   static_cast<int>(gm_d[0]), static_cast<int>(gm_d[1]), static_cast<int>(gm_d[2]));
+#endif
   CL_ActorList_DestroyGroup(0);
   CL_Stage_ClearRenderLists(2);
   CL_Bgm_StopThunk();
   CL_Sound_StopAllChannelsThunk00481880();
+  CL_GLOBAL_VAR(uint32_t, g_D3DRenderPrimitiveReady, 0x005d6344) = 1U;
   CL_Combat_ReturnToGameMode00424ec0();
 }
 
@@ -7298,11 +7314,17 @@ extern "C" uint32_t CL_CDECL CL_Combat_LoadPhaseStep(void) {
     case 2:
       if (restart == 0U) {
         if (CL_Cpc_LoadSlot(static_cast<int16_t>(static_cast<uint16_t>(stage_id) + 0x200U)) == 0U) {
+#if defined(CL_VITA)
+          cl_plat_diag_log("LoadPhase FAIL step=2 Cpc_LoadSlot stg=%u", static_cast<unsigned>(stage_id));
+#endif
           menu_slot_ref<uint16_t>(0x00ad2e1cU) = 10U;
           goto loading_ui;
         }
       }
       if (CL_Stage_BindCamCpc(menu_slot_base(0x00ad54c0U), static_cast<int16_t>(static_cast<uint16_t>(stage_id) + 0x200U)) == 0U) {
+#if defined(CL_VITA)
+        cl_plat_diag_log("LoadPhase FAIL step=2 BindCamCpc stg=%u", static_cast<unsigned>(stage_id));
+#endif
         menu_slot_ref<uint16_t>(0x00ad2e1cU) = 10U;
         goto loading_ui;
       }
@@ -7318,6 +7340,9 @@ extern "C" uint32_t CL_CDECL CL_Combat_LoadPhaseStep(void) {
     case 3:
       CL_Stage_InitCamVisGrid();
       if (restart == 0U && CL_Stage_LoadAndInitBounds(static_cast<int32_t>(stage_id)) == 0U) {
+#if defined(CL_VITA)
+        cl_plat_diag_log("LoadPhase FAIL step=3 LoadAndInitBounds stg=%u", static_cast<unsigned>(stage_id));
+#endif
         menu_slot_ref<uint16_t>(0x00ad2e1cU) = 10U;
         goto loading_ui;
       }
@@ -7408,6 +7433,19 @@ loading_ui:
 extern "C" void CL_CDECL CL_Combat_StateUpdate(void) {
   uint16_t& state = menu_slot_ref<uint16_t>(0x00ad2e1cU);
   const uint8_t* mc = reinterpret_cast<const uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30));
+#if defined(CL_VITA)
+  static int s_last_csu_stg = -1;
+  static int s_last_csu_st = -1;
+  if (static_cast<int>(mc[0x10]) != s_last_csu_stg || static_cast<int>(state) != s_last_csu_st) {
+    s_last_csu_stg = static_cast<int>(mc[0x10]);
+    s_last_csu_st = static_cast<int>(state);
+    cl_plat_diag_log("Combat_StateUpdate stg=%u state=%u step=%u loop=%u nl=%u",
+                     static_cast<unsigned>(mc[0x10]), static_cast<unsigned>(state),
+                     static_cast<unsigned>(menu_slot_ref<uint16_t>(0x00ad2e1eU)),
+                     static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_LoopActiveFlag, 0x005bc818)),
+                     static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_NowLoadingActive_00694d88, 0x00694d88)));
+  }
+#endif
   switch (state) {
     case 0:
       menu_slot_ref<uint8_t>(0x00ad63eeU) |= 1U;
@@ -7846,6 +7884,15 @@ extern "C" void CL_CDECL CL_GameMode_TryMovieOrAdvance(uint8_t movie_id, int32_t
     return;
   }
   CL_GameMode_Advance();
+#if defined(CL_VITA)
+  cl_plat_diag_log("TryMovieOrAdvance DONE movie=%u reinit_gs=%d -> next_gm2=%d loop=%u nl=%u",
+                   static_cast<unsigned>(movie_id), reinit_gs,
+                   static_cast<int>(reinterpret_cast<const int16_t*>(
+                       CL_GLOBAL_PTR(uint32_t, g_GameModeWork, 0x00ad99a0))[2]),
+                   static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_LoopActiveFlag, 0x005bc818)),
+                   static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_NowLoadingActive_00694d88, 0x00694d88)));
+#endif
+  CL_GLOBAL_VAR(uint32_t, g_D3DRenderPrimitiveReady, 0x005d6344) = 1U;
   if (reinit_gs != 0) {
     CL_Gs_ReinitDrawEnv();
   }
@@ -8249,6 +8296,18 @@ extern "C" void CL_CDECL CL_GameMode_Stage14Dispatch(void) {
       CL_GLOBAL_PTR(uint32_t, g_GameModeWork, 0x00ad99a0));
   const uint8_t* mc = reinterpret_cast<const uint8_t*>(
       CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30));
+#if defined(CL_VITA)
+  static int s_last_st14_case = -1;
+  if (static_cast<int>(gm16[2]) != s_last_st14_case) {
+    s_last_st14_case = static_cast<int>(gm16[2]);
+    cl_plat_diag_log("Stage14Dispatch case=%d mc0=%u mc0e=%u mc0f=%u stg=%u loop=%u nl=%u",
+                     s_last_st14_case, static_cast<unsigned>(mc[0]),
+                     static_cast<unsigned>(mc[0x0e]), static_cast<unsigned>(mc[0x0f]),
+                     static_cast<unsigned>(mc[0x10]),
+                     static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_LoopActiveFlag, 0x005bc818)),
+                     static_cast<unsigned>(CL_GLOBAL_VAR(uint8_t, g_NowLoadingActive_00694d88, 0x00694d88)));
+  }
+#endif
   switch (gm16[2]) {
     case 0:  CL_Stage_IntermissionStep(); break;
     case 1:  CL_GameMode_Advance(); break;

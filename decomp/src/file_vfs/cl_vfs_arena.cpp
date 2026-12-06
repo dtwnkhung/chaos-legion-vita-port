@@ -4,6 +4,10 @@
 #include "cl_platform.h"
 #include <stdlib.h>
 #include <string.h>
+#if defined(CL_VITA)
+#include <psp2/kernel/clib.h>
+#include <psp2/kernel/sysmem.h>
+#endif
 #ifdef CL_HOST_TEST
 #include <stdio.h>
 #include <unordered_map>
@@ -127,6 +131,110 @@ extern "C" void CL_CDECL CL_VfsAux_Reset(void) {
 #if !defined(CL_WIN32_HOOK)
 static int32_t g_vfs_node_alloc_hint = 0;
 #endif
+
+#if defined(CL_VITA)
+// Big-allocation isolation arena (vita-port-skill runtime.md §4 & §12):
+// Routing stage/CPC/asset allocations >= 256 KiB into a dedicated 48 MiB USER_RW mspace
+// prevents large stage buffers from fragmenting the 144 MiB newlib heap over multi-chapter play.
+namespace {
+constexpr uint32_t kVitaVfsBigAllocThreshold = 256U * 1024U;
+constexpr uint32_t kVitaVfsBigArenaBytes = 48U * 1024U * 1024U;
+
+SceUID g_vfs_big_uid = -1;
+uintptr_t g_vfs_big_base = 0U;
+uintptr_t g_vfs_big_end = 0U;
+SceClibMspace g_vfs_big_mspace = nullptr;
+bool g_vfs_big_tried = false;
+uint32_t g_vfs_big_allocs = 0U;
+uint32_t g_vfs_big_frees = 0U;
+uint32_t g_vfs_big_fallbacks = 0U;
+
+void ensure_vfs_big_arena() {
+  if (g_vfs_big_tried) return;
+  g_vfs_big_tried = true;
+  SceUID uid = sceKernelAllocMemBlock("cl_vfs_bigalloc", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW,
+                                      kVitaVfsBigArenaBytes, nullptr);
+  if (uid < 0) {
+    sceClibPrintf("[CL-VFS] bigalloc memblock (%u MiB) unavailable (rc=0x%08x); using newlib heap\n",
+                  static_cast<unsigned>(kVitaVfsBigArenaBytes >> 20), static_cast<unsigned>(uid));
+    return;
+  }
+  void* base = nullptr;
+  if (sceKernelGetMemBlockBase(uid, &base) < 0 || !base) {
+    sceKernelFreeMemBlock(uid);
+    return;
+  }
+  SceClibMspace ms = sceClibMspaceCreate(base, kVitaVfsBigArenaBytes);
+  if (!ms) {
+    sceKernelFreeMemBlock(uid);
+    return;
+  }
+  g_vfs_big_uid = uid;
+  g_vfs_big_base = reinterpret_cast<uintptr_t>(base);
+  g_vfs_big_end = g_vfs_big_base + kVitaVfsBigArenaBytes;
+  g_vfs_big_mspace = ms;
+  sceClibPrintf("[CL-VFS] bigalloc arena ready: %u MiB @ 0x%08x (threshold=%u KiB)\n",
+                static_cast<unsigned>(kVitaVfsBigArenaBytes >> 20),
+                static_cast<unsigned>(g_vfs_big_base),
+                static_cast<unsigned>(kVitaVfsBigAllocThreshold >> 10));
+}
+
+inline void* vfs_alloc_zeroed(uint32_t size) {
+  if (size >= kVitaVfsBigAllocThreshold) {
+    ensure_vfs_big_arena();
+    if (g_vfs_big_mspace) {
+      void* p = sceClibMspaceCalloc(g_vfs_big_mspace, 1U, size);
+      if (p) {
+        ++g_vfs_big_allocs;
+        return p;
+      }
+      ++g_vfs_big_fallbacks;
+    }
+  }
+  return calloc(1, size);
+}
+
+inline void vfs_free_raw(void* ptr) {
+  if (!ptr) return;
+  const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+  if (g_vfs_big_mspace && addr >= g_vfs_big_base && addr < g_vfs_big_end) {
+    sceClibMspaceFree(g_vfs_big_mspace, ptr);
+    ++g_vfs_big_frees;
+    return;
+  }
+  free(ptr);
+}
+} // namespace
+
+void cl_vita_vfs_bigalloc_init(void) {
+  ensure_vfs_big_arena();
+}
+
+void cl_vita_vfs_bigalloc_log_stats(void) {
+  if (!g_vfs_big_mspace) return;
+  SceClibMspaceStats st{};
+  sceClibMspaceMallocStatsFast(g_vfs_big_mspace, &st);
+  sceClibPrintf("[CL-VFS] bigalloc stats: used=%u KiB peak=%u KiB cap=%u KiB allocs=%u frees=%u live=%d fallbacks=%u\n",
+                static_cast<unsigned>(st.current_in_use >> 10),
+                static_cast<unsigned>(st.peak_in_use >> 10),
+                static_cast<unsigned>(st.capacity >> 10),
+                static_cast<unsigned>(g_vfs_big_allocs),
+                static_cast<unsigned>(g_vfs_big_frees),
+                static_cast<int>(g_vfs_big_allocs) - static_cast<int>(g_vfs_big_frees),
+                static_cast<unsigned>(g_vfs_big_fallbacks));
+}
+#endif
+
+extern "C" void CL_CDECL CL_VfsPool_FreeRaw(void* ptr) {
+  if (!ptr) return;
+#if defined(CL_WIN32_HOOK)
+  CL_ORIG_CALL(void, CL_CDECL, cl_free, 0x0057d6c2, void*)(ptr);
+#elif defined(CL_VITA)
+  vfs_free_raw(ptr);
+#else
+  free(ptr);
+#endif
+}
 
 // 0x004ef450 FUN_004ef450 (CL_VfsPool_AllocNode)
 // @verified: emu_ab
@@ -271,7 +379,11 @@ extern "C" void CL_CDECL CL_VfsPool_FreeList(int32_t list_idx) {
 #ifdef CL_HOST_TEST
       CL_VfsPool_TrackHostFree(reinterpret_cast<void*>(node->buf), list_idx);
 #endif
+#if defined(CL_VITA)
+      vfs_free_raw(reinterpret_cast<void*>(node->buf));
+#else
       free(reinterpret_cast<void*>(node->buf));
+#endif
       node->buf = 0;
     }
     cl_globals::CLVfsPoolNode* nxt = reinterpret_cast<cl_globals::CLVfsPoolNode*>(node->next);
@@ -341,7 +453,11 @@ extern "C" void* CL_CDECL CL_VfsPool_Alloc(uint32_t size, int32_t list_idx) {
   }
   return mem;
 #else
+#if defined(CL_VITA)
+  void* mem = vfs_alloc_zeroed(size);
+#else
   void* mem = calloc(1, size);
+#endif
   if (!mem) {
     return nullptr;
   }
@@ -362,7 +478,7 @@ extern "C" void* CL_CDECL CL_VfsPool_Alloc(uint32_t size, int32_t list_idx) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_VfsPool_Free(void* ptr, int32_t list_idx) {
-  if (!ptr) { /* 0x4ef5b5: test %esi,%esi; je 0x4ef628 */
+  if (!ptr || list_idx < 0 || list_idx >= 4) { /* 0x4ef5b5: test %esi,%esi; je 0x4ef628 */
     return;
   }
   const uintptr_t target = reinterpret_cast<uintptr_t>(ptr);
@@ -401,7 +517,11 @@ extern "C" void CL_CDECL CL_VfsPool_Free(void* ptr, int32_t list_idx) {
 #ifdef CL_HOST_TEST
   CL_VfsPool_TrackHostFree(ptr, list_idx);
 #endif
+#if defined(CL_VITA)
+  vfs_free_raw(ptr);
+#else
   free(ptr);
+#endif
   auto* prev = reinterpret_cast<cl_globals::CLVfsPoolNode*>(cl_globals::g_VfsListHeads[list_idx]);
   if (!prev) { /* 0x4ef5cd: test %edx,%edx; je 0x4ef628 */
     return;

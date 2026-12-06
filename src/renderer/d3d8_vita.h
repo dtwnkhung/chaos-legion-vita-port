@@ -276,6 +276,47 @@ void d3d8_draw_skinned_triangles(const CLSkinnedVertex* vertices, uint32_t verte
 void d3d8_draw_primitives_up(uint32_t d3d_prim_type, const CLVertex* vertices,
                              uint32_t vertex_count, bool use_vertex_color);
 
+// vitaGL glDrawArrays reads through a fixed 0xC000-entry (49,152) built-in index buffer.
+// Exceeding it in NO_DEBUG builds silently reads past the buffer. Split larger draws safely.
+static constexpr uint32_t kVitaGLMaxDrawArraysVerts = 0xC000U;
+
+struct CLDrawArraysChunk {
+  uint32_t start;
+  uint32_t count;
+  uint32_t next_start;
+};
+
+static inline CLDrawArraysChunk d3d8_next_draw_arrays_chunk(uint32_t d3d_prim_type,
+                                                            uint32_t start,
+                                                            uint32_t total_verts) {
+  if (start >= total_verts) return CLDrawArraysChunk{ start, 0U, total_verts };
+  const uint32_t rem = total_verts - start;
+  if (rem <= kVitaGLMaxDrawArraysVerts) {
+    return CLDrawArraysChunk{ start, rem, total_verts };
+  }
+  switch (d3d_prim_type) {
+    case 2U: { // D3DPT_LINELIST (multiple of 2)
+      constexpr uint32_t kStep = kVitaGLMaxDrawArraysVerts & ~1U;
+      return CLDrawArraysChunk{ start, kStep, start + kStep };
+    }
+    case 3U: { // D3DPT_LINESTRIP (overlap last vertex)
+      constexpr uint32_t kCnt = kVitaGLMaxDrawArraysVerts;
+      return CLDrawArraysChunk{ start, kCnt, start + (kCnt - 1U) };
+    }
+    case 4U: { // D3DPT_TRIANGLELIST (0xC000 = 49152 is divisible by 3)
+      constexpr uint32_t kStep = (kVitaGLMaxDrawArraysVerts / 3U) * 3U;
+      return CLDrawArraysChunk{ start, kStep, start + kStep };
+    }
+    case 5U: { // D3DPT_TRIANGLESTRIP (even advance preserves winding with 2-vertex overlap)
+      constexpr uint32_t kCnt = kVitaGLMaxDrawArraysVerts;
+      return CLDrawArraysChunk{ start, kCnt, start + (kCnt - 2U) };
+    }
+    case 6U: // D3DPT_TRIANGLEFAN (cannot advance origin cleanly; clamp safely to 0xC000)
+    default:
+      return CLDrawArraysChunk{ start, kVitaGLMaxDrawArraysVerts, total_verts };
+  }
+}
+
 /** Per-frame GL driver telemetry counters for [PERF] logging. */
 struct CLPerfGLStats {
   uint32_t prog_switches;

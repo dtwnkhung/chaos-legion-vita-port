@@ -5,8 +5,11 @@
 #include "cl_globals.h"
 #include "cl_platform.h"
 #include "../platform/vita/vita_pad_map.h"
+#include "../platform/vita/vita_fs_cache.h"
+#include "../platform/vita/vita_cpu_placement.h"
 #include "../platform/vita/cl_trainer.h"
 #include "../platform/vita/d3d8_shim.h"
+#include "../../src/renderer/d3d8_vita.h"
 #include "../../src/renderer/cl_shaders.h"
 #include "../../src/audio/dsound_vita.h"
 #include <assert.h>
@@ -218,6 +221,8 @@ extern "C" uint32_t CL_CDECL CL_Fx_DrawGridMeshAlpha0048bcc0(
 extern "C" uint32_t CL_CDECL CL_Fade_TickOption(uint32_t arg, uint8_t cond, int32_t opt_idx);
 extern "C" uint32_t CL_CDECL CL_Title_NoticeFadeStep(int32_t delay_param);
 extern "C" void     CL_CDECL CL_GameMode_TryMovieOrAdvance(uint8_t movie_id, int32_t reinit_gs);
+extern "C" void     CL_CDECL CL_ScreenFlash_Draw004404e0(float intensity);
+extern "C" void     CL_CDECL CL_StageResult_LoadBgSprite(void);
 extern "C" uint32_t CL_CDECL CL_VfsGetFileSize(const char* path);
 extern "C" void     CL_CDECL CL_Sound_PlaySe(int32_t se_id, int32_t vol, int32_t pan, int32_t prio);
 extern "C" void     CL_CDECL CL_Sound_PlayActorCatSe(uint32_t cat, int32_t idx, const float* pos, void* actor_obj);
@@ -9556,6 +9561,145 @@ int main(int argc, char** argv) {
     cl_globals::g_Title3DLogoEnabled = old_logo;
     cl_globals::g_PadBtnTrigArr[0] = old_trig;
     cl_globals::g_PadBtnRepeatArr[0] = old_rep;
+  }
+
+  // Regression tests for P0/P1 PS Vita porting & performance optimizations
+  {
+    // 1. VitaFsCache: per-dir case-insensitive lookup, negative miss cache, and write invalidation
+    cl_decomp::VitaFsCache cache("ux0:data/chaos_legion");
+    std::vector<std::string> root_entries = { "CLDIP.DAT", "TIM", "MOVIE" };
+    std::vector<std::string> tim_entries = { "pc" };
+    std::vector<std::string> pc_entries = { "PERM_CL4_AddTex00.tga" };
+    std::vector<std::string> movie_entries = { "TITLE.mp4" };
+    auto mock_enum = [&](const std::string& dir, std::vector<std::string>& out) -> bool {
+      if (dir == "ux0:data/chaos_legion") { out = root_entries; return true; }
+      if (dir == "ux0:data/chaos_legion/TIM") { out = tim_entries; return true; }
+      if (dir == "ux0:data/chaos_legion/TIM/pc") { out = pc_entries; return true; }
+      if (dir == "ux0:data/chaos_legion/MOVIE") { out = movie_entries; return true; }
+      return false;
+    };
+    std::string out_path;
+    assert(cache.resolve("./tim\\PC\\perm_cl4_addtex00.TGA", out_path, mock_enum));
+    assert(out_path == "ux0:data/chaos_legion/TIM/pc/PERM_CL4_AddTex00.tga");
+    assert(cache.stats().dir_scans == 3U);
+    // Repeated lookup hits positive cache with zero extra dir scans
+    assert(cache.resolve("TIM/pc/PERM_CL4_AddTex00.tga", out_path, mock_enum));
+    assert(cache.stats().dir_scans == 3U);
+    assert(cache.stats().positive_hits == 1U);
+    // Missing movie file is negative-cached on second lookup with zero extra dir scans
+    assert(!cache.resolve("MOVIE/MISSING.mp4", out_path, mock_enum));
+    const uint32_t scans_after_miss = cache.stats().dir_scans;
+    assert(!cache.resolve("movie\\missing.mp4", out_path, mock_enum));
+    assert(cache.stats().dir_scans == scans_after_miss);
+    assert(cache.stats().negative_hits == 1U);
+    // Creating a new save file + invalidating cache makes it immediately visible
+    assert(!cache.resolve("CL_UD00.DAT", out_path, mock_enum));
+    root_entries.push_back("CL_UD00.DAT");
+    cache.invalidate("CL_UD00.DAT");
+    assert(cache.resolve("cl_ud00.dat", out_path, mock_enum));
+    assert(out_path == "ux0:data/chaos_legion/CL_UD00.DAT");
+
+    // 2. Runtime toggle precedence & whole-word OFF spellings (vita-port-skill runtime.md §5c)
+    assert(!cl_vita::parse_flag_value_enabled(nullptr));
+    assert(!cl_vita::parse_flag_value_enabled(""));
+    assert(!cl_vita::parse_flag_value_enabled("0"));
+    assert(!cl_vita::parse_flag_value_enabled("no"));
+    assert(!cl_vita::parse_flag_value_enabled("off"));
+    assert(!cl_vita::parse_flag_value_enabled("OFF"));
+    assert(!cl_vita::parse_flag_value_enabled("false"));
+    assert(!cl_vita::parse_flag_value_enabled("False"));
+    assert(!cl_vita::parse_flag_value_enabled("disable"));
+    assert(!cl_vita::parse_flag_value_enabled("disabled"));
+    assert(cl_vita::parse_flag_value_enabled("1"));
+    assert(cl_vita::parse_flag_value_enabled("on"));
+    assert(cl_vita::parse_flag_value_enabled("true"));
+    // Precedence: disable_file > disable_env > enable_env > enable_file > default
+    assert(!cl_vita::resolve_runtime_toggle(true, nullptr, "1", true, true));
+    assert(!cl_vita::resolve_runtime_toggle(false, "1", "1", true, true));
+    assert(cl_vita::resolve_runtime_toggle(false, "0", "1", false, false));
+    assert(!cl_vita::resolve_runtime_toggle(false, "off", "off", true, true));
+    assert(cl_vita::resolve_runtime_toggle(false, nullptr, nullptr, true, false));
+    assert(!cl_vita::resolve_runtime_toggle(false, nullptr, nullptr, false, false));
+
+    // 3. vitaGL glDrawArrays 0xC000 vertex chunking guard
+    {
+      // Under limit -> single chunk
+      const cl_vita::CLDrawArraysChunk c0 = cl_vita::d3d8_next_draw_arrays_chunk(4U, 0U, 1200U);
+      assert(c0.start == 0U && c0.count == 1200U && c0.next_start == 1200U);
+      // Triangle list over 0xC000 (49152) -> exact 3-aligned chunks covering all vertices
+      uint32_t pos = 0U, draws = 0U, total = 100002U;
+      while (pos < total) {
+        const cl_vita::CLDrawArraysChunk ch = cl_vita::d3d8_next_draw_arrays_chunk(4U, pos, total);
+        assert(ch.count > 0U && ch.count <= cl_vita::kVitaGLMaxDrawArraysVerts);
+        assert((ch.count % 3U) == 0U);
+        assert(ch.next_start > pos);
+        pos = ch.next_start;
+        ++draws;
+      }
+      assert(draws == 3U && pos == total);
+      // Triangle strip over 0xC000 -> even advance with 2-vertex overlap preserves winding
+      const cl_vita::CLDrawArraysChunk ts = cl_vita::d3d8_next_draw_arrays_chunk(5U, 0U, 60000U);
+      assert(ts.count == 0xC000U && ts.next_start == 0xBFFEU && ((ts.next_start & 1U) == 0U));
+    }
+
+    // 4. Dyadic VS s0_mode bit decode (cl_shaders.h) matches bitmask across all 16 values 0..15
+    for (uint32_t m = 0U; m < 16U; ++m) {
+      const float s0_mode = static_cast<float>(m);
+      const float b0_tmp = s0_mode * 0.5f;
+      const float f0 = (b0_tmp - floorf(b0_tmp) >= 0.25f) ? 1.0f : 0.0f;
+      const float b1_tmp = floorf(b0_tmp) * 0.5f;
+      const float f1 = (b1_tmp - floorf(b1_tmp) >= 0.25f) ? 1.0f : 0.0f;
+      const float b2_tmp = floorf(b1_tmp) * 0.5f;
+      const float f2 = (b2_tmp - floorf(b2_tmp) >= 0.25f) ? 1.0f : 0.0f;
+      const float f3 = (floorf(b2_tmp) >= 0.5f) ? 1.0f : 0.0f;
+      assert((f0 > 0.5f) == ((m & 1U) != 0U));
+      assert((f1 > 0.5f) == ((m & 2U) != 0U));
+      assert((f2 > 0.5f) == ((m & 4U) != 0U));
+      assert((f3 > 0.5f) == ((m & 8U) != 0U));
+    }
+    // Verify kFsTssOpaqueCg has NO discard instruction (preserves PowerVR SGX543 Hardware HSR)
+    assert(strstr(cl_vita::kFsTssOpaqueCg, "discard") == nullptr);
+    assert(strstr(cl_vita::kFsOpaqueCg, "discard") == nullptr);
+    assert(strstr(cl_vita::kVsStandardCg, "fmod") == nullptr);
+    assert(strstr(cl_vita::kVsSkinnedCg, "fmod") == nullptr);
+    printf("[test] P0/P1 Vita optimizations (FsCache, runtime toggle, 0xC000 DrawArrays, USSE shaders) OK!\n");
+  }
+
+  // R15: Boss Siela death flash (g_Unk00ad9f18=1U) must NOT clear g_D3DRenderPrimitiveReady,
+  // and CL_StageResult_LoadBgSprite must read byte mc[0x0e] (not uint32_t element 0x0e == byte 0x38).
+  {
+    const uint32_t saved_init = cl_globals::g_D3DInitReady;
+    const uint32_t saved_prdy = cl_globals::g_D3DRenderPrimitiveReady;
+    const uint32_t saved_fbp = cl_globals::g_Unk00ad9f18;
+    const uintptr_t saved_cmd = cl_globals::g_RenderCmdPtr;
+    cl_globals::g_CameraNearClampMode = 0U;
+    cl_plat_d3d_sync_render_opts();
+    assert(cl_globals::g_D3DInitReady == 0U);
+    assert(cl_globals::g_Unk00ad9f18 == 1U);
+    cl_globals::g_D3DRenderPrimitiveReady = 1U;
+    static uint8_t s_flash_pkt[4096]{};
+    cl_globals::g_RenderCmdPtr = reinterpret_cast<uintptr_t>(s_flash_pkt);
+    CL_ScreenFlash_Draw004404e0(0.75f);
+    assert(cl_globals::g_D3DRenderPrimitiveReady == 1U);
+    cl_globals::g_RenderCmdPtr = saved_cmd;
+    cl_globals::g_Unk00ad9f18 = saved_fbp;
+    cl_globals::g_D3DRenderPrimitiveReady = saved_prdy;
+    cl_globals::g_D3DInitReady = saved_init;
+
+    uint8_t* mc = reinterpret_cast<uint8_t*>(cl_globals::g_MissionConfigWork);
+    const uint8_t saved_0e = mc[0x0e];
+    const uint8_t saved_38 = mc[0x38];
+    mc[0x0e] = 0U;
+    mc[0x38] = 1U; // Non-zero at uint32_t[14] must NOT trigger Arcia BG for Sieg
+    CL_StageResult_LoadBgSprite();
+    assert(strcmp(cl_globals::g_TitleSubPath, "TIM\\STAGE\\StageResultBG_B.tm2") == 0);
+    mc[0x0e] = 1U;
+    mc[0x38] = 0U;
+    CL_StageResult_LoadBgSprite();
+    assert(strcmp(cl_globals::g_TitleSubPath, "TIM\\STAGE\\StageResultBG_Arcia.tm2") == 0);
+    mc[0x0e] = saved_0e;
+    mc[0x38] = saved_38;
+    printf("[test] R15 (Boss Siela death flash g_Unk00ad9f18=1U + StageResultBG byte[0x0e]) OK!\n");
   }
 
   test_ch2_regressions();

@@ -15,6 +15,22 @@ Unlike emulators or translation layers, the engine is ported to native ARMv7 C++
 - Native PS Vita controller + safe-zone Rear Touchpad (`L2` / `R2`) mapping
 - Optional built-in trainer menu (**OFF by default**, toggled via `L + R + Select` or Pause/Option menu)
 
+## Screenshots (Real PS Vita Hardware)
+
+Captured directly from native `960x544` PS Vita SGX543 framebuffer output:
+
+| Final Boss Arena (`ST39` — Sieg vs Siela) | Intermission Menu |
+| :---: | :---: |
+| ![Final Boss Arena](screenshots/vita_final_boss_siela.png) | ![Intermission](screenshots/vita_intermission.png) |
+
+| Pre-rendered Cutscene (`SceAvPlayer`) | Stage Results |
+| :---: | :---: |
+| ![Epilogue Cutscene](screenshots/vita_cutscene_epilogue.png) | ![Stage Results](screenshots/vita_stage_results.png) |
+
+| Stage Results (Built-in Trainer Active) | Post-Credits Clear Data Prompt |
+| :---: | :---: |
+| ![Stage Results with Trainer](screenshots/vita_stage_results_trainer.png) | ![Clear Data Prompt](screenshots/vita_clear_data_prompt.png) |
+
 ## What You Need Before Starting
 
 - A PS Vita or PS TV running custom firmware (HENkaku / Ensō) with **VitaShell**

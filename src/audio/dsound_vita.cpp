@@ -1,6 +1,8 @@
 #include "audio/dsound_vita.h"
+#include "vita_cpu_placement.h"
 #include <math.h>
 #include <psp2/audioout.h>
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/threadmgr.h>
 #include <string.h>
@@ -12,7 +14,11 @@ static SceUID g_audio_thread = -1;
 static SceUID g_voice_mtx = -1;
 static volatile bool g_audio_running = false;
 static AudioMixerCore g_mixer{};
-static int16_t g_mix_buf[kAudioGrainSamples * 2];
+// Double-buffered DMA output: sceAudioOutOutput reads asynchronously while returning as soon as
+// the previous grain finishes; writing into the alternating slot prevents audio crackle/DMA race.
+static int16_t g_mix_buf[2][kAudioGrainSamples * 2];
+static int32_t g_mix_accum[kAudioGrainSamples * 2];
+static int16_t g_mix_bgm_tmp[kAudioGrainSamples * 2];
 static AudioBgmStreamCb g_bgm_cb = nullptr;
 static void* g_bgm_user = nullptr;
 
@@ -38,33 +44,34 @@ static int audio_mixer_thread(SceSize args, void* argp) {
   (void)args;
   (void)argp;
 
-  int32_t accum[kAudioGrainSamples * 2];
+  uint32_t buf_idx = 0U;
   while (g_audio_running) {
-    memset(accum, 0, sizeof(accum));
+    memset(g_mix_accum, 0, sizeof(g_mix_accum));
 
     voice_lock();
-    g_mixer.mix_into(accum, kAudioGrainSamples);
+    g_mixer.mix_into(g_mix_accum, kAudioGrainSamples);
     const AudioBgmStreamCb bgm_cb = g_bgm_cb;
     void* const bgm_user = g_bgm_user;
     voice_unlock();
 
     if (bgm_cb) {
-      int16_t bgm_tmp[kAudioGrainSamples * 2];
-      memset(bgm_tmp, 0, sizeof(bgm_tmp));
-      bgm_cb(bgm_tmp, kAudioGrainSamples, bgm_user);
+      memset(g_mix_bgm_tmp, 0, sizeof(g_mix_bgm_tmp));
+      bgm_cb(g_mix_bgm_tmp, kAudioGrainSamples, bgm_user);
       for (int i = 0; i < kAudioGrainSamples * 2; ++i) {
-        accum[i] += static_cast<int32_t>(bgm_tmp[i]);
+        g_mix_accum[i] += static_cast<int32_t>(g_mix_bgm_tmp[i]);
       }
     }
 
+    int16_t* const out = g_mix_buf[buf_idx];
     for (int i = 0; i < kAudioGrainSamples * 2; ++i) {
-      int32_t s = accum[i];
+      int32_t s = g_mix_accum[i];
       if (s > 32767) s = 32767;
       if (s < -32768) s = -32768;
-      g_mix_buf[i] = static_cast<int16_t>(s);
+      out[i] = static_cast<int16_t>(s);
     }
 
-    (void)sceAudioOutOutput(g_audio_port, g_mix_buf);
+    (void)sceAudioOutOutput(g_audio_port, out);
+    buf_idx ^= 1U;
   }
   return 0;
 }
@@ -81,12 +88,25 @@ bool audio_init(int sample_rate) {
   }
 
   g_audio_running = true;
-  // Pin SFX mixer + Ogg Vorbis BGM decoding to Vita Core 1 so Core 0 stays dedicated to game + vitaGL.
+  // Pin SFX mixer + Ogg Vorbis BGM decoding to Vita Core 1 with explicit user priority 0x90 (144,
+  // strictly inside PS Vita's valid 0x40..0xBF user priority range; above default 0xA0/160 and
+  // below cl_av_audio 0x68 / SceAvPlayer 0x70) and 128 KiB stack.
   g_audio_thread = sceKernelCreateThread("cl_audio_mixer", audio_mixer_thread,
-                                         0x10000100, 0x10000, 0,
+                                         0x90, 0x20000, 0,
                                          SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+  if (g_audio_thread < 0) {
+    sceClibPrintf("[CL-AUDIO] WARN: cl_audio_mixer prio=0x90 failed (0x%08x), retrying default\n",
+                  static_cast<unsigned>(g_audio_thread));
+    g_audio_thread = sceKernelCreateThread("cl_audio_mixer", audio_mixer_thread,
+                                           0x10000100, 0x20000, 0,
+                                           SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+  }
   if (g_audio_thread >= 0) {
+    cpu_register_thread_id(g_audio_thread, "cl_audio_mixer", ThreadRole::Audio, CpuCore::User1);
     sceKernelStartThread(g_audio_thread, 0, nullptr);
+  } else {
+    sceClibPrintf("[CL-AUDIO] ERROR: cl_audio_mixer create failed: 0x%08x\n",
+                  static_cast<unsigned>(g_audio_thread));
   }
   return true;
 }

@@ -114,6 +114,7 @@ elseif(CL_TARGET STREQUAL "vita")
     ${CL_DECOMP_CORE_SOURCES}
     platform/vita/main_vita.cpp
     platform/vita/vita_platform_shim.cpp
+    platform/vita/vita_cpu_placement.cpp
     platform/vita/d3d8_shim.cpp
     platform/vita/cl_trainer_ui.cpp
     ../src/renderer/d3d8_vita.cpp
@@ -123,6 +124,18 @@ elseif(CL_TARGET STREQUAL "vita")
   if(CL_VITA3K_SOAK_TEST)
     target_compile_definitions(${PROJECT_NAME} PRIVATE CL_VITA3K_SOAK_TEST CL_STRICT_VA_MISS)
   endif()
+  set(CL_VITAGL_OPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build_vitagl_opt" CACHE PATH
+      "Optional project-private optimized vitaGL directory (built by tools/build_vitagl_opt.sh)")
+  if(EXISTS "${CL_VITAGL_OPT_DIR}/libvitaGL.a")
+    set(CL_VITAGL_TARGET "${CL_VITAGL_OPT_DIR}/libvitaGL.a")
+    message(STATUS "Using project-private optimized vitaGL: ${CL_VITAGL_TARGET}")
+    if(EXISTS "${CL_VITAGL_OPT_DIR}/include/vitaGL.h")
+      target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${CL_VITAGL_OPT_DIR}/include")
+    endif()
+  else()
+    set(CL_VITAGL_TARGET vitaGL)
+    message(STATUS "Using system VitaSDK vitaGL (run tools/build_vitagl_opt.sh for NO_DEBUG+SINGLE_THREADED_GC+SHADER_CACHE)")
+  endif()
   target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
@@ -130,7 +143,7 @@ elseif(CL_TARGET STREQUAL "vita")
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
   )
   target_link_libraries(${PROJECT_NAME}
-    vitaGL
+    ${CL_VITAGL_TARGET}
     vitashark
     SceShaccCgExt
     mathneon
@@ -181,13 +194,14 @@ elseif(CL_TARGET STREQUAL "vita")
     -Wl,--defsym=__sce_headroom=0x10000
     -Wl,-u,sceUserMainThreadStackSize
     -Wl,-u,_newlib_heap_size_user
+    -Wl,-u,sceLibcHeapSize
     -Wl,--gc-sections
     -Wl,--wrap=memcpy,--wrap=memmove,--wrap=memset
   )
   set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
   vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE STRIPPED)
   vita_create_vpk(${PROJECT_NAME}.vpk "CHLG00002" ${PROJECT_NAME}.self
-    VERSION "01.10"
+    VERSION "01.20"
     NAME "Chaos Legion Vita"
     FILE "${LIVEAREA_DIR}/icon0.png" sce_sys/icon0.png
     FILE "${LIVEAREA_DIR}/pic0.png" sce_sys/pic0.png

@@ -1159,6 +1159,14 @@ extern "C" void CL_CDECL CL_Stage_ResultStep(void) {
     "TIM\\special\\SP_M01.tm2",
   };
   int16_t* gm16 = gm_i16();
+#if defined(CL_VITA)
+  static int s_last_res_step = -1;
+  if (static_cast<int>(gm16[3]) != s_last_res_step) {
+    s_last_res_step = static_cast<int>(gm16[3]);
+    cl_plat_diag_log("Stage_ResultStep gm1=%d gm2=%d gm3=%d",
+                     static_cast<int>(gm16[1]), static_cast<int>(gm16[2]), s_last_res_step);
+  }
+#endif
   uint32_t& trig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8)[0];
   switch (gm16[3]) {
     case 0:

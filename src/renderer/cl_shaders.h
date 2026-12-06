@@ -69,12 +69,13 @@ void main(
                                 + mat_diff * u_c09_light_color.rgb * ndotl);
     float3 unlit_rgb = lerp(u_c04_diffuse.rgb, in_color.rgb, has_diff);
     float3 base_rgb  = lerp(unlit_rgb, lit_rgb, lighting_en);
-    // s0_mode bits: 0=SELECTARG1(TEX) rgb=1, 1=ALPHAOP=SELECTARG1(TEX) a=1,
-    //               2=Stage 0 TEXCOORDINDEX!=0 (UV1), 3=Stage 1 TEXCOORDINDEX!=0 (UV1)
-    float  force_rgb1 = step(0.5f, fmod(s0_mode, 2.0f));
-    float  force_a1   = step(0.5f, fmod(floor(s0_mode * 0.5f), 2.0f));
-    float  s0_uv_sel  = step(0.5f, fmod(floor(s0_mode * 0.25f), 2.0f));
-    float  s1_uv_sel  = step(0.5f, floor(s0_mode * 0.125f));
+    float  b0_tmp     = s0_mode * 0.5f;
+    float  force_rgb1 = step(0.25f, frac(b0_tmp));
+    float  b1_tmp     = floor(b0_tmp) * 0.5f;
+    float  force_a1   = step(0.25f, frac(b1_tmp));
+    float  b2_tmp     = floor(b1_tmp) * 0.5f;
+    float  s0_uv_sel  = step(0.25f, frac(b2_tmp));
+    float  s1_uv_sel  = step(0.5f, floor(b2_tmp));
     base_rgb = lerp(base_rgb, float3(1.0f, 1.0f, 1.0f), force_rgb1);
     out_a    = lerp(out_a, 1.0f, force_a1);
     v_color = float4(base_rgb * u_c09_light_color.w, saturate(out_a));
@@ -165,10 +166,13 @@ void main(
                                 + mat_diff * u_c09_light_color.rgb * ndotl);
     float3 unlit_rgb = lerp(u_c04_diffuse.rgb, in_color.rgb, has_diff);
     float3 base_rgb  = lerp(unlit_rgb, lit_rgb, lighting_en);
-    float  force_rgb1 = step(0.5f, fmod(s0_mode, 2.0f));
-    float  force_a1   = step(0.5f, fmod(floor(s0_mode * 0.5f), 2.0f));
-    float  s0_uv_sel  = step(0.5f, fmod(floor(s0_mode * 0.25f), 2.0f));
-    float  s1_uv_sel  = step(0.5f, floor(s0_mode * 0.125f));
+    float  b0_tmp     = s0_mode * 0.5f;
+    float  force_rgb1 = step(0.25f, frac(b0_tmp));
+    float  b1_tmp     = floor(b0_tmp) * 0.5f;
+    float  force_a1   = step(0.25f, frac(b1_tmp));
+    float  b2_tmp     = floor(b1_tmp) * 0.5f;
+    float  s0_uv_sel  = step(0.25f, frac(b2_tmp));
+    float  s1_uv_sel  = step(0.5f, floor(b2_tmp));
     base_rgb = lerp(base_rgb, float3(1.0f, 1.0f, 1.0f), force_rgb1);
     out_a    = lerp(out_a, 1.0f, force_a1);
     v_color = float4(base_rgb * u_c09_light_color.w, saturate(out_a));
@@ -217,6 +221,56 @@ float4 main(
     half3 rgb = saturate(texel.rgb * (half3)v_color.rgb);
     rgb = lerp((half3)u_fog_color.rgb, rgb, (half)v_fog);
     return float4(rgb, (half)a);
+}
+)";
+
+// Multi-stage TSS opaque/blended native Cg fragment shader with NO discard so SGX543MP4+ TBDR
+// Hardware HSR / Early-Z remains active on opaque Stage-1 meshes (lightmaps, env maps, shadows).
+// Uniform buffer: 32 B (2 x float4 F32: u_fog_color, u_tss_mode, all 8 lanes live, strictly 0 mod 16).
+inline constexpr const char* kFsTssOpaqueCg = R"(
+float4 main(
+    float4 v_color : TEXCOORD0,
+    float2 v_uv0   : TEXCOORD1,
+    float  v_fog   : TEXCOORD2,
+    float2 v_uv1   : TEXCOORD3,
+    uniform sampler2D u_tex0 : TEXUNIT0,
+    uniform sampler2D u_tex1 : TEXUNIT1,
+    uniform float4 u_fog_color,
+    uniform float4 u_tss_mode) : COLOR
+{
+    half4 texel = (half4)tex2D(u_tex0, v_uv0);
+    half s0_a = lerp(1.0h, texel.a, (half)u_tss_mode.x);
+    half a = s0_a * (half)v_color.a * (half)u_fog_color.w;
+    half3 rgb = saturate(texel.rgb * (half3)v_color.rgb);
+    if (u_tss_mode.y > 0.5f) {
+        half4 t1 = (half4)tex2D(u_tex1, v_uv1);
+        half4 a1 = lerp(t1, half4(1.0h, 1.0h, 1.0h, 1.0h) - t1, (half)u_tss_mode.z);
+        float op1 = u_tss_mode.y;
+        if (op1 < 4.5f) {
+            rgb = saturate(rgb * a1.rgb);
+        } else if (op1 < 5.5f) {
+            rgb = saturate(rgb * a1.rgb * 2.0h);
+        } else if (op1 < 7.5f) {
+            rgb = saturate(rgb + a1.rgb);
+        } else if (op1 < 8.5f) {
+            rgb = saturate(rgb + a1.rgb - half3(0.5h, 0.5h, 0.5h));
+        } else {
+            half3 v0 = a1.rgb * 2.0h - half3(1.0h, 1.0h, 1.0h);
+            half3 v1 = rgb * 2.0h - half3(1.0h, 1.0h, 1.0h);
+            half dp = saturate(dot(v0, v1));
+            rgb = half3(dp, dp, dp);
+        }
+        float aop1 = u_tss_mode.w;
+        if (aop1 > 3.5f && aop1 < 4.5f) {
+            a = saturate(a * a1.a);
+        } else if (aop1 > 6.5f && aop1 < 7.5f) {
+            a = saturate(a + a1.a);
+        } else if (aop1 > 7.5f && aop1 < 8.5f) {
+            a = saturate(a + a1.a - 0.5h);
+        }
+    }
+    rgb = lerp((half3)u_fog_color.rgb, rgb, (half)v_fog);
+    return float4(rgb, a);
 }
 )";
 
@@ -273,12 +327,12 @@ float4 main(
         float eps = u_alpha_test.w;
         float keep = 1.0f;
         if (op < 1.5f) keep = 0.0f;
-        else if (op < 2.5f) keep = (a < r - eps) ? 1.0f : 0.0f;
-        else if (op < 3.5f) keep = (abs(a - r) < 2.0f * eps) ? 1.0f : 0.0f;
-        else if (op < 4.5f) keep = (a <= r + eps) ? 1.0f : 0.0f;
-        else if (op < 5.5f) keep = (a > r + eps) ? 1.0f : 0.0f;
-        else if (op < 6.5f) keep = (abs(a - r) >= 2.0f * eps) ? 1.0f : 0.0f;
-        else if (op < 7.5f) keep = (a >= r - eps) ? 1.0f : 0.0f;
+        else if (op < 2.5f) keep = step(a, r - eps);
+        else if (op < 3.5f) keep = step(abs(a - r), 2.0f * eps);
+        else if (op < 4.5f) keep = step(a, r + eps);
+        else if (op < 5.5f) keep = step(r + eps, a);
+        else if (op < 6.5f) keep = step(2.0f * eps, abs(a - r));
+        else if (op < 7.5f) keep = step(r - eps, a);
         if (keep < 0.5f) {
             discard;
         }

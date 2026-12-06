@@ -4,6 +4,7 @@
 #include "d3d8_shim.h"
 #include "cl_trainer.h"
 #include "cl_vita_gfx_defaults.h"
+#include "vita_cpu_placement.h"
 #include "audio/dsound_vita.h"
 #include <psp2/ctrl.h>
 #include <psp2/io/fcntl.h>
@@ -96,6 +97,23 @@ extern "C" void     CL_CDECL    CL_ItemIcon_Unload(void);
 extern "C" void     CL_CDECL    CL_Stage_IntermissionStep(void);
 extern "C" void     CL_CDECL    CL_Stage_BonusUnlockPrompt(void);
 extern "C" void     CL_CDECL    CL_Stage_CreditsStep(void);
+#ifdef CL_VITA3K_SOAK_TEST
+extern "C" int32_t  CL_THISCALL CD3DApplication_Create(void* self, void* hInstance);
+extern "C" int32_t  CL_THISCALL MT_MAIN_FRAMEWORK_PostDeviceFrameworkInit(void* self, void* hInstance);
+extern "C" int32_t  CL_THISCALL CD3DApplication_Render3DEnvironment(void* self);
+extern "C" void     CL_CDECL    CL_Task_StartSlot(int32_t slot, uintptr_t tick_fn, uintptr_t enter_fn, uintptr_t exit_fn);
+extern "C" void     CL_CDECL    CL_GameMode_Tick(void);
+extern "C" void     CL_CDECL    CL_GameMode_DummyIdle(void);
+extern "C" void     CL_CDECL    CL_GameMode_Exit(void);
+extern "C" uint8_t  CL_CDECL    CL_Movie_IsPlaying(void);
+extern "C" void     CL_CDECL    CL_Combat_Tick(void);
+void cl_soak_request_fb_capture(const char* tga_path_or_null);
+bool cl_soak_take_fb_stats(float* out_nb_pct, float* out_luma,
+                           uint8_t* out_mr, uint8_t* out_mg, uint8_t* out_mb,
+                           uint32_t* out_dip, uint32_t* out_up, uint32_t* out_tris);
+extern uint8_t g_soak_pad_pkt2_and;
+extern uint8_t g_soak_pad_pkt3_and;
+#endif
 }
 
 namespace {
@@ -139,6 +157,7 @@ void build_persp_fov_lh(float* out, float fovy_rad, float aspect, float zn, floa
   out[14] = (-zn * zf) / (zf - zn);
 }
 
+#ifndef CL_VITA3K_SOAK_TEST
 void run_verify_3d_stage_and_sieg(void* fw) {
   using namespace cl_decomp;
   sceClibPrintf("[CL-3D-VERIFY] Entering 3D stage + Sieg + cloak verification (ST01.PAC + p000.cpc)...\n");
@@ -402,6 +421,7 @@ void run_verify_3d_stage_and_sieg(void* fw) {
   }
   sceClibPrintf("[CL-3D-VERIFY] Completed animated Idle + Cloth + GCS lighting dump!\n");
 }
+#endif
 
 #ifdef CL_VITA3K_SOAK_TEST
 void soak_log_line(bool truncate, const char* fmt, ...) {
@@ -635,9 +655,22 @@ void run_soak_all_stages(void* fw) {
         snprintf(tga_path, sizeof(tga_path), "ux0:data/chaos_legion/r12_st%02u.tga", static_cast<unsigned>(st));
         cl_vita_verify_3d_dump(tga_path);
       }
+      if (f == 19) {
+        const bool save_tga = (st == 1U || st == 10U || st == 22U || st == 30U || st == 37U || st == 38U || st == 39U);
+        char fb_tga[128]{};
+        if (save_tga) {
+          snprintf(fb_tga, sizeof(fb_tga), "ux0:data/chaos_legion/vita_soak_st%02u.tga", static_cast<unsigned>(st));
+        }
+        cl_soak_request_fb_capture(save_tga ? fb_tga : nullptr);
+      }
       cl_plat_d3d_present(dev);
     }
     cl_globals::g_PadBtnTrigArr[0] = 0U;
+
+    float fb_nb = -1.0f, fb_luma = -1.0f;
+    uint8_t fb_mr = 0U, fb_mg = 0U, fb_mb = 0U;
+    uint32_t fb_dip = 0U, fb_up = 0U, fb_tris = 0U;
+    cl_soak_take_fb_stats(&fb_nb, &fb_luma, &fb_mr, &fb_mg, &fb_mb, &fb_dip, &fb_up, &fb_tris);
 
     CL_Actors_SyncDesc6C();
     int actor_cnt = 0;
@@ -655,8 +688,17 @@ void run_soak_all_stages(void* fw) {
     CL_ActorList_Reset();
     CL_Hud_Shutdown();
 
-    soak_log_line(false, "[SOAK] ST%02u OK load_steps=%d actors=%d\n",
-                  static_cast<unsigned>(st), load_steps, actor_cnt);
+    const struct mallinfo mi_st = mallinfo();
+    soak_log_line(false,
+                  "[SOAK] ST%02u OK load_steps=%d actors=%d fb(nb=%.1f%% luma=%.1f max=%u,%u,%u dip=%u up=%u tris=%u) "
+                  "mem(vram=%u ram=%u heap=%u)\n",
+                  static_cast<unsigned>(st), load_steps, actor_cnt,
+                  fb_nb, fb_luma, static_cast<unsigned>(fb_mr), static_cast<unsigned>(fb_mg),
+                  static_cast<unsigned>(fb_mb), static_cast<unsigned>(fb_dip),
+                  static_cast<unsigned>(fb_up), static_cast<unsigned>(fb_tris),
+                  static_cast<unsigned>(vglMemFree(VGL_MEM_VRAM)),
+                  static_cast<unsigned>(vglMemFree(VGL_MEM_RAM)),
+                  static_cast<unsigned>(mi_st.uordblks));
     log_soak_mem("stage_done", static_cast<int>(st));
   }
 
@@ -691,13 +733,683 @@ void run_soak_all_stages(void* fw) {
   soak_log_line(false, "[SOAK] ALL_39_STAGES_PASSED\n");
   CL_MainGameShutdown();
 }
+
+void run_stage14_skip_repro(void* fw) {
+  using namespace cl_decomp;
+  soak_log_line(true, "[ST14-REPRO] Starting FULL Stage 14 (SCENE09->ST37->SCENE10->ST38->SIELA->ST39->EPILOGUE skip->Result->Credits) on real HW...\n");
+  if (CD3DApplication_Create(fw, nullptr) < 0) {
+    soak_log_line(false, "[ST14-REPRO] FAIL: CD3DApplication_Create failed\n");
+    return;
+  }
+  if (MT_MAIN_FRAMEWORK_PostDeviceFrameworkInit(fw, nullptr) != 0) {
+    soak_log_line(false, "[ST14-REPRO] FAIL: PostDeviceFrameworkInit failed\n");
+    return;
+  }
+  for (int i = 0; i < 6; ++i) {
+    CD3DApplication_Render3DEnvironment(fw);
+  }
+  CL_Title_StopMovie();
+  CL_NewGame_InitSaveParams(0U);
+
+  uint8_t* mc = reinterpret_cast<uint8_t*>(cl_globals::g_MissionConfigWork);
+  uint8_t* msd = reinterpret_cast<uint8_t*>(cl_globals::g_MenuSlotData);
+  uint8_t* p0 = reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf);
+  int16_t* gm16 = reinterpret_cast<int16_t*>(cl_globals::g_GameModeWork);
+  mc[0x00] = 0U; // ensure movies are NOT auto-skipped
+  mc[0x0e] = 0U; // Sieg
+  mc[0x0f] = 0U; // Sieg
+  CL_GameMode_ResetWork();
+  gm16[0] = 2;
+  gm16[1] = 14; // Stage 14 (Final Stage)
+  gm16[2] = 2;  // Full Stage 14: case 2 SCENE09 -> ST37 -> SCENE10 -> ST38 -> SIELA -> ST39 -> EPILOGUE -> Result
+  gm16[3] = 0;
+  CL_Task_StartSlot(0, reinterpret_cast<uintptr_t>(&CL_GameMode_Tick),
+                    reinterpret_cast<uintptr_t>(&CL_GameMode_DummyIdle),
+                    reinterpret_cast<uintptr_t>(&CL_GameMode_Exit));
+
+  auto kill_all_enemies = [&](const char* stage_tag, int frame_idx) {
+    uint32_t ah = 0U;
+    memcpy(&ah, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+    int kcnt = 0;
+    while (ah != 0U) {
+      uint8_t* a = cl_ptr32_decode<uint8_t>(ah);
+      if (!a) break;
+      if (a[0x1d0U] == 1U || a[0x1d0U] == 3U) {
+        int16_t zero_hp = 0;
+        memcpy(a + 0x1e0cU, &zero_hp, 2U);
+        ++kcnt;
+      }
+      memcpy(&ah, a + 0x0cU, 4U);
+    }
+    soak_log_line(false, "[ST14-REPRO] f=%d Zeroed HP on %d %s enemies/bosses\n", frame_idx, kcnt, stage_tag);
+  };
+
+  auto capture_and_log_fb = [&](const char* tag, const char* tga_path) {
+    cl_soak_request_fb_capture(tga_path);
+    CD3DApplication_Render3DEnvironment(fw);
+    float nb = -1.0f, luma = -1.0f;
+    uint8_t mr = 0U, mg = 0U, mb = 0U;
+    uint32_t dip = 0U, up = 0U, tris = 0U;
+    const bool ok = cl_soak_take_fb_stats(&nb, &luma, &mr, &mg, &mb, &dip, &up, &tris);
+    const struct mallinfo mi = mallinfo();
+    SceKernelFreeMemorySizeInfo fmem{};
+    fmem.size = sizeof(fmem);
+    sceKernelGetFreeMemorySize(&fmem);
+    void* sub_d3d = cl_globals::g_TitleSubSprite.tex_handle
+        ? CL_TexObj_GetD3DTex(reinterpret_cast<void*>(cl_globals::g_TitleSubSprite.tex_handle))
+        : nullptr;
+    soak_log_line(false,
+        "[ST14-FB:%s] ok=%d nb=%.2f%% luma=%.2f max=(%u,%u,%u) draw(dip=%u up=%u tris=%u) "
+        "gm=(%d,%d,%d,%d) sub(ld=%u tex=0x%x d3d=%p path='%s') font=(0x%x,0x%x) "
+        "fade(ph=%d rgb=(%u,%u,%u) c0=0x%08x qt=%u act=%u) loop=%u paused=%u nl=%u "
+        "err=('%s':'%s') mem(vram=%u ram=%u phy=%u ufree=%d heap=%u)\n",
+        tag, ok ? 1 : 0, nb, luma,
+        static_cast<unsigned>(mr), static_cast<unsigned>(mg), static_cast<unsigned>(mb),
+        static_cast<unsigned>(dip), static_cast<unsigned>(up), static_cast<unsigned>(tris),
+        static_cast<int>(gm16[0]), static_cast<int>(gm16[1]), static_cast<int>(gm16[2]), static_cast<int>(gm16[3]),
+        static_cast<unsigned>(cl_globals::g_TitleSubLoaded),
+        static_cast<unsigned>(cl_globals::g_TitleSubSprite.tex_handle), sub_d3d,
+        cl_globals::g_TitleSubPath,
+        static_cast<unsigned>(cl_globals::g_FontTexHandles[0]),
+        static_cast<unsigned>(cl_globals::g_FontTexHandles[1]),
+        static_cast<int>(cl_globals::g_FadePhase),
+        static_cast<unsigned>(cl_globals::g_FadeR),
+        static_cast<unsigned>(cl_globals::g_FadeG),
+        static_cast<unsigned>(cl_globals::g_FadeB),
+        static_cast<unsigned>(cl_globals::g_FadeColors[0]),
+        static_cast<unsigned>(cl_globals::g_FadeQuadType),
+        static_cast<unsigned>(cl_globals::g_ScreenFadeActive),
+        static_cast<unsigned>(cl_globals::g_LoopActiveFlag),
+        static_cast<unsigned>(cl_globals::g_LoopPaused),
+        static_cast<unsigned>(cl_globals::g_NowLoadingActive_00694d88),
+        cl_globals::g_StartupErrorTitle, cl_globals::g_StartupErrorMessage,
+        static_cast<unsigned>(vglMemFree(VGL_MEM_VRAM)),
+        static_cast<unsigned>(vglMemFree(VGL_MEM_RAM)),
+        static_cast<unsigned>(vglMemFree(VGL_MEM_PHYCONT)),
+        fmem.size_user, static_cast<unsigned>(mi.uordblks));
+  };
+
+  int prev_gm2 = -1;
+  int prev_gm3 = -1;
+  int prev_csub = -1;
+  int prev_cst = -1;
+  int scene09_f = 0, st37_f = 0, scene10_f = 0, st38_f = 0, siela_f = 0, st39_f = 0, epi_f = 0;
+  int res_gm2_f = 0, res_gm3_f = 0, credits_f = 0;
+  bool skipped_scene09 = false, killed_st37 = false, cap_st37 = false;
+  bool skipped_scene10 = false, killed_st38 = false, cap_st38 = false;
+  bool skipped_siela = false, killed_st39 = false, cap_st39 = false;
+  bool cap_epilogue = false, skipped_epilogue = false;
+  bool cap_res_fade = false, cap_res_ready = false, confirmed_result = false;
+  bool cap_credits = false;
+  const uint16_t hp200 = 200U;
+
+  for (int f = 0; f < 3600; ++f) {
+    const int gm2 = static_cast<int>(gm16[2]);
+    const int gm3 = static_cast<int>(gm16[3]);
+    const uint16_t cmode = *reinterpret_cast<const uint16_t*>(msd + 0x3e0U);
+    const uint16_t csub = *reinterpret_cast<const uint16_t*>(msd + 0x3e2U);
+    const uint8_t cut_flag = msd[0x00ad6384U - 0x00ad2a38U];
+    const uint16_t* fsw = cl_globals::g_FadeStateWords;
+    const uint8_t mov_play = CL_Movie_IsPlaying();
+
+    // Keep Sieg alive during automated combat steps
+    if (gm2 == 3 || gm2 == 5 || gm2 == 7) {
+      memcpy(p0 + 0x1e0cU, &hp200, 2U);
+    }
+
+    bool inject_start = false;
+    if (gm2 == 2) {
+      ++scene09_f;
+      if (!skipped_scene09 && scene09_f == 50) {
+        inject_start = true;
+        skipped_scene09 = true;
+        soak_log_line(false, "[ST14-REPRO] f=%d INJECT START to skip SCENE09.mp4 (mov=%u)\n", f, mov_play);
+      }
+    }
+    if (gm2 == 3 && cmode == 1U && csub >= 1U) {
+      if (cut_flag != 0U && (f % 8 == 0)) inject_start = true;
+      if (cut_flag == 0U) {
+        ++st37_f;
+        if (!cap_st37 && st37_f == 35) {
+          cap_st37 = true;
+          capture_and_log_fb("ST37", "ux0:data/chaos_legion/vita_st14_st37.tga");
+        }
+        if (!killed_st37 && st37_f == 45) {
+          killed_st37 = true;
+          kill_all_enemies("ST37", f);
+        }
+      }
+    }
+    if (gm2 == 4) {
+      ++scene10_f;
+      if (!skipped_scene10 && scene10_f == 50) {
+        inject_start = true;
+        skipped_scene10 = true;
+        soak_log_line(false, "[ST14-REPRO] f=%d INJECT START to skip SCENE10.mp4 (mov=%u)\n", f, mov_play);
+      }
+    }
+    if (gm2 == 5 && cmode == 1U && csub >= 1U) {
+      if (cut_flag != 0U && (f % 8 == 0)) inject_start = true;
+      if (cut_flag == 0U) {
+        ++st38_f;
+        if (!cap_st38 && st38_f == 35) {
+          cap_st38 = true;
+          capture_and_log_fb("ST38", "ux0:data/chaos_legion/vita_st14_st38.tga");
+        }
+        if (!killed_st38 && st38_f == 45) {
+          killed_st38 = true;
+          kill_all_enemies("ST38", f);
+        }
+      }
+    }
+    if (gm2 == 6) {
+      ++siela_f;
+      if (!skipped_siela && siela_f == 55) {
+        inject_start = true;
+        skipped_siela = true;
+        soak_log_line(false, "[ST14-REPRO] f=%d INJECT START to skip SIELA.mp4 (mov=%u)\n", f, mov_play);
+      }
+    }
+    if (gm2 == 7 && cmode == 1U && csub >= 1U) {
+      if (cut_flag != 0U && (f % 8 == 0)) inject_start = true;
+      if (cut_flag == 0U) {
+        ++st39_f;
+        if (!cap_st39 && st39_f == 45) {
+          cap_st39 = true;
+          capture_and_log_fb("ST39_SIELA", "ux0:data/chaos_legion/vita_st14_st39.tga");
+        }
+        if (!killed_st39 && st39_f == 60) {
+          killed_st39 = true;
+          kill_all_enemies("ST39", f);
+        }
+      }
+    }
+    if (gm2 == 8) {
+      ++epi_f;
+      if (!cap_epilogue && epi_f == 65) {
+        cap_epilogue = true;
+        capture_and_log_fb("EPILOGUE_MID", "ux0:data/chaos_legion/vita_st14_epilogue.tga");
+      }
+      // Mirror real user timing (~90 frames = ~1.5s into EPILOGUE.mp4)
+      if (!skipped_epilogue && epi_f == 90) {
+        inject_start = true;
+        skipped_epilogue = true;
+        soak_log_line(false, "[ST14-REPRO] f=%d INJECT START to skip EPILOGUE.mp4 (mov=%u)\n", f, mov_play);
+      }
+    }
+    if (gm2 == 9) {
+      if (gm3 == 2) {
+        ++res_gm2_f;
+        if (!cap_res_fade && res_gm2_f == 25) {
+          cap_res_fade = true;
+          capture_and_log_fb("RESULT_FADE_GM3_2", "ux0:data/chaos_legion/vita_st14_res_fade.tga");
+        }
+      } else if (gm3 == 3) {
+        ++res_gm3_f;
+        if (!cap_res_ready && res_gm3_f == 15) {
+          cap_res_ready = true;
+          capture_and_log_fb("RESULT_READY_GM3_3", "ux0:data/chaos_legion/vita_st14_result.tga");
+        }
+        if (!confirmed_result && res_gm3_f == 35) {
+          inject_start = true;
+          confirmed_result = true;
+          soak_log_line(false, "[ST14-REPRO] f=%d INJECT START at Stage_ResultStep gm3=3\n", f);
+        }
+      }
+    }
+    if (gm2 == 11) {
+      ++credits_f;
+      if (!cap_credits && credits_f == 30) {
+        cap_credits = true;
+        capture_and_log_fb("CREDITS_CASE11", "ux0:data/chaos_legion/vita_st14_credits.tga");
+        soak_log_line(false, "[ST14-REPRO] REACHED_CREDITS_CLEANLY (stopping before save prompt to preserve user saves)\n");
+        break;
+      }
+    }
+
+    if (inject_start) {
+      cl_globals::g_PadBtnTrigArr[0] |= 0x0800U;
+    }
+
+    CD3DApplication_Render3DEnvironment(fw);
+
+    const int ngm2 = static_cast<int>(gm16[2]);
+    const int ngm3 = static_cast<int>(gm16[3]);
+    const int ncsub = static_cast<int>(*reinterpret_cast<const uint16_t*>(msd + 0x3e2U));
+    const int ncst = static_cast<int>(*reinterpret_cast<const uint16_t*>(msd + 0x3e4U));
+
+    if (ngm2 != prev_gm2 || (ngm2 >= 9 && ngm3 != prev_gm3) || ncsub != prev_csub || ncst != prev_cst || (f % 60 == 0)) {
+      soak_log_line(false,
+          "[ST14] f=%d gm2=%d gm3=%d stg=%u cm=%u csub=%d cst=%d cut=%u fc6=%u fcol=0x%08x loop=%u nl=%u fcr=%u fsw=(%u,%u) mov=%u drw=%u paused=%u\n",
+          f, ngm2, ngm3, static_cast<unsigned>(mc[0x10]),
+          static_cast<unsigned>(*reinterpret_cast<const uint16_t*>(msd + 0x3e0U)),
+          ncsub, ncst,
+          static_cast<unsigned>(msd[0x00ad6384U - 0x00ad2a38U]),
+          static_cast<unsigned>(msd[0x00ad63c6U - 0x00ad2a38U]),
+          static_cast<unsigned>(*reinterpret_cast<const uint32_t*>(msd + (0x00ad61a8U - 0x00ad2a38U))),
+          static_cast<unsigned>(cl_globals::g_LoopActiveFlag),
+          static_cast<unsigned>(cl_globals::g_NowLoadingActive_00694d88),
+          static_cast<unsigned>(cl_globals::g_FadeCaptureReq),
+          static_cast<unsigned>(fsw[0]), static_cast<unsigned>(fsw[6]),
+          static_cast<unsigned>(CL_Movie_IsPlaying()),
+          static_cast<unsigned>(cl_globals::g_D3DDrawCallCount),
+          static_cast<unsigned>(cl_globals::g_LoopPaused));
+      prev_gm2 = ngm2;
+      prev_gm3 = ngm3;
+      prev_csub = ncsub;
+      prev_cst = ncst;
+    }
+  }
+  soak_log_line(false, "[ST14-REPRO] DONE gm2=%d gm3=%d stg=%u st37=%d st38=%d st39=%d epi=%d res2=%d res3=%d cred=%d\n",
+                static_cast<int>(gm16[2]), static_cast<int>(gm16[3]), static_cast<unsigned>(mc[0x10]),
+                st37_f, st38_f, st39_f, epi_f, res_gm2_f, res_gm3_f, credits_f);
+  CL_MainGameShutdown();
+}
+
+void run_real_save_stage14_repro(void* fw, bool trainer_arrow_ohk) {
+  using namespace cl_decomp;
+  soak_log_line(true, "[REAL-ST14] Starting REAL BOOT -> LOAD SAVE (Slot 0, read-only) -> Intermission -> Full Stage 14 (trainer_arrow_ohk=%d)...\n",
+                trainer_arrow_ohk ? 1 : 0);
+  if (CD3DApplication_Create(fw, nullptr) < 0) {
+    soak_log_line(false, "[REAL-ST14] FAIL: CD3DApplication_Create failed\n");
+    return;
+  }
+  if (MT_MAIN_FRAMEWORK_PostDeviceFrameworkInit(fw, nullptr) != 0) {
+    soak_log_line(false, "[REAL-ST14] FAIL: PostDeviceFrameworkInit failed\n");
+    return;
+  }
+
+  uint8_t* mc = reinterpret_cast<uint8_t*>(cl_globals::g_MissionConfigWork);
+  uint8_t* msd = reinterpret_cast<uint8_t*>(cl_globals::g_MenuSlotData);
+  uint8_t* p0 = reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf);
+  uint8_t* work = reinterpret_cast<uint8_t*>(cl_globals::g_MsgWinWork);
+  int16_t* gm16 = reinterpret_cast<int16_t*>(cl_globals::g_GameModeWork);
+  const uint8_t* cfg8 = reinterpret_cast<const uint8_t*>(cl_globals::g_GameConfig);
+
+  auto log_boss_status = [&](const char* tag, int frame_idx) {
+    uint32_t ah = 0U;
+    memcpy(&ah, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+    int alive = 0;
+    int32_t sum_hp = 0;
+    int16_t max_hp = 0;
+    while (ah != 0U) {
+      const uint8_t* a = cl_ptr32_decode<const uint8_t>(ah);
+      if (!a) break;
+      if (a[0x1d0U] == 1U || a[0x1d0U] == 3U) {
+        int16_t hp = 0;
+        memcpy(&hp, a + 0x1e0cU, 2U);
+        if (hp > 0) { ++alive; sum_hp += hp; if (hp > max_hp) max_hp = hp; }
+      }
+      memcpy(&ah, a + 0x0cU, 4U);
+    }
+    soak_log_line(false,
+        "[OHK-%s] f=%d alive=%d sum_hp=%d max_hp=%d summoned=%u leg_slot=%u crest=(%u,%u) ohk=%u\n",
+        tag, frame_idx, alive, sum_hp, static_cast<int>(max_hp),
+        static_cast<unsigned>(msd[0x00ad2e91U - 0x00ad2a38U]),
+        static_cast<unsigned>(msd[0x00ad2e92U - 0x00ad2a38U]),
+        static_cast<unsigned>(mc[0x06]), static_cast<unsigned>(mc[0x07]),
+        static_cast<unsigned>(cl_globals::g_TrainerOneHitKill));
+  };
+
+  auto kill_all_enemies = [&](const char* stage_tag, int frame_idx) {
+    uint32_t ah = 0U;
+    memcpy(&ah, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+    int kcnt = 0;
+    while (ah != 0U) {
+      uint8_t* a = cl_ptr32_decode<uint8_t>(ah);
+      if (!a) break;
+      if (a[0x1d0U] == 1U || a[0x1d0U] == 3U) {
+        int16_t zero_hp = 0;
+        memcpy(a + 0x1e0cU, &zero_hp, 2U);
+        ++kcnt;
+      }
+      memcpy(&ah, a + 0x0cU, 4U);
+    }
+    soak_log_line(false, "[REAL-ST14] f=%d Zeroed HP on %d %s enemies/bosses\n", frame_idx, kcnt, stage_tag);
+  };
+
+  auto capture_and_log_fb = [&](const char* tag, const char* tga_path) {
+    cl_soak_request_fb_capture(tga_path);
+    CD3DApplication_Render3DEnvironment(fw);
+    float nb = -1.0f, luma = -1.0f;
+    uint8_t mr = 0U, mg = 0U, mb = 0U;
+    uint32_t dip = 0U, up = 0U, tris = 0U;
+    const bool ok = cl_soak_take_fb_stats(&nb, &luma, &mr, &mg, &mb, &dip, &up, &tris);
+    const struct mallinfo mi = mallinfo();
+    SceKernelFreeMemorySizeInfo fmem{};
+    fmem.size = sizeof(fmem);
+    sceKernelGetFreeMemorySize(&fmem);
+    void* sub_d3d = cl_globals::g_TitleSubSprite.tex_handle
+        ? CL_TexObj_GetD3DTex(reinterpret_cast<void*>(cl_globals::g_TitleSubSprite.tex_handle))
+        : nullptr;
+    soak_log_line(false,
+        "[REAL-FB:%s] ok=%d nb=%.2f%% luma=%.2f max=(%u,%u,%u) draw(dip=%u up=%u tris=%u) "
+        "prdy=%u initr=%u bat=(%u,%u) cust=%u "
+        "gm=(%d,%d,%d,%d) mc=(0:%u e:%u f:%u stg:%u) cfg22=(%u,%u,%u,%u,%u,%u,%u) "
+        "rt(near=%u alpha=%u bump=%u saver=%u) sub(ld=%u tex=0x%x d3d=%p path='%s') font=(0x%x,0x%x) "
+        "fade(ph=%d rgb=(%u,%u,%u) c0=0x%08x qt=%u act=%u) loop=%u paused=%u nl=%u "
+        "err=('%s':'%s') mem(vram=%u ram=%u ufree=%d heap=%u)\n",
+        tag, ok ? 1 : 0, nb, luma,
+        static_cast<unsigned>(mr), static_cast<unsigned>(mg), static_cast<unsigned>(mb),
+        static_cast<unsigned>(dip), static_cast<unsigned>(up), static_cast<unsigned>(tris),
+        static_cast<unsigned>(cl_globals::g_D3DRenderPrimitiveReady),
+        static_cast<unsigned>(cl_globals::g_D3DInitReady),
+        static_cast<unsigned>(cl_globals::g_2DBatchActive),
+        static_cast<unsigned>(cl_globals::g_2DBatchFvfMode),
+        static_cast<unsigned>(cl_globals::g_UseCustomResolution),
+        static_cast<int>(gm16[0]), static_cast<int>(gm16[1]), static_cast<int>(gm16[2]), static_cast<int>(gm16[3]),
+        static_cast<unsigned>(mc[0]), static_cast<unsigned>(mc[0x0e]), static_cast<unsigned>(mc[0x0f]),
+        static_cast<unsigned>(mc[0x10]),
+        static_cast<unsigned>(cfg8[0x22]), static_cast<unsigned>(cfg8[0x23]), static_cast<unsigned>(cfg8[0x24]),
+        static_cast<unsigned>(cfg8[0x25]), static_cast<unsigned>(cfg8[0x26]), static_cast<unsigned>(cfg8[0x27]),
+        static_cast<unsigned>(cfg8[0x28]),
+        static_cast<unsigned>(cl_globals::g_CameraNearClampMode),
+        static_cast<unsigned>(cl_globals::g_StageEnvAlphaMode),
+        static_cast<unsigned>(cl_globals::g_BumpOrDualTexMode),
+        static_cast<unsigned>(cl_globals::g_ScreenSaverMode),
+        static_cast<unsigned>(cl_globals::g_TitleSubLoaded),
+        static_cast<unsigned>(cl_globals::g_TitleSubSprite.tex_handle), sub_d3d,
+        cl_globals::g_TitleSubPath,
+        static_cast<unsigned>(cl_globals::g_FontTexHandles[0]),
+        static_cast<unsigned>(cl_globals::g_FontTexHandles[1]),
+        static_cast<int>(cl_globals::g_FadePhase),
+        static_cast<unsigned>(cl_globals::g_FadeR),
+        static_cast<unsigned>(cl_globals::g_FadeG),
+        static_cast<unsigned>(cl_globals::g_FadeB),
+        static_cast<unsigned>(cl_globals::g_FadeColors[0]),
+        static_cast<unsigned>(cl_globals::g_FadeQuadType),
+        static_cast<unsigned>(cl_globals::g_ScreenFadeActive),
+        static_cast<unsigned>(cl_globals::g_LoopActiveFlag),
+        static_cast<unsigned>(cl_globals::g_LoopPaused),
+        static_cast<unsigned>(cl_globals::g_NowLoadingActive_00694d88),
+        cl_globals::g_StartupErrorTitle, cl_globals::g_StartupErrorMessage,
+        static_cast<unsigned>(vglMemFree(VGL_MEM_VRAM)),
+        static_cast<unsigned>(vglMemFree(VGL_MEM_RAM)),
+        fmem.size_user, static_cast<unsigned>(mi.uordblks));
+  };
+
+  int prev_gm0 = -1, prev_gm1 = -1, prev_gm2 = -1, prev_gm3 = -1;
+  int inter_f = 0, scene09_f = 0, st37_f = 0, scene10_f = 0, st38_f = 0, siela_f = 0, st39_f = 0, epi_f = 0;
+  int res_gm2_f = 0, res_gm3_f = 0, credits_f = 0;
+  bool cap_inter = false;
+  bool skipped_scene09 = false, killed_st37 = false, cap_st37 = false;
+  bool skipped_scene10 = false, killed_st38 = false, cap_st38 = false;
+  bool skipped_siela = false, killed_st39 = false, cap_st39 = false;
+  bool cap_epilogue = false, skipped_epilogue = false;
+  bool cap_res_fade = false, cap_res_early = false, cap_res_late = false, confirmed_result = false;
+  bool cap_credits = false;
+  bool trainer_configured = false;
+  const uint16_t hp200 = 200U;
+
+  for (int f = 0; f < 6500; ++f) {
+    g_soak_pad_pkt2_and = 0xffU;
+    g_soak_pad_pkt3_and = 0xffU;
+    const int gm0 = static_cast<int>(gm16[0]);
+    const int gm1 = static_cast<int>(gm16[1]);
+    const int gm2 = static_cast<int>(gm16[2]);
+    const int gm3 = static_cast<int>(gm16[3]);
+    const uint16_t cmode = *reinterpret_cast<const uint16_t*>(msd + 0x3e0U);
+    const uint16_t csub = *reinterpret_cast<const uint16_t*>(msd + 0x3e2U);
+    const uint8_t cut_flag = msd[0x00ad6384U - 0x00ad2a38U];
+    const uint32_t fcol = *reinterpret_cast<const uint32_t*>(msd + (0x00ad61a8U - 0x00ad2a38U));
+    const uint8_t mov_play = CL_Movie_IsPlaying();
+
+    uint32_t inject_trig = 0U;
+
+    // In trainer_arrow_ohk mode, enable Trainer (One-Hit Kill + Freeze HP/SP) + Malice (Arrow) in Intermission
+    if (trainer_arrow_ohk && !trainer_configured && gm0 == 2 && gm1 == 14 && gm2 == 0 && gm3 >= 3) {
+      trainer_configured = true;
+      CLTrainerState& ts = cl_trainer_state();
+      ts.enabled = true;
+      ts.one_hit_kill = true;
+      ts.freeze_health = true;
+      ts.freeze_soul = true;
+      cl_trainer_apply_frame();
+      const uint8_t orig_c1 = mc[0x06];
+      const uint8_t orig_c2 = mc[0x07];
+      // Ensure Malice (Legion Arrow = id 2) is in Crest 1 (in RAM only, never saved!)
+      mc[0x05] |= (1U << 2U);
+      if (mc[0x06] != 2U) {
+        if (mc[0x07] == 2U) mc[0x07] = orig_c1;
+        mc[0x06] = 2U;
+      }
+      if (mc[0x04] < 1U) mc[0x04] = 1U;
+      soak_log_line(false,
+          "[OHK-INIT] Enabled Trainer(OHK+HP+SP) orig_crest=(%u,%u) -> now=(%u,%u) owned=0x%02x ohk=%u\n",
+          orig_c1, orig_c2, mc[0x06], mc[0x07], mc[0x05], static_cast<unsigned>(cl_globals::g_TrainerOneHitKill));
+    }
+
+    // Phase A: Boot -> CAPROGO -> Title -> Load Game (Slot 0)
+    if (gm0 != 2) {
+      // Wait for CAPROGO/Title settle, then pulse START/Confirm gently to enter LOAD GAME -> Slot 0 -> YES
+      if (f >= 90 && (f % 45 == 0)) {
+        // Never select New Game (0) if cursor is 1 (LOAD GAME); if Load Yes/No has cursor on NO (1), move LEFT first
+        if (work[0x55] == 1U) {
+          inject_trig |= 0x8000U; // LEFT -> YES
+          soak_log_line(false, "[REAL-ST14] f=%d Title/Load LEFT (work55=1 -> YES)\n", f);
+        } else {
+          inject_trig |= 0x0800U; // START/CONFIRM
+          soak_log_line(false, "[REAL-ST14] f=%d Title/Load START cur=%d mov=%u\n",
+                        f, static_cast<int>(cl_globals::g_TitleCursorIdx), mov_play);
+        }
+      }
+    } else if (gm1 == 14 && gm2 == 0) {
+      // Phase B: Intermission (Stage 14 case 0)
+      if (gm3 >= 3) ++inter_f;
+      if (!cap_inter && inter_f == 50) {
+        cap_inter = true;
+        capture_and_log_fb("INTERMISSION", "ux0:data/chaos_legion/vita_real_inter.tga");
+      }
+      if (inter_f >= 60 && (inter_f % 35 == 0)) {
+        const uint8_t ist = work[0x18];
+        const uint8_t isub = work[0x19];
+        const uint8_t icur = work[0x4c];
+        soak_log_line(false, "[REAL-ST14] f=%d Inter tick ist=%u isub=%u icur=%u yn=%u\n",
+                      f, ist, isub, icur, static_cast<unsigned>(work[0x55]));
+        if (ist == 1U && isub == 1U) {
+          if (icur != 8U) {
+            inject_trig |= 0x1000U; // UP once wraps 0 -> 8 (Stage Panel / Next Stage)
+          } else {
+            inject_trig |= 0x0800U; // Confirm item 8 -> Stage Panel (ist=12)
+          }
+        } else if (ist == 12U && isub == 1U) {
+          if (work[0x55] == 1U) {
+            inject_trig |= 0x8000U; // LEFT -> YES
+          } else {
+            inject_trig |= 0x0800U; // Confirm Stage 14!
+          }
+        }
+      }
+    } else if (gm1 == 14) {
+      // Keep Sieg alive in combat
+      if (gm2 == 3 || gm2 == 5 || gm2 == 7) {
+        memcpy(p0 + 0x1e0cU, &hp200, 2U);
+      }
+      if (gm2 == 2) {
+        ++scene09_f;
+        if (!skipped_scene09 && scene09_f == 60) {
+          inject_trig |= 0x0800U;
+          skipped_scene09 = true;
+          soak_log_line(false, "[REAL-ST14] f=%d INJECT START skip SCENE09\n", f);
+        }
+      } else if (gm2 == 3 && cmode == 1U && csub >= 1U) {
+        if (cut_flag != 0U && (f % 8 == 0)) inject_trig |= 0x0800U;
+        if (cut_flag == 0U) {
+          ++st37_f;
+          if (!cap_st37 && (fcol == 0U || st37_f == 90)) {
+            cap_st37 = true;
+            capture_and_log_fb("ST37", "ux0:data/chaos_legion/vita_real_st37.tga");
+          }
+          if (!killed_st37 && st37_f == 95) {
+            killed_st37 = true;
+            kill_all_enemies("ST37", f);
+          }
+        }
+      } else if (gm2 == 4) {
+        ++scene10_f;
+        if (!skipped_scene10 && scene10_f == 60) {
+          inject_trig |= 0x0800U;
+          skipped_scene10 = true;
+          soak_log_line(false, "[REAL-ST14] f=%d INJECT START skip SCENE10\n", f);
+        }
+      } else if (gm2 == 5 && cmode == 1U && csub >= 1U) {
+        if (cut_flag != 0U && (f % 8 == 0)) inject_trig |= 0x0800U;
+        if (cut_flag == 0U) {
+          ++st38_f;
+          if (!cap_st38 && (fcol == 0U || st38_f == 90)) {
+            cap_st38 = true;
+            capture_and_log_fb("ST38", "ux0:data/chaos_legion/vita_real_st38.tga");
+          }
+          if (!killed_st38 && st38_f == 95) {
+            killed_st38 = true;
+            kill_all_enemies("ST38", f);
+          }
+        }
+      } else if (gm2 == 6) {
+        ++siela_f;
+        if (!skipped_siela && siela_f == 60) {
+          inject_trig |= 0x0800U;
+          skipped_siela = true;
+          soak_log_line(false, "[REAL-ST14] f=%d INJECT START skip SIELA\n", f);
+        }
+      } else if (gm2 == 7 && cmode == 1U && csub >= 1U) {
+        if (cut_flag != 0U && (f % 8 == 0)) inject_trig |= 0x0800U;
+        if (cut_flag == 0U) {
+          ++st39_f;
+          if (trainer_arrow_ohk) {
+            const uint8_t summoned = msd[0x00ad2e91U - 0x00ad2a38U];
+            if ((st39_f % 30) == 1) {
+              log_boss_status("ST39", f);
+            }
+            // Hold R1 (Lock-on)
+            g_soak_pad_pkt3_and &= 0xf7U;
+            // Summon Malice (Legion Arrow) via real L1 press if not yet summoned
+            if (summoned == 0U && st39_f >= 15 && (st39_f % 20) >= 0 && (st39_f % 20) < 4) {
+              g_soak_pad_pkt3_and &= 0xfbU; // L1
+            } else if (summoned != 0U) {
+              // Command Malice (Legion Arrow) to shoot Siela! Pulse TRIANGLE (Force) & CIRCLE (Assist)
+              if ((st39_f % 16) < 4) {
+                g_soak_pad_pkt3_and &= 0xefU; // TRIANGLE (Force Attack)
+              } else if ((st39_f % 16) >= 8 && (st39_f % 16) < 12) {
+                g_soak_pad_pkt3_and &= 0xdfU; // CIRCLE (Legion Attack)
+              }
+            }
+            if (!cap_st39 && st39_f == 65) {
+              cap_st39 = true;
+              capture_and_log_fb("ST39_ARROW_OHK", "ux0:data/chaos_legion/vita_real_st39.tga");
+            }
+            // Safety fallback ONLY if Malice couldn't hit Siela within 700 frames (12s)
+            if (!killed_st39 && st39_f == 700) {
+              killed_st39 = true;
+              soak_log_line(false, "[OHK-ST39] Malice did not kill Siela in 700f -> fallback zero HP\n");
+              kill_all_enemies("ST39", f);
+            }
+          } else {
+            if (!cap_st39 && st39_f == 45) {
+              cap_st39 = true;
+              capture_and_log_fb("ST39_SIELA", "ux0:data/chaos_legion/vita_real_st39.tga");
+            }
+            if (!killed_st39 && st39_f == 60) {
+              killed_st39 = true;
+              kill_all_enemies("ST39", f);
+            }
+          }
+        }
+      } else if (gm2 == 8) {
+        ++epi_f;
+        if (!cap_epilogue && epi_f == 90) {
+          cap_epilogue = true;
+          capture_and_log_fb("EPILOGUE_MID", "ux0:data/chaos_legion/vita_real_epilogue.tga");
+        }
+        // Match exact user skip frame (f=122 in user's cl_diag.log!)
+        if (!skipped_epilogue && epi_f == 122) {
+          inject_trig |= 0x0800U;
+          skipped_epilogue = true;
+          soak_log_line(false, "[REAL-ST14] f=%d INJECT START skip EPILOGUE (epi_f=%d mov=%u)\n", f, epi_f, mov_play);
+        }
+      } else if (gm2 == 9) {
+        if (gm3 == 2) {
+          ++res_gm2_f;
+          if (!cap_res_fade && res_gm2_f == 30) {
+            cap_res_fade = true;
+            capture_and_log_fb("RESULT_GM3_2", "ux0:data/chaos_legion/vita_real_res_gm3_2.tga");
+          }
+        } else if (gm3 == 3) {
+          ++res_gm3_f;
+          if (!cap_res_early && res_gm3_f == 10) {
+            cap_res_early = true;
+            capture_and_log_fb("RESULT_GM3_3_EARLY", "ux0:data/chaos_legion/vita_real_res_gm3_3_early.tga");
+          }
+          if (!cap_res_late && res_gm3_f == 120) {
+            cap_res_late = true;
+            capture_and_log_fb("RESULT_GM3_3_LATE", "ux0:data/chaos_legion/vita_real_res_gm3_3_late.tga");
+          }
+          if (!confirmed_result && res_gm3_f == 135) {
+            inject_trig |= 0x0800U;
+            confirmed_result = true;
+            soak_log_line(false, "[REAL-ST14] f=%d INJECT START at Result gm3=3\n", f);
+          }
+        }
+      } else if (gm2 == 11) {
+        ++credits_f;
+        if (!cap_credits && credits_f == 30) {
+          cap_credits = true;
+          capture_and_log_fb("CREDITS_CASE11", "ux0:data/chaos_legion/vita_real_credits.tga");
+          soak_log_line(false, "[REAL-ST14] REACHED_CREDITS_CLEANLY (stopping before save prompt)\n");
+          break;
+        }
+      }
+    }
+
+    if (inject_trig != 0U) {
+      cl_globals::g_PadBtnTrigArr[0] |= inject_trig;
+      cl_globals::g_PadBtnRepeatArr[0] |= inject_trig;
+    }
+
+    CD3DApplication_Render3DEnvironment(fw);
+
+    const int ngm0 = static_cast<int>(gm16[0]);
+    const int ngm1 = static_cast<int>(gm16[1]);
+    const int ngm2 = static_cast<int>(gm16[2]);
+    const int ngm3 = static_cast<int>(gm16[3]);
+    if (ngm0 != prev_gm0 || ngm1 != prev_gm1 || ngm2 != prev_gm2 ||
+        (ngm2 >= 9 && ngm3 != prev_gm3) || (f % 120 == 0)) {
+      soak_log_line(false, "[REAL-ST14] f=%d gm=(%d,%d,%d,%d) stg=%u cm=%u csub=%u cut=%u prdy=%u bat=%u loop=%u nl=%u mov=%u drw=%u\n",
+                    f, ngm0, ngm1, ngm2, ngm3, static_cast<unsigned>(mc[0x10]),
+                    static_cast<unsigned>(*reinterpret_cast<const uint16_t*>(msd + 0x3e0U)),
+                    static_cast<unsigned>(*reinterpret_cast<const uint16_t*>(msd + 0x3e2U)),
+                    static_cast<unsigned>(msd[0x00ad6384U - 0x00ad2a38U]),
+                    static_cast<unsigned>(cl_globals::g_D3DRenderPrimitiveReady),
+                    static_cast<unsigned>(cl_globals::g_2DBatchActive),
+                    static_cast<unsigned>(cl_globals::g_LoopActiveFlag),
+                    static_cast<unsigned>(cl_globals::g_NowLoadingActive_00694d88),
+                    static_cast<unsigned>(CL_Movie_IsPlaying()),
+                    static_cast<unsigned>(cl_globals::g_D3DDrawCallCount));
+      prev_gm0 = ngm0; prev_gm1 = ngm1; prev_gm2 = ngm2; prev_gm3 = ngm3;
+    }
+  }
+  soak_log_line(false, "[REAL-ST14] DONE gm=(%d,%d,%d,%d) inter=%d st37=%d st38=%d st39=%d epi=%d res2=%d res3=%d cred=%d\n",
+                static_cast<int>(gm16[0]), static_cast<int>(gm16[1]),
+                static_cast<int>(gm16[2]), static_cast<int>(gm16[3]),
+                inter_f, st37_f, st38_f, st39_f, epi_f, res_gm2_f, res_gm3_f, credits_f);
+  CL_MainGameShutdown();
+}
 #endif // CL_VITA3K_SOAK_TEST
 
 } // namespace
 
+namespace cl_decomp {
+extern void cl_plat_close_logs(void);
+extern void cl_vita_vfs_bigalloc_init(void);
+extern void cl_vita_vfs_bigalloc_log_stats(void);
+}
+
 extern "C" {
-__attribute__((used)) unsigned int sceUserMainThreadStackSize = 2U * 1024U * 1024U; // 2 MiB main thread stack on PS Vita
-__attribute__((used)) unsigned int _newlib_heap_size_user = 192U * 1024U * 1024U;   // 192 MiB Newlib heap (Extended Memory Mode ATTRIBUTE2=12)
+// Memory budget under ATTRIBUTE2=12 (365 MiB MAIN):
+//   144 MiB newlib heap + 48 MiB VFS bigalloc USER_RW arena (192 MiB total) + 4 MiB sceLibc + 4 MiB main stack.
+__attribute__((used)) unsigned int sceUserMainThreadStackSize = 4U * 1024U * 1024U; // 4 MiB main thread stack
+__attribute__((used)) unsigned int _newlib_heap_size_user     = 144U * 1024U * 1024U; // 144 MiB Newlib heap
+__attribute__((used)) unsigned int sceLibcHeapSize            = 4U * 1024U * 1024U; // 4 MiB Sony libc heap
 }
 
 int main(int argc, char* argv[]) {
@@ -708,13 +1420,24 @@ int main(int argc, char* argv[]) {
   scePowerSetBusClockFrequency(222);
   scePowerSetGpuClockFrequency(222);
   scePowerSetGpuXbarClockFrequency(166);
-  sceClibPrintf("[CL-DECOMP] Clocks: ARM=%dMHz BUS=%dMHz GPU=%dMHz XBAR=%dMHz\n",
-                scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
-                scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+
+  cl_vita::cpu_placement_init();
+  cl_vita::cpu_register_current_thread("cl_main", cl_vita::ThreadRole::Main, cl_vita::CpuCore::User0);
+  // Pre-allocate the 48 MiB VFS bigalloc USER_RW arena BEFORE vglInitWithCustomThreshold
+  // claims remaining user RAM (144 MiB newlib + 48 MiB bigalloc = 192 MiB total budget).
+  cl_decomp::cl_vita_vfs_bigalloc_init();
+
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
   sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
 
   cl_vita::audio_init(44100);
+  cl_vita::cpu_apply_pinning(cl_vita::cpu_pinning_requested());
+  cl_vita::cpu_placement_log_census();
+  cl_decomp::cl_plat_diag_log("boot ok clocks=(%d,%d,%d,%d)",
+                              scePowerGetArmClockFrequency(),
+                              scePowerGetBusClockFrequency(),
+                              scePowerGetGpuClockFrequency(),
+                              scePowerGetGpuXbarClockFrequency());
   cl_decomp::CL_Sound_InitSystem();
   cl_decomp::CL_Movie_InitSystem();
   cl_decomp::cl_trainer_reset_default();
@@ -727,7 +1450,23 @@ int main(int argc, char* argv[]) {
   cl_globals::g_SubFrameworkMgr = reinterpret_cast<uintptr_t>(fw);
 
 #ifdef CL_VITA3K_SOAK_TEST
-  run_soak_all_stages(fw);
+  {
+    SceUID ohk_fd  = sceIoOpen("ux0:data/chaos_legion/soak_trainer_arrow_st14.flag", SCE_O_RDONLY, 0);
+    SceUID real_fd = (ohk_fd < 0) ? sceIoOpen("ux0:data/chaos_legion/soak_real_save_st14.flag", SCE_O_RDONLY, 0) : -1;
+    SceUID st14_fd = (ohk_fd < 0 && real_fd < 0) ? sceIoOpen("ux0:data/chaos_legion/soak_stage14_skip.flag", SCE_O_RDONLY, 0) : -1;
+    if (ohk_fd >= 0) {
+      sceIoClose(ohk_fd);
+      run_real_save_stage14_repro(fw, true);
+    } else if (real_fd >= 0) {
+      sceIoClose(real_fd);
+      run_real_save_stage14_repro(fw, false);
+    } else if (st14_fd >= 0) {
+      sceIoClose(st14_fd);
+      run_stage14_skip_repro(fw);
+    } else {
+      run_soak_all_stages(fw);
+    }
+  }
 #else
   if (cl_decomp::cl_vita_verify_3d_enabled()) {
     run_verify_3d_stage_and_sieg(fw);
@@ -741,6 +1480,8 @@ int main(int argc, char* argv[]) {
   cl_decomp::CL_Title_StopMovie();
   cl_vita::audio_shutdown();
   cl_decomp::cl_vita_d3d_shutdown();
+  cl_decomp::cl_vita_vfs_bigalloc_log_stats();
+  cl_decomp::cl_plat_close_logs();
   sceKernelExitProcess(0);
   return 0;
 }

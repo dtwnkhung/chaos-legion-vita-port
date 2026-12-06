@@ -3,6 +3,7 @@
 #include "cl_platform.h"
 #include "d3d8_shim.h"
 #include "vita_pad_map.h"
+#include "vita_fs_cache.h"
 #include "cl_trainer.h"
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
@@ -11,6 +12,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/power.h>
 #include <psp2/touch.h>
 #include <ctype.h>
@@ -21,17 +23,6 @@
 namespace cl_decomp {
 
 namespace {
-
-int ascii_stricmp(const char* a, const char* b) {
-  while (*a && *b) {
-    int ca = tolower(static_cast<unsigned char>(*a));
-    int cb = tolower(static_cast<unsigned char>(*b));
-    if (ca != cb) return ca - cb;
-    ++a;
-    ++b;
-  }
-  return tolower(static_cast<unsigned char>(*a)) - tolower(static_cast<unsigned char>(*b));
-}
 
 void vita_translate_path(const char* in_path, char* out_path, size_t out_sz) {
   if (!in_path) {
@@ -53,73 +44,75 @@ void vita_translate_path(const char* in_path, char* out_path, size_t out_sz) {
   }
 }
 
-bool vita_resolve_case_insensitive(const char* base_root, const char* rel, char* out_path, size_t out_sz) {
-  char cur[512]{};
-  snprintf(cur, sizeof(cur), "%s", base_root);
-  char seg[256]{};
-  const char* p = rel;
-  while (*p == '/') ++p;
-  while (*p) {
-    const char* slash = strchr(p, '/');
-    size_t len = slash ? static_cast<size_t>(slash - p) : strlen(p);
-    if (len == 0) {
-      p = slash + 1;
-      continue;
-    }
-    if (len >= sizeof(seg)) return false;
-    memcpy(seg, p, len);
-    seg[len] = '\0';
+static constexpr const char* kVitaDataRoot = "ux0:data/chaos_legion";
+static constexpr const char* kVitaDataPrefix = "ux0:data/chaos_legion/";
 
-    SceUID dir = sceIoDopen(cur);
-    if (dir < 0) return false;
-    bool found = false;
-    SceIoDirent ent{};
-    while (sceIoDread(dir, &ent) > 0) {
-      if (ascii_stricmp(ent.d_name, seg) == 0) {
-        size_t clen = strlen(cur);
-        snprintf(cur + clen, sizeof(cur) - clen, "/%s", ent.d_name);
-        found = true;
-        break;
-      }
-    }
-    sceIoDclose(dir);
-    if (!found) return false;
-    if (!slash) break;
-    p = slash + 1;
+SceKernelLwMutexWork g_fs_cache_mtx{};
+bool g_fs_cache_mtx_ready = false;
+VitaFsCache g_fs_cache(kVitaDataRoot);
+
+void fs_cache_lock() {
+  if (!g_fs_cache_mtx_ready) {
+    sceKernelCreateLwMutex(&g_fs_cache_mtx, "cl_fs_cache_mtx", 0, 0, nullptr);
+    g_fs_cache_mtx_ready = true;
   }
-  snprintf(out_path, out_sz, "%s", cur);
+  sceKernelLockLwMutex(&g_fs_cache_mtx, 1, nullptr);
+}
+
+void fs_cache_unlock() {
+  if (g_fs_cache_mtx_ready) {
+    sceKernelUnlockLwMutex(&g_fs_cache_mtx, 1);
+  }
+}
+
+bool vita_enum_dir(const std::string& full_dir, std::vector<std::string>& out_names) {
+  SceUID dir = sceIoDopen(full_dir.c_str());
+  if (dir < 0) return false;
+  SceIoDirent ent{};
+  while (sceIoDread(dir, &ent) > 0) {
+    if (ent.d_name[0] != '\0') {
+      out_names.emplace_back(ent.d_name);
+    }
+  }
+  sceIoDclose(dir);
   return true;
 }
 
-SceUID vita_open_read_fallback(const char* path) {
+bool vita_resolve_cached_read_path(const char* path, char* out_path, size_t out_sz) {
+  if (!path || path[0] == '\0' || !out_path || out_sz == 0U) return false;
   char vpath[512]{};
   vita_translate_path(path, vpath, sizeof(vpath));
-  SceUID fd = sceIoOpen(vpath, SCE_O_RDONLY, 0);
-  if (fd >= 0) return fd;
-
-  const char* prefix = "ux0:data/chaos_legion/";
-  const size_t plen = strlen(prefix);
-  if (strncmp(vpath, prefix, plen) == 0) {
-    // Fast uppercase fallback (PC assets on Vita use uppercase filenames like TITLEBG.tga / UPPER)
-    char alt[512]{};
-    snprintf(alt, sizeof(alt), "%s", vpath);
-    const char* last_slash = strrchr(alt + plen, '/');
-    char* fname = last_slash ? const_cast<char*>(last_slash + 1) : (alt + plen);
-    char* dot = strrchr(fname, '.');
-    for (char* c = alt + plen; *c; ++c) {
-      if (dot && c >= dot) break;
-      *c = static_cast<char>(toupper(static_cast<unsigned char>(*c)));
-    }
-    fd = sceIoOpen(alt, SCE_O_RDONLY, 0);
-    if (fd >= 0) return fd;
-
-    char resolved[512]{};
-    if (vita_resolve_case_insensitive("ux0:data/chaos_legion", vpath + plen, resolved, sizeof(resolved))) {
-      fd = sceIoOpen(resolved, SCE_O_RDONLY, 0);
-      if (fd >= 0) return fd;
-    }
+  const size_t plen = strlen(kVitaDataPrefix);
+  if (strncmp(vpath, kVitaDataPrefix, plen) != 0) {
+    snprintf(out_path, out_sz, "%s", vpath);
+    return true;
   }
-  return -1;
+  std::string resolved;
+  fs_cache_lock();
+  const bool found = g_fs_cache.resolve(vpath + plen, resolved, vita_enum_dir);
+  fs_cache_unlock();
+  if (!found) {
+    return false;
+  }
+  snprintf(out_path, out_sz, "%s", resolved.c_str());
+  return true;
+}
+
+void vita_fs_cache_invalidate_vpath(const char* vpath) {
+  if (!vpath) return;
+  const size_t plen = strlen(kVitaDataPrefix);
+  if (strncmp(vpath, kVitaDataPrefix, plen) != 0) return;
+  fs_cache_lock();
+  g_fs_cache.invalidate(vpath + plen);
+  fs_cache_unlock();
+}
+
+SceUID vita_open_read_fallback(const char* path) {
+  char resolved[512]{};
+  if (!vita_resolve_cached_read_path(path, resolved, sizeof(resolved))) {
+    return -1;
+  }
+  return sceIoOpen(resolved, SCE_O_RDONLY, 0);
 }
 
 struct VitaFileHandle {
@@ -149,6 +142,59 @@ uint32_t cl_plat_get_ticks_ms(void) {
   return static_cast<uint32_t>(sceKernelGetProcessTimeWide() / 1000ULL);
 }
 
+static FILE* g_audit_log_fp = nullptr;
+static bool g_diag_checked = false;
+static bool g_diag_enabled = false;
+static bool g_diag_truncated = false;
+
+bool cl_plat_diag_enabled(void) {
+  if (!g_diag_checked) {
+    g_diag_checked = true;
+    SceIoStat st{};
+    g_diag_enabled = (sceIoGetstat("ux0:data/chaos_legion/cl_diag.flag", &st) >= 0);
+  }
+  return g_diag_enabled;
+}
+
+void cl_plat_diag_log(const char* fmt, ...) {
+  if (!cl_plat_diag_enabled()) return;
+  char msg[512]{};
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(msg, sizeof(msg), fmt, ap);
+  va_end(ap);
+  char line[576]{};
+  const uint32_t ms = cl_plat_get_ticks_ms();
+  const int n = snprintf(line, sizeof(line), "[%u.%03u] %s\n",
+                         static_cast<unsigned>(ms / 1000U),
+                         static_cast<unsigned>(ms % 1000U), msg);
+  if (n <= 0) return;
+  sceClibPrintf("[DIAG] %s", line);
+  const int flags = !g_diag_truncated
+      ? (SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC)
+      : (SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND);
+  g_diag_truncated = true;
+  SceUID fd = sceIoOpen("ux0:data/chaos_legion/cl_diag.log", flags, 0777);
+  if (fd >= 0) {
+    sceIoWrite(fd, line, static_cast<SceSize>(n));
+    sceIoClose(fd);
+  }
+}
+
+void cl_plat_flush_logs(void) {
+  if (g_audit_log_fp) {
+    fflush(g_audit_log_fp);
+  }
+}
+
+void cl_plat_close_logs(void) {
+  if (g_audit_log_fp) {
+    fflush(g_audit_log_fp);
+    fclose(g_audit_log_fp);
+    g_audit_log_fp = nullptr;
+  }
+}
+
 void cl_plat_log(const char* fmt, ...) {
   char buf[1024]{};
   va_list ap;
@@ -156,10 +202,15 @@ void cl_plat_log(const char* fmt, ...) {
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
   sceClibPrintf("%s", buf);
-  // Persist audit diagnostics on device, including before abort().
-  if (FILE* log = fopen("ux0:data/chaos_legion/audit.log", "ab")) {
-    fputs(buf, log);
-    fclose(log);
+  // Keep audit.log open once instead of fopen/fclose per line (avoids exFAT/eMMC metadata sync stalls).
+  if (!g_audit_log_fp) {
+    g_audit_log_fp = fopen("ux0:data/chaos_legion/audit.log", "ab");
+  }
+  if (g_audit_log_fp) {
+    fputs(buf, g_audit_log_fp);
+    if (strstr(buf, "ERR") || strstr(buf, "FAIL") || strstr(buf, "ABORT") || strstr(buf, "VA-MISS")) {
+      fflush(g_audit_log_fp);
+    }
   }
 }
 
@@ -188,31 +239,11 @@ void* cl_plat_file_open_read(const char* path) {
 }
 
 FILE* cl_plat_file_open_read_stdio(const char* path) {
-  if (!path || path[0] == '\0') return nullptr;
-  char vpath[512]{};
-  vita_translate_path(path, vpath, sizeof(vpath));
-  if (FILE* f = fopen(vpath, "rb")) return f;
-
-  const char* prefix = "ux0:data/chaos_legion/";
-  const size_t plen = strlen(prefix);
-  if (strncmp(vpath, prefix, plen) == 0) {
-    char alt[512]{};
-    snprintf(alt, sizeof(alt), "%s", vpath);
-    const char* last_slash = strrchr(alt + plen, '/');
-    char* fname = last_slash ? const_cast<char*>(last_slash + 1) : (alt + plen);
-    char* dot = strrchr(fname, '.');
-    for (char* c = alt + plen; *c; ++c) {
-      if (dot && c >= dot) break;
-      *c = static_cast<char>(toupper(static_cast<unsigned char>(*c)));
-    }
-    if (FILE* f = fopen(alt, "rb")) return f;
-
-    char resolved[512]{};
-    if (vita_resolve_case_insensitive("ux0:data/chaos_legion", vpath + plen, resolved, sizeof(resolved))) {
-      if (FILE* f = fopen(resolved, "rb")) return f;
-    }
+  char resolved[512]{};
+  if (!vita_resolve_cached_read_path(path, resolved, sizeof(resolved))) {
+    return nullptr;
   }
-  return nullptr;
+  return fopen(resolved, "rb");
 }
 
 void* cl_plat_file_open_write(const char* path) {
@@ -220,6 +251,7 @@ void* cl_plat_file_open_write(const char* path) {
   vita_translate_path(path, vpath, sizeof(vpath));
   SceUID fd = sceIoOpen(vpath, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
   if (fd < 0) return nullptr;
+  vita_fs_cache_invalidate_vpath(vpath);
   auto* h = new VitaFileHandle{ fd };
   return h;
 }
@@ -227,6 +259,16 @@ void* cl_plat_file_open_write(const char* path) {
 void* cl_plat_file_open_mode(const char* path, uint32_t access, uint32_t creation) {
   char vpath[512]{};
   vita_translate_path(path, vpath, sizeof(vpath));
+  const bool want_write = ((access & 0x40000000U) != 0U) || (creation == 1U || creation == 2U || creation == 4U);
+  if (!want_write) {
+    char resolved[512]{};
+    if (!vita_resolve_cached_read_path(path, resolved, sizeof(resolved))) {
+      return reinterpret_cast<void*>(static_cast<uintptr_t>(-1));
+    }
+    SceUID fd = sceIoOpen(resolved, SCE_O_RDONLY, 0);
+    if (fd < 0) return reinterpret_cast<void*>(static_cast<uintptr_t>(-1));
+    return new VitaFileHandle{ fd };
+  }
   int flags = SCE_O_RDONLY;
   if ((access & 0x40000000U) != 0 && (access & 0x80000000U) != 0) {
     flags = SCE_O_RDWR;
@@ -242,6 +284,7 @@ void* cl_plat_file_open_mode(const char* path, uint32_t access, uint32_t creatio
   }
   SceUID fd = sceIoOpen(vpath, flags, 0777);
   if (fd < 0) return reinterpret_cast<void*>(static_cast<uintptr_t>(-1));
+  vita_fs_cache_invalidate_vpath(vpath);
   return new VitaFileHandle{ fd };
 }
 
@@ -298,6 +341,11 @@ void cl_plat_post_quit_message(void* hwnd, int32_t exit_code) {
 void cl_plat_trainer_open(void) {
   cl_trainer_open_from_menu();
 }
+
+#ifdef CL_VITA3K_SOAK_TEST
+uint8_t g_soak_pad_pkt2_and = 0xffU;
+uint8_t g_soak_pad_pkt3_and = 0xffU;
+#endif
 
 void cl_plat_pad_poll(int32_t port, int32_t slot, uint8_t* out_pkt32) {
   if (!out_pkt32 || port != 0) {
@@ -407,6 +455,10 @@ void cl_plat_pad_poll(int32_t port, int32_t slot, uint8_t* out_pkt32) {
   if (cl_vita_auto_consume_square()) {
     out_pkt32[3] &= 0x7fU;
   }
+#ifdef CL_VITA3K_SOAK_TEST
+  out_pkt32[2] &= g_soak_pad_pkt2_and;
+  out_pkt32[3] &= g_soak_pad_pkt3_and;
+#endif
 }
 
 bool cl_plat_poll_events(void) {

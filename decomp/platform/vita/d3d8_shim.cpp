@@ -464,6 +464,23 @@ void dump_vitagl_tga(const char* vita_path) {
   }
 }
 
+#ifdef CL_VITA3K_SOAK_TEST
+struct SoakFbCaptureReq {
+  bool pending = false;
+  char tga_path[256]{};
+  bool captured = false;
+  float nonblack_pct = 0.0f;
+  float mean_luma = 0.0f;
+  uint8_t max_r = 0U;
+  uint8_t max_g = 0U;
+  uint8_t max_b = 0U;
+  uint32_t frame_dip = 0U;
+  uint32_t frame_up = 0U;
+  uint32_t frame_tris = 0U;
+};
+SoakFbCaptureReq g_soak_fb_cap{};
+#endif
+
 struct VitaD3DVertexBuffer8Shim;
 struct VitaD3DIndexBuffer8Shim;
 
@@ -571,13 +588,17 @@ bool g_perf_scene_begun = false;
 bool g_perf_hud_checked = false;
 bool g_perf_hud_enabled = false;
 bool g_perf_log_checked = false;
+bool g_perf_phase_checked = false;
+bool g_perf_phase_enabled = false;
 SceUID g_perf_log_fd = -1;
 uint32_t g_perf_prev_combo = 0U;
 float g_perf_hud_fps = 0.0f;
 float g_perf_hud_avg_ms = 0.0f;
 
+// Per-draw sceKernelGetProcessTimeWide() instrumentation is opt-in only via cl_perf_phase.flag
+// so enabling the lightweight FPS HUD or timing-clean perf log never biases Cortex-A9 frame times.
 inline bool perf_detail_timing_enabled() {
-  return g_perf_hud_enabled || g_perf_log_fd >= 0;
+  return g_perf_phase_enabled;
 }
 
 inline void set_hw_color_scale(float scale) {
@@ -2088,6 +2109,15 @@ int32_t CL_STDCALL dev_Present(void*, const void*, const void*, void*, const voi
         }
       }
     }
+    if (!g_perf_phase_checked) {
+      g_perf_phase_checked = true;
+      SceUID fd = sceIoOpen("ux0:data/chaos_legion/cl_perf_phase.flag", SCE_O_RDONLY, 0);
+      if (fd >= 0) {
+        sceIoClose(fd);
+        g_perf_phase_enabled = true;
+        sceClibPrintf("[PERF] Per-draw phase profiling enabled (cl_perf_phase.flag)\n");
+      }
+    }
     SceCtrlData pad{};
     sceCtrlPeekBufferPositive(0, &pad, 1);
     const uint32_t kToggle = SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER | SCE_CTRL_START;
@@ -2106,15 +2136,55 @@ int32_t CL_STDCALL dev_Present(void*, const void*, const void*, void*, const voi
     cl_trainer_apply_frame();
     cl_trainer_render_overlay();
 
-    const uint64_t swap_start_us = sceKernelGetProcessTimeWide();
-    const uint64_t scene_span_us = (g_perf_scene_begun && swap_start_us >= g_perf_begin_scene_us)
+#ifdef CL_VITA3K_SOAK_TEST
+    if (g_soak_fb_cap.pending) {
+      g_soak_fb_cap.pending = false;
+      flush_2d_batch();
+      std::vector<uint8_t> rgba(static_cast<size_t>(kDumpW) * kDumpH * 4U, 0U);
+      if (cl_vita::d3d8_readback_rgba(rgba.data(), static_cast<int>(kDumpW), static_cast<int>(kDumpH))) {
+        const size_t npix = static_cast<size_t>(kDumpW) * kDumpH;
+        size_t nonblack = 0U;
+        uint64_t luma_sum = 0ULL;
+        uint8_t mr = 0U, mg = 0U, mb = 0U;
+        for (size_t i = 0; i < npix; ++i) {
+          const uint8_t r = rgba[i * 4U + 0U];
+          const uint8_t g = rgba[i * 4U + 1U];
+          const uint8_t b = rgba[i * 4U + 2U];
+          if (r > 8U || g > 8U || b > 8U) ++nonblack;
+          if (r > mr) mr = r;
+          if (g > mg) mg = g;
+          if (b > mb) mb = b;
+          luma_sum += (static_cast<uint64_t>(r) * 77ULL +
+                       static_cast<uint64_t>(g) * 150ULL +
+                       static_cast<uint64_t>(b) * 29ULL) >> 8;
+        }
+        g_soak_fb_cap.nonblack_pct = (static_cast<float>(nonblack) * 100.0f) / static_cast<float>(npix);
+        g_soak_fb_cap.mean_luma = static_cast<float>(luma_sum) / static_cast<float>(npix);
+        g_soak_fb_cap.max_r = mr;
+        g_soak_fb_cap.max_g = mg;
+        g_soak_fb_cap.max_b = mb;
+        g_soak_fb_cap.frame_dip = g_perf_frame_dip;
+        g_soak_fb_cap.frame_up = g_perf_frame_up;
+        g_soak_fb_cap.frame_tris = g_perf_frame_tris;
+        g_soak_fb_cap.captured = true;
+        if (g_soak_fb_cap.tga_path[0] != '\0') {
+          write_rgba_tga_file(g_soak_fb_cap.tga_path, rgba.data(), kDumpW, kDumpH, true);
+        }
+      }
+    }
+#endif
+
+    const bool want_telemetry = g_perf_hud_enabled || (g_perf_log_fd >= 0) || g_perf_phase_enabled;
+    const bool want_full_log = (g_perf_log_fd >= 0) || g_perf_phase_enabled;
+    const uint64_t swap_start_us = want_full_log ? sceKernelGetProcessTimeWide() : 0ULL;
+    const uint64_t scene_span_us = (want_full_log && g_perf_scene_begun && swap_start_us >= g_perf_begin_scene_us)
         ? (swap_start_us - g_perf_begin_scene_us) : 0ULL;
     const uint64_t tick_us = (scene_span_us > g_perf_frame_draw_us)
         ? (scene_span_us - g_perf_frame_draw_us) : 0ULL;
 
     cl_vita::renderer_end_frame();
-    const uint64_t swap_end_us = sceKernelGetProcessTimeWide();
-    const uint64_t swap_us = (swap_end_us >= swap_start_us) ? (swap_end_us - swap_start_us) : 0ULL;
+    const uint64_t swap_end_us = want_telemetry ? sceKernelGetProcessTimeWide() : 0ULL;
+    const uint64_t swap_us = (want_full_log && swap_end_us >= swap_start_us) ? (swap_end_us - swap_start_us) : 0ULL;
 
     static uint64_t s_last_us = 0ULL;
     static uint32_t s_win_frames = 0U;
@@ -2132,23 +2202,30 @@ int32_t CL_STDCALL dev_Present(void*, const void*, const void*, void*, const voi
     static uint64_t s_win_tris = 0ULL;
     static uint64_t s_win_verts = 0ULL;
 
-    if (s_last_us != 0ULL) {
+    if (!want_telemetry) {
+      s_last_us = 0ULL;
+      s_win_frames = 0U;
+      s_win_sum_us = 0ULL;
+      s_win_max_us = 0ULL;
+    } else if (s_last_us != 0ULL) {
       const uint64_t dt_us = (swap_end_us >= s_last_us) ? (swap_end_us - s_last_us) : 0ULL;
       ++s_win_frames;
       s_win_sum_us += dt_us;
       if (dt_us > s_win_max_us) s_win_max_us = dt_us;
-      s_win_tick_us += tick_us;
-      s_win_skin_us += g_perf_frame_skin_us;
-      s_win_draw_us += g_perf_frame_draw_us;
-      s_win_swap_us += swap_us;
-      s_win_vwait_us += g_perf_frame_vwait_us;
-      s_win_dip += g_perf_frame_dip;
-      s_win_up += g_perf_frame_up;
-      const uint32_t frame_hits = g_opt_vbo_hits - s_prev_vbo_hits;
-      s_prev_vbo_hits = g_opt_vbo_hits;
-      s_win_vbo_hits += frame_hits;
-      s_win_tris += g_perf_frame_tris;
-      s_win_verts += g_perf_frame_verts;
+      if (want_full_log) {
+        s_win_tick_us += tick_us;
+        s_win_skin_us += g_perf_frame_skin_us;
+        s_win_draw_us += g_perf_frame_draw_us;
+        s_win_swap_us += swap_us;
+        s_win_vwait_us += g_perf_frame_vwait_us;
+        s_win_dip += g_perf_frame_dip;
+        s_win_up += g_perf_frame_up;
+        const uint32_t frame_hits = g_opt_vbo_hits - s_prev_vbo_hits;
+        s_prev_vbo_hits = g_opt_vbo_hits;
+        s_win_vbo_hits += frame_hits;
+        s_win_tris += g_perf_frame_tris;
+        s_win_verts += g_perf_frame_verts;
+      }
 
       if (s_win_frames >= 60U) {
         const double inv_ms = 1.0 / (static_cast<double>(s_win_frames) * 1000.0);
@@ -2156,59 +2233,62 @@ int32_t CL_STDCALL dev_Present(void*, const void*, const void*, void*, const voi
             ? static_cast<float>(static_cast<double>(s_win_frames) * 1000000.0 / static_cast<double>(s_win_sum_us))
             : 0.0f;
         const float avg_ms = static_cast<float>(static_cast<double>(s_win_sum_us) * inv_ms);
-        const float max_ms = static_cast<float>(static_cast<double>(s_win_max_us) / 1000.0);
-        const float tick_ms = static_cast<float>(static_cast<double>(s_win_tick_us) * inv_ms);
-        const float skin_ms = static_cast<float>(static_cast<double>(s_win_skin_us) * inv_ms);
-        const float draw_ms = static_cast<float>(static_cast<double>(s_win_draw_us) * inv_ms);
-        const float swap_ms = static_cast<float>(static_cast<double>(s_win_swap_us) * inv_ms);
-        const float vwait_ms = static_cast<float>(static_cast<double>(s_win_vwait_us) * inv_ms);
         g_perf_hud_fps = fps;
         g_perf_hud_avg_ms = avg_ms;
 
-        cl_vita::CLPerfGLStats gls{};
-        cl_vita::d3d8_get_and_reset_gl_stats(&gls);
-        const struct mallinfo mi = mallinfo();
-        const float heap_used_mb = static_cast<float>(mi.uordblks) / (1024.0f * 1024.0f);
-        const float heap_free_mb = static_cast<float>(mi.fordblks) / (1024.0f * 1024.0f);
-        const float vram_free_mb = static_cast<float>(vglMemFree(VGL_MEM_VRAM)) / (1024.0f * 1024.0f);
+        if (want_full_log) {
+          const float max_ms = static_cast<float>(static_cast<double>(s_win_max_us) / 1000.0);
+          const float tick_ms = static_cast<float>(static_cast<double>(s_win_tick_us) * inv_ms);
+          const float skin_ms = static_cast<float>(static_cast<double>(s_win_skin_us) * inv_ms);
+          const float draw_ms = static_cast<float>(static_cast<double>(s_win_draw_us) * inv_ms);
+          const float swap_ms = static_cast<float>(static_cast<double>(s_win_swap_us) * inv_ms);
+          const float vwait_ms = static_cast<float>(static_cast<double>(s_win_vwait_us) * inv_ms);
 
-        const uint32_t avg_dip = s_win_dip / s_win_frames;
-        const uint32_t avg_up = s_win_up / s_win_frames;
-        const uint32_t avg_hits = s_win_vbo_hits / s_win_frames;
-        const uint32_t avg_tris = static_cast<uint32_t>(s_win_tris / s_win_frames);
-        const uint32_t avg_verts = static_cast<uint32_t>(s_win_verts / s_win_frames);
-        const int arm_mhz = scePowerGetArmClockFrequency();
-        const int bus_mhz = scePowerGetBusClockFrequency();
-        const int gpu_mhz = scePowerGetGpuClockFrequency();
-        const int xbar_mhz = scePowerGetGpuXbarClockFrequency();
+          cl_vita::CLPerfGLStats gls{};
+          cl_vita::d3d8_get_and_reset_gl_stats(&gls);
+          const struct mallinfo mi = mallinfo();
+          const float heap_used_mb = static_cast<float>(mi.uordblks) / (1024.0f * 1024.0f);
+          const float heap_free_mb = static_cast<float>(mi.fordblks) / (1024.0f * 1024.0f);
+          const float vram_free_mb = static_cast<float>(vglMemFree(VGL_MEM_VRAM)) / (1024.0f * 1024.0f);
 
-        char perf_line[384]{};
-        const int plen = snprintf(
-            perf_line, sizeof(perf_line),
-            "[PERF] fps=%.1f total=%.2fms(max=%.2f) phase(tick=%.2f,skin=%.2f,draw=%.2f,swap=%.2f,vwait=%.2f)ms "
-            "draws=%u(dip=%u,up=%u,vbo=%u/%u,hwskin=%u,hsr=%u) tris=%u verts=%u "
-            "gl(prog=%u,tex=%u,uni=%u) tex(565=%u,5551=%u,8888=%u) clk=%d/%d/%d/%dMHz mem(heap=%.1f/%.1fMB,vram=%.1fMB)\n",
-            fps, avg_ms, max_ms, tick_ms, skin_ms, draw_ms, swap_ms, vwait_ms,
-            static_cast<unsigned>(avg_dip + avg_up),
-            static_cast<unsigned>(avg_dip),
-            static_cast<unsigned>(avg_up),
-            static_cast<unsigned>(avg_hits),
-            static_cast<unsigned>(g_total_static_gpu_meshes),
-            static_cast<unsigned>(gls.hw_skin_draws / s_win_frames),
-            static_cast<unsigned>(gls.hsr_opaque_draws / s_win_frames),
-            static_cast<unsigned>(avg_tris),
-            static_cast<unsigned>(avg_verts),
-            static_cast<unsigned>(gls.prog_switches / s_win_frames),
-            static_cast<unsigned>(gls.tex_binds / s_win_frames),
-            static_cast<unsigned>(gls.uniform_uploads / s_win_frames),
-            static_cast<unsigned>(gls.tex_cnt_565),
-            static_cast<unsigned>(gls.tex_cnt_5551),
-            static_cast<unsigned>(gls.tex_cnt_8888),
-            arm_mhz, bus_mhz, gpu_mhz, xbar_mhz,
-            heap_used_mb, heap_free_mb, vram_free_mb);
-        sceClibPrintf("%s", perf_line);
-        if (g_perf_log_fd >= 0 && plen > 0) {
-          sceIoWrite(g_perf_log_fd, perf_line, static_cast<SceSize>(plen));
+          const uint32_t avg_dip = s_win_dip / s_win_frames;
+          const uint32_t avg_up = s_win_up / s_win_frames;
+          const uint32_t avg_hits = s_win_vbo_hits / s_win_frames;
+          const uint32_t avg_tris = static_cast<uint32_t>(s_win_tris / s_win_frames);
+          const uint32_t avg_verts = static_cast<uint32_t>(s_win_verts / s_win_frames);
+          const int arm_mhz = scePowerGetArmClockFrequency();
+          const int bus_mhz = scePowerGetBusClockFrequency();
+          const int gpu_mhz = scePowerGetGpuClockFrequency();
+          const int xbar_mhz = scePowerGetGpuXbarClockFrequency();
+
+          char perf_line[384]{};
+          const int plen = snprintf(
+              perf_line, sizeof(perf_line),
+              "[PERF] fps=%.1f total=%.2fms(max=%.2f) phase(tick=%.2f,skin=%.2f,draw=%.2f,swap=%.2f,vwait=%.2f)ms "
+              "draws=%u(dip=%u,up=%u,vbo=%u/%u,hwskin=%u,hsr=%u) tris=%u verts=%u "
+              "gl(prog=%u,tex=%u,uni=%u) tex(565=%u,5551=%u,8888=%u) clk=%d/%d/%d/%dMHz mem(heap=%.1f/%.1fMB,vram=%.1fMB)\n",
+              fps, avg_ms, max_ms, tick_ms, skin_ms, draw_ms, swap_ms, vwait_ms,
+              static_cast<unsigned>(avg_dip + avg_up),
+              static_cast<unsigned>(avg_dip),
+              static_cast<unsigned>(avg_up),
+              static_cast<unsigned>(avg_hits),
+              static_cast<unsigned>(g_total_static_gpu_meshes),
+              static_cast<unsigned>(gls.hw_skin_draws / s_win_frames),
+              static_cast<unsigned>(gls.hsr_opaque_draws / s_win_frames),
+              static_cast<unsigned>(avg_tris),
+              static_cast<unsigned>(avg_verts),
+              static_cast<unsigned>(gls.prog_switches / s_win_frames),
+              static_cast<unsigned>(gls.tex_binds / s_win_frames),
+              static_cast<unsigned>(gls.uniform_uploads / s_win_frames),
+              static_cast<unsigned>(gls.tex_cnt_565),
+              static_cast<unsigned>(gls.tex_cnt_5551),
+              static_cast<unsigned>(gls.tex_cnt_8888),
+              arm_mhz, bus_mhz, gpu_mhz, xbar_mhz,
+              heap_used_mb, heap_free_mb, vram_free_mb);
+          sceClibPrintf("%s", perf_line);
+          if (g_perf_log_fd >= 0 && plen > 0) {
+            sceIoWrite(g_perf_log_fd, perf_line, static_cast<SceSize>(plen));
+          }
         }
 
         s_win_frames = 0U;
@@ -2226,8 +2306,10 @@ int32_t CL_STDCALL dev_Present(void*, const void*, const void*, void*, const voi
         s_win_verts = 0ULL;
       }
     }
-    s_last_us = swap_end_us;
-    g_perf_prev_swap_end_us = swap_end_us;
+    if (want_telemetry) {
+      s_last_us = swap_end_us;
+      g_perf_prev_swap_end_us = swap_end_us;
+    }
     g_perf_scene_begun = false;
     g_perf_frame_vwait_us = 0ULL;
     g_perf_frame_skin_us = 0ULL;
@@ -2244,11 +2326,22 @@ int32_t CL_STDCALL dev_Present(void*, const void*, const void*, void*, const voi
   g_last_hw_color_scale = -1.0f;
   memset(g_rs_cache_valid, 0, sizeof(g_rs_cache_valid));
   g_tex_cache.reset_hw();
+  // Restore hardware TSS combiner & stage-0 mode from g_ff_state because
+  // end-of-frame overlays (cl_trainer_render_overlay / draw_perf_hud_overlay)
+  // mutate d3d8_vita directly without updating g_ff_state.
+  {
+    cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+    uint32_t s1_op = 0U;
+    bool s1_comp = false;
+    uint32_t s1_aop = 0U;
+    g_ff_state.resolve_stage1_combiner(s1_op, s1_comp, s1_aop);
+    cl_vita::d3d8_set_tss_combiner(g_ff_state.resolve_stage0_alpha_use_tex(), s1_op, s1_comp, s1_aop);
+  }
   return 0;
 }
 int32_t CL_STDCALL dev_BeginScene(void* self) {
   auto* dev = reinterpret_cast<VitaD3DDevice8Shim*>(self);
-  if (!g_perf_scene_begun) {
+  if (!g_perf_scene_begun && (g_perf_log_fd >= 0 || g_perf_phase_enabled)) {
     const uint64_t now_us = sceKernelGetProcessTimeWide();
     g_perf_begin_scene_us = now_us;
     g_perf_frame_vwait_us = (g_perf_prev_swap_end_us != 0ULL && now_us >= g_perf_prev_swap_end_us)
@@ -3982,10 +4075,20 @@ int32_t cl_plat_d3d_create(void* fw_self, void* hInstance) {
   // Enables Chaos Legion's native hardware matrix-palette skinning path (c24..c95) on GPU VBOs,
   // avoiding per-frame CPU CL_D3D_SoftwareSkinAndXform + VB Lock/Unlock cache invalidation.
   cl_globals::g_SceneStageAltFlag = 96U;
+  cl_globals::g_Unk00a5d3b0 = 1U;
   cl_globals::g_Unk005d634c = 960U;
   cl_globals::g_Unk005d6350 = 544U;
+  cl_globals::g_Unk005d6354 = 0x400U;
+  cl_globals::g_Unk005d6358 = 0x200U;
   cl_globals::g_CustomScreenW = 960U;
   cl_globals::g_CustomScreenH = 544U;
+  cl_globals::g_FxDistortTexBase_00af5f18 = 0U;
+  // Critical: CL_D3D_InitOffscreenTargets004e2050 sets g_Unk00ad9f18 = 1U
+  // (PS2 FRAME_1 FBP=1 -> slot 2 main framebuffer). Leaving it 0U causes
+  // CL_ScreenFlash_Draw004404e0 (Boss Siela's death flash) and GS post-FX to
+  // switch to slot 1 -> g_D3DRenderPrimitiveReady = 0U, blanking Result/Credits.
+  cl_globals::g_Unk00ad9f18 = 1U;
+  cl_globals::g_D3DRenderPrimitiveReady = 1U;
   return 0;
 }
 
@@ -4246,6 +4349,9 @@ void cl_vita_verify_3d_dump(const char* vita_path) {
 
 static int32_t g_last_movie_clip_id = -1;
 
+extern void cl_vita_vfs_bigalloc_log_stats(void);
+extern void cl_plat_flush_logs(void);
+
 void cl_plat_on_stage_cleanup(void) {
   g_vbuf_scratch.trim_if_above(4096U);
   g_skinvbuf_scratch.trim_if_above(4096U);
@@ -4254,14 +4360,18 @@ void cl_plat_on_stage_cleanup(void) {
     cl_vita::renderer_trim_scratch();
     cl_vita::renderer_log_memory_stats("stage_cleanup");
   }
+  cl_vita_vfs_bigalloc_log_stats();
+  cl_plat_flush_logs();
 }
 
 void cl_plat_release_movie_texture(void) {
   if (!g_movie_tex_shim) return;
+  cl_plat_diag_log("release_movie_tex enter gl=%u", static_cast<unsigned>(g_movie_tex_shim->tex.gl_id));
   flush_2d_batch();
-  if (g_renderer_up) {
-    glFinish();
-  }
+  // Do NOT call glFinish() mid-frame here: vitaGL's glDeleteTextures() already defers GPU
+  // texture deallocation via its per-frame GC list, whereas mid-frame glFinish() forces an
+  // extra sceGxmEndScene + sceGxmFinish right before CL_NowLoading_DrawQuad() begins another
+  // scene on the same backbuffer.
   if (g_cpu_tex0 == g_movie_tex_shim) g_cpu_tex0 = nullptr;
   if (g_cpu_tex1 == g_movie_tex_shim) g_cpu_tex1 = nullptr;
   g_tex_cache.invalidate_released(g_movie_tex_shim, &g_movie_tex_shim->tex);
@@ -4269,6 +4379,7 @@ void cl_plat_release_movie_texture(void) {
   delete g_movie_tex_shim;
   g_movie_tex_shim = nullptr;
   g_last_movie_clip_id = -1;
+  cl_plat_diag_log("release_movie_tex done");
 }
 
 void cl_plat_draw_movie_rgba(uint32_t w, uint32_t h, const uint8_t* rgba,
@@ -4398,5 +4509,37 @@ void cl_plat_draw_movie_rgba(uint32_t w, uint32_t h, const uint8_t* rgba,
     }
   }
 }
+
+#ifdef CL_VITA3K_SOAK_TEST
+void cl_soak_request_fb_capture(const char* tga_path_or_null) {
+  g_soak_fb_cap.captured = false;
+  g_soak_fb_cap.nonblack_pct = 0.0f;
+  g_soak_fb_cap.mean_luma = 0.0f;
+  g_soak_fb_cap.max_r = g_soak_fb_cap.max_g = g_soak_fb_cap.max_b = 0U;
+  g_soak_fb_cap.frame_dip = g_soak_fb_cap.frame_up = g_soak_fb_cap.frame_tris = 0U;
+  if (tga_path_or_null && tga_path_or_null[0] != '\0') {
+    snprintf(g_soak_fb_cap.tga_path, sizeof(g_soak_fb_cap.tga_path), "%s", tga_path_or_null);
+  } else {
+    g_soak_fb_cap.tga_path[0] = '\0';
+  }
+  g_soak_fb_cap.pending = true;
+}
+
+bool cl_soak_take_fb_stats(float* out_nb_pct, float* out_luma,
+                           uint8_t* out_mr, uint8_t* out_mg, uint8_t* out_mb,
+                           uint32_t* out_dip, uint32_t* out_up, uint32_t* out_tris) {
+  if (!g_soak_fb_cap.captured) return false;
+  if (out_nb_pct) *out_nb_pct = g_soak_fb_cap.nonblack_pct;
+  if (out_luma) *out_luma = g_soak_fb_cap.mean_luma;
+  if (out_mr) *out_mr = g_soak_fb_cap.max_r;
+  if (out_mg) *out_mg = g_soak_fb_cap.max_g;
+  if (out_mb) *out_mb = g_soak_fb_cap.max_b;
+  if (out_dip) *out_dip = g_soak_fb_cap.frame_dip;
+  if (out_up) *out_up = g_soak_fb_cap.frame_up;
+  if (out_tris) *out_tris = g_soak_fb_cap.frame_tris;
+  g_soak_fb_cap.captured = false;
+  return true;
+}
+#endif
 
 } // namespace cl_decomp

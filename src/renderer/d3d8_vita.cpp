@@ -3,6 +3,7 @@
 #include <malloc.h>
 #include <math.h>
 #include <psp2/gxm.h>
+#include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/sysmem.h>
 #include <stddef.h>
@@ -29,13 +30,15 @@ enum UniformDirtyBit : uint32_t {
 };
 
 enum ProgVariant : int {
-  PROG_STD_OPAQUE    = 0, // unskinned + opaque (HSR/Early-Z)
-  PROG_STD_ALPHA_GT  = 1, // unskinned + fast D3DCMP_GREATER cutout
-  PROG_STD_ALPHA_GEN = 2, // unskinned + full D3D8 alpha compare
-  PROG_SKIN_OPAQUE   = 3, // GPU-skinned + opaque (HSR/Early-Z)
-  PROG_SKIN_ALPHA_GT = 4, // GPU-skinned + fast D3DCMP_GREATER cutout
-  PROG_SKIN_ALPHA_GEN= 5, // GPU-skinned + full D3D8 alpha compare
-  PROG_COUNT         = 6,
+  PROG_STD_OPAQUE     = 0, // unskinned + opaque (HSR/Early-Z)
+  PROG_STD_ALPHA_GT   = 1, // unskinned + fast D3DCMP_GREATER cutout
+  PROG_STD_ALPHA_GEN  = 2, // unskinned + full D3D8 alpha compare + TSS
+  PROG_STD_TSS_OPAQUE = 3, // unskinned + Stage-1 TSS opaque (no discard -> HSR/Early-Z!)
+  PROG_SKIN_OPAQUE    = 4, // GPU-skinned + opaque (HSR/Early-Z)
+  PROG_SKIN_ALPHA_GT  = 5, // GPU-skinned + fast D3DCMP_GREATER cutout
+  PROG_SKIN_ALPHA_GEN = 6, // GPU-skinned + full D3D8 alpha compare + TSS
+  PROG_SKIN_TSS_OPAQUE= 7, // GPU-skinned + Stage-1 TSS opaque (no discard -> HSR/Early-Z!)
+  PROG_COUNT          = 8,
 };
 
 struct ShaderProgState {
@@ -78,6 +81,7 @@ static GLuint g_vs_skin = 0;
 static GLuint g_fs_opaque = 0;
 static GLuint g_fs_alpha_gt = 0;
 static GLuint g_fs_alpha_gen = 0;
+static GLuint g_fs_tss_opaque = 0;
 static GLuint g_prog_reserved = 0;
 static ShaderProgState g_progs[PROG_COUNT]{};
 
@@ -160,8 +164,15 @@ static inline void mark_alpha_dirty() {
   g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_ALPHA;
 }
 
+static inline void mark_tss_dirty() {
+  g_progs[PROG_STD_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+  g_progs[PROG_STD_TSS_OPAQUE].dirty_mask |= UDIRTY_TSS;
+  g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+  g_progs[PROG_SKIN_TSS_OPAQUE].dirty_mask |= UDIRTY_TSS;
+}
+
 static inline void mark_bones_dirty_up_to(uint32_t end_vec4) {
-  for (int i = PROG_SKIN_OPAQUE; i <= PROG_SKIN_ALPHA_GEN; ++i) {
+  for (int i = PROG_SKIN_OPAQUE; i <= PROG_SKIN_TSS_OPAQUE; ++i) {
     if (end_vec4 > g_progs[i].dirty_bone_end) {
       g_progs[i].dirty_bone_end = end_vec4;
     }
@@ -410,6 +421,12 @@ static void normalize_c08() {
 }
 
 bool renderer_init(int width, int height) {
+  // Enable vitaGL on-disk shader cache inside our app data folder (cuts warm boot shader compile to ~ms).
+  sceIoMkdir("ux0:data", 0777);
+  sceIoMkdir("ux0:data/chaos_legion", 0777);
+  sceIoMkdir("ux0:data/chaos_legion/shader_cache", 0777);
+  vglSetShaderCachePath("ux0:data/chaos_legion/shader_cache");
+
   vglUseTripleBuffering(GL_TRUE);
   vglWaitVblankStart(GL_TRUE);
   vglUseVramForUSSE(GL_TRUE);
@@ -478,11 +495,12 @@ bool renderer_init(int width, int height) {
   g_fs_opaque = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsOpaqueCg);
   g_fs_alpha_gt = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsAlphaGreaterCg);
   g_fs_alpha_gen = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsStandardCg);
+  g_fs_tss_opaque = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsTssOpaqueCg);
 
   // Restore safe FP32/INT32 defaults after fragment shader compilation.
   vglSetupRuntimeShaderCompiler(SHARK_OPT_FAST, SHARK_ENABLE, SHARK_DISABLE, SHARK_DISABLE);
 
-  if (!g_vs_std || !g_vs_skin || !g_fs_opaque || !g_fs_alpha_gt || !g_fs_alpha_gen) {
+  if (!g_vs_std || !g_vs_skin || !g_fs_opaque || !g_fs_alpha_gt || !g_fs_alpha_gen || !g_fs_tss_opaque) {
     return false;
   }
 
@@ -491,15 +509,18 @@ bool renderer_init(int width, int height) {
   log_compiled_shader_gxp_info("fs_opaque", g_fs_opaque);
   log_compiled_shader_gxp_info("fs_alpha_gt", g_fs_alpha_gt);
   log_compiled_shader_gxp_info("fs_alpha_gen", g_fs_alpha_gen);
+  log_compiled_shader_gxp_info("fs_tss_opaque", g_fs_tss_opaque);
 
   // Reserve program slot 1 so g_progs[*].prog >= 2 (STRICT_UNIFORMS_COMPLIANCE safe).
   g_prog_reserved = glCreateProgram();
-  if (!link_program_variant(g_progs[PROG_STD_OPAQUE],     g_vs_std,  g_fs_opaque,    false) ||
-      !link_program_variant(g_progs[PROG_STD_ALPHA_GT],   g_vs_std,  g_fs_alpha_gt,  false) ||
-      !link_program_variant(g_progs[PROG_STD_ALPHA_GEN],  g_vs_std,  g_fs_alpha_gen, false) ||
-      !link_program_variant(g_progs[PROG_SKIN_OPAQUE],    g_vs_skin, g_fs_opaque,    true)  ||
-      !link_program_variant(g_progs[PROG_SKIN_ALPHA_GT],  g_vs_skin, g_fs_alpha_gt,  true)  ||
-      !link_program_variant(g_progs[PROG_SKIN_ALPHA_GEN], g_vs_skin, g_fs_alpha_gen, true)) {
+  if (!link_program_variant(g_progs[PROG_STD_OPAQUE],      g_vs_std,  g_fs_opaque,     false) ||
+      !link_program_variant(g_progs[PROG_STD_ALPHA_GT],    g_vs_std,  g_fs_alpha_gt,   false) ||
+      !link_program_variant(g_progs[PROG_STD_ALPHA_GEN],   g_vs_std,  g_fs_alpha_gen,  false) ||
+      !link_program_variant(g_progs[PROG_STD_TSS_OPAQUE],  g_vs_std,  g_fs_tss_opaque, false) ||
+      !link_program_variant(g_progs[PROG_SKIN_OPAQUE],     g_vs_skin, g_fs_opaque,     true)  ||
+      !link_program_variant(g_progs[PROG_SKIN_ALPHA_GT],   g_vs_skin, g_fs_alpha_gt,   true)  ||
+      !link_program_variant(g_progs[PROG_SKIN_ALPHA_GEN],  g_vs_skin, g_fs_alpha_gen,  true)  ||
+      !link_program_variant(g_progs[PROG_SKIN_TSS_OPAQUE], g_vs_skin, g_fs_tss_opaque, true)) {
     return false;
   }
   glUseProgram(0);
@@ -657,8 +678,7 @@ void d3d8_set_tss_combiner(bool s0_alpha_use_tex, uint32_t s1_color_op,
     g_tss_mode[1] = n1;
     g_tss_mode[2] = n2;
     g_tss_mode[3] = n3;
-    g_progs[PROG_STD_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
-    g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+    mark_tss_dirty();
   }
 }
 
@@ -711,6 +731,7 @@ void renderer_shutdown() {
   if (g_fs_opaque) { glDeleteShader(g_fs_opaque); g_fs_opaque = 0; }
   if (g_fs_alpha_gt) { glDeleteShader(g_fs_alpha_gt); g_fs_alpha_gt = 0; }
   if (g_fs_alpha_gen) { glDeleteShader(g_fs_alpha_gen); g_fs_alpha_gen = 0; }
+  if (g_fs_tss_opaque) { glDeleteShader(g_fs_tss_opaque); g_fs_tss_opaque = 0; }
   glFinish();
 }
 
@@ -966,8 +987,7 @@ void d3d8_set_texture(uint32_t stage, const CLTexture* tex) {
   } else {
     if (g_has_tex1 != has) {
       g_has_tex1 = has;
-      g_progs[PROG_STD_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
-      g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+      mark_tss_dirty();
     }
     if (g_tex_bind.bind_stage(1U, tex, &g_internal_white_tex, VitaGLTexOps{})) {
       ++g_perf_tex_binds;
@@ -1096,8 +1116,7 @@ void d3d8_destroy_texture(CLTexture* tex) {
     }
     if (cleared_s1 && g_has_tex1) {
       g_has_tex1 = false;
-      g_progs[PROG_STD_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
-      g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+      mark_tss_dirty();
     }
     glDeleteTextures(1, &id);
     tex->gl_id = 0;
@@ -1116,26 +1135,28 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
   // re-enables PowerVR SGX543MP4+ TBDR Hardware HSR / Early-Z across 85%+ of the scene!
   const bool need_tss_gen = (g_tss_mode[1] > 0.5f && g_has_tex1) ||
                             (g_tss_mode[0] < 0.5f && !g_bound_tex0_opaque);
-  int fs_kind = 0; // 0 = opaque (HSR), 1 = fast GREATER cutout, 2 = general 7-op compare / multi-stage TSS
+  const bool alpha_test_active = (g_alpha_test[0] > 0.5f && g_alpha_test[1] < 7.5f);
+  const bool is_greater = (g_alpha_test[1] > 4.5f && g_alpha_test[1] < 5.5f);
+  const bool s0_alpha_opaque = (g_tss_mode[0] < 0.5f) || g_bound_tex0_opaque;
+  const bool guaranteed_no_discard =
+      !alpha_test_active ||
+      (is_greater && g_alpha_test[2] <= 0.0f && s0_alpha_opaque &&
+       (!use_vertex_color || verts_opaque) && g_vs_const[4][3] > 0.02f &&
+       (!need_tss_gen || !g_has_tex1 || g_tss_mode[3] < 0.5f));
+  int fs_kind = 0; // 0 = opaque (HSR), 1 = fast GREATER cutout, 2 = general alpha+TSS, 3 = Stage-1 TSS opaque (HSR)
   if (need_tss_gen) {
-    fs_kind = 2;
-  } else if (g_alpha_test[0] > 0.5f && g_alpha_test[1] < 7.5f) {
-    const bool is_greater = (g_alpha_test[1] > 4.5f && g_alpha_test[1] < 5.5f);
-    if (is_greater && g_alpha_test[2] <= 0.0f && g_bound_tex0_opaque &&
-        (!use_vertex_color || verts_opaque) && g_vs_const[4][3] > 0.02f) {
-      fs_kind = 0; // Guaranteed never to discard -> HSR active!
-    } else {
-      fs_kind = is_greater ? 1 : 2;
-    }
+    fs_kind = guaranteed_no_discard ? 3 : 2;
+  } else if (!guaranteed_no_discard) {
+    fs_kind = is_greater ? 1 : 2;
   }
-  if (fs_kind == 0) {
+  if (fs_kind == 0 || fs_kind == 3) {
     ++g_perf_hsr_opaque_draws;
   }
   if (is_skinned) {
     ++g_perf_hw_skin_draws;
   }
 
-  const int pidx = (is_skinned ? 3 : 0) + fs_kind;
+  const int pidx = (is_skinned ? 4 : 0) + fs_kind;
   ShaderProgState& p = g_progs[pidx];
   if (g_active_prog_idx != pidx) {
     g_active_prog_idx = pidx;
@@ -1496,8 +1517,21 @@ void d3d8_draw_primitives_up(uint32_t d3d_prim_type, const CLVertex* vertices,
     default: return;
   }
   bind_vbo_ibo(0, 0);
-  bind_cl_shader_and_attribs(reinterpret_cast<const uint8_t*>(vertices), use_vertex_color, false, !use_vertex_color, 0U);
-  glDrawArrays(gl_mode, 0, static_cast<GLsizei>(vertex_count));
+  if (vertex_count <= kVitaGLMaxDrawArraysVerts) {
+    bind_cl_shader_and_attribs(reinterpret_cast<const uint8_t*>(vertices), use_vertex_color, false, !use_vertex_color, 0U);
+    glDrawArrays(gl_mode, 0, static_cast<GLsizei>(vertex_count));
+    return;
+  }
+  uint32_t pos = 0U;
+  while (pos < vertex_count) {
+    const CLDrawArraysChunk ch = d3d8_next_draw_arrays_chunk(d3d_prim_type, pos, vertex_count);
+    if (ch.count == 0U) break;
+    bind_cl_shader_and_attribs(reinterpret_cast<const uint8_t*>(vertices + ch.start),
+                               use_vertex_color, false, !use_vertex_color, 0U);
+    glDrawArrays(gl_mode, 0, static_cast<GLsizei>(ch.count));
+    if (ch.next_start <= pos) break;
+    pos = ch.next_start;
+  }
 }
 
 void d3d8_get_and_reset_gl_stats(CLPerfGLStats* out) {

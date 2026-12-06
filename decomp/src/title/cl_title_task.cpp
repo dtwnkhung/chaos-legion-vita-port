@@ -3017,7 +3017,8 @@ extern "C" void CL_CDECL CL_Stage_DrawResultHintMsg(int32_t stage_idx) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_StageResult_LoadBgSprite(void) {
-  const uint8_t char_id = CL_GLOBAL_PTR(uint8_t, g_MissionConfigWork, 0x00ad9b30)[0x0eU];
+  const uint8_t char_id = reinterpret_cast<const uint8_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30))[0x0eU];
   if (char_id == 0U) {
     CL_Title_LoadSubSprite("TIM\\STAGE\\StageResultBG_B.tm2");
     return;

@@ -20,6 +20,7 @@ inline void cl_plat_d3d_sync_render_opts(void) {
     cl_globals::g_D3DShaderCapMode = 1U;
   }
   cl_globals::g_D3DInitReady = (cl_globals::g_CameraNearClampMode == 1U) ? 1U : 0U;
+  cl_globals::g_Unk00ad9f18 = 1U;
 }
 
 // Initializes all PS Vita runtime graphics globals to Low / Off before
