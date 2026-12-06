@@ -16,8 +16,8 @@ extern "C" void     CL_CDECL CL_Vec3_Normalize(float* out, const float* in);
 extern "C" float    CL_CDECL CL_Math_IdentityF32(float v);                              // 0x00541450
 extern "C" uint32_t CL_CDECL CL_Color_MaxRgbChannel(uint32_t rgb);                      // 0x00541460
 extern "C" uint16_t CL_CDECL CL_Color_MaxRgb444Channel(uint16_t rgb444);                // 0x005414a0
-extern "C" uint16_t CL_CDECL CL_Tex_ReadU16(const uint16_t* p);                         // 0x00541a60
-extern "C" uint32_t CL_CDECL CL_Tex_ReadU32(const uint32_t* p);                         // 0x00541a70
+extern "C" uint16_t CL_CDECL CL_Tex_ReadU16(const void* p);                         // 0x00541a60
+extern "C" uint32_t CL_CDECL CL_Tex_ReadU32(const void* p);                         // 0x00541a70
 extern "C" void     CL_CDECL CL_Tex_ReadPaletteRgb(const void* info, uint8_t* out, uint8_t idx); // 0x00541aa0
 
 namespace {
@@ -354,13 +354,13 @@ extern "C" void CL_CDECL CL_Tex_CopyAlpha_A1R5G5B5(void* dst_tex, void* src_tex)
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Bmp_ParseHeader(const uint8_t* buf, uint32_t* out_hdr) {
-  (void)CL_Tex_ReadU32(reinterpret_cast<const uint32_t*>(buf + 2));
-  out_hdr[0] = CL_Tex_ReadU32(reinterpret_cast<const uint32_t*>(buf + 0x12));
-  out_hdr[1] = CL_Tex_ReadU32(reinterpret_cast<const uint32_t*>(buf + 0x16));
-  out_hdr[2] = static_cast<uint32_t>(CL_Tex_ReadU16(reinterpret_cast<const uint16_t*>(buf + 0x1c)));
-  const uint32_t pix_off = CL_Tex_ReadU32(reinterpret_cast<const uint32_t*>(buf + 10));
+  (void)CL_Tex_ReadU32(buf + 2);
+  out_hdr[0] = CL_Tex_ReadU32(buf + 0x12);
+  out_hdr[1] = CL_Tex_ReadU32(buf + 0x16);
+  out_hdr[2] = static_cast<uint32_t>(CL_Tex_ReadU16(buf + 0x1c));
+  const uint32_t pix_off = CL_Tex_ReadU32(buf + 10);
   out_hdr[3] = cl_ptr32_encode(buf + pix_off);
-  const uint32_t dib_sz = CL_Tex_ReadU32(reinterpret_cast<const uint32_t*>(buf + 0x0e));
+  const uint32_t dib_sz = CL_Tex_ReadU32(buf + 0x0e);
   out_hdr[4] = cl_ptr32_encode(buf + 0x0e + dib_sz);
 }
 
@@ -979,7 +979,7 @@ extern "C" void CL_CDECL CL_Path_ReplaceTm2WithTga(char* path) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uintptr_t CL_CDECL CL_2DTex_LoadFile(const char* path, uint32_t flags) {
-  if (strlen(path) > 0xffU) {
+  if (!path || !path[0] || strlen(path) > 0xffU) {
     return 0;
   }
   char check_path[256]{};
@@ -1009,7 +1009,7 @@ extern "C" void CL_CDECL CL_2DTex_FreeHandle(uintptr_t tex_handle) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_2DTex_ReleaseByPath(const char* path) {
-  if (strlen(path) > 0xffU) return;
+  if (!path || !path[0] || strlen(path) > 0xffU) return;
   char buf[256]{};
   snprintf(buf, sizeof(buf), "%s", path);
   CL_Path_ReplaceTm2WithTga(buf);

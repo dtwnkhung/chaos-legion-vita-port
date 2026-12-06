@@ -57,6 +57,9 @@
 // .PAC relocated offsets). Zero overhead on 32-bit Win32 / PS Vita; handle-mapped on 64-bit host.
 namespace cl_decomp {
 #if INTPTR_MAX == INT32_MAX
+inline void* cl_ptr32_decode_raw(uint32_t h) {
+  return reinterpret_cast<void*>(static_cast<uintptr_t>(h));
+}
 inline uint32_t cl_ptr32_encode(const void* p) {
   return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p));
 }

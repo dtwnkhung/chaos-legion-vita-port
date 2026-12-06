@@ -226,7 +226,8 @@ static const uint8_t kMinimapSlotTypes_005b3428[128] = {
   0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0x02U, 0xffU, 0xffU, 0xffU, 0xffU,
 };
 
-// 0x005b24e8: minimap marker ABGR colors (stride 8 bytes in exe)
+// 0x005b24e8: minimap marker ABGR colors, low DWORD of 8-byte EXE records.
+// 0x004156cd / 0x00415a1e load [005b24e8 + kind*8].
 static const uint32_t kMinimapColors_005b24e8[6] = {
   0x80ffffffU, // 0: Player (white)
   0x80d98814U, // 1: Legion (blue-cyan)
@@ -1312,7 +1313,9 @@ static const int32_t kHudPosTable_005b2698[20][2] = {
   {  6880,  -832 }, {  6880,  1216 }, {     0,   128 },
 };
 
-// 0x005b24b0..0x005b24e7: Boss HP multi-layer bar RGB colors & trail flash colors
+// 0x005b24b0..0x005b24e7: Boss HP multi-layer bar RGB colors & trail flash colors.
+// Low DWORD projections: 0x00413b48/0x00413b56 index HP colors at stride8;
+// 0x00413b87 indexes the two flash colors at stride8.
 static const uint32_t kBossHpColors_005b24b0[5] = {
   0x00000000U, 0x0040c0c0U, 0x0080e080U, 0x00e08080U, 0x00c040c0U,
 };

@@ -105,7 +105,7 @@ uint16_t  g_PadRepeatCntB[4] = {};
 uint32_t  g_PadPortReady[2] = {};
 uint8_t   g_PadPollEnabled = 1;
 uint8_t   g_PadPollBusy = 0;
-uint16_t  g_PadPollSeq = 0;
+uint16_t& g_PadPollSeq = *reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(g_StageUnlockSlot) + 0x24U);
 uint32_t  g_PadPollTicks = 0;
 uint32_t  g_PadLatchMask[2] = { 0xffffffffU, 0xffffffffU };
 uint32_t  g_PadHoldTickCnt = 0;
@@ -184,7 +184,7 @@ uint8_t   g_2DVertBuf1[0x38 * 1024] = {};
 uint8_t   g_2DVertBuf2[0x2c * 1024] = {};
 uint8_t   g_2DVertBuf3[0x2c * 2048] = {};
 uint8_t   g_2DVertBuf4[0x24 * 1024] = {};
-uint8_t   g_D3DTLScratch[0x28000] = {};
+uint8_t   (&g_D3DTLScratch)[0x28000] = g_D3DFvf2Scratch;
 uint32_t  g_TexCacheUseDirectPath = 1;
 uint32_t  g_TexCacheCount = 0;
 uint32_t  g_TexCacheRoot_01b4e068[2] = {};
@@ -202,10 +202,9 @@ uintptr_t  g_FontTexHandles[2] = {};
 CL2DSprite g_TitleSprites[6] = {};
 CL2DSprite g_TitleSubSprite = {};
 uint8_t    g_TitleSubLoaded = 0;
-char       g_TitleSubPath[260] = {};
+char       g_TitleSubPath[0x100] = {};
 CL2DSprite g_GameOverSprite = {};
 CL2DSprite g_McSysSprites[3] = {};
-uintptr_t  g_TitleExtraSpriteHandles[3] = {};
 uint32_t   g_TitleArrowUpFlag = 0;
 uint32_t   g_TitleArrowDownFlag = 0;
 uint32_t   g_TitleAnimTimerA = 0;
@@ -215,11 +214,11 @@ uint8_t    g_TitlePicLoadedFlag = 0;
 uint32_t   g_FadeQuadType = 0;
 uint32_t   g_FadeColors[4] = {};
 uint32_t   g_FadeWorkZero[8] = {};
-uint8_t    g_FadeR = 0;
-uint8_t    g_FadeG = 0;
-uint8_t    g_FadeB = 0;
-int32_t    g_FadePhase = 0;
-int32_t    g_FadeTimer = 0;
+uint8_t&   g_FadeR = reinterpret_cast<uint8_t*>(g_FadeWorkZero)[0x1c];
+uint8_t&   g_FadeG = reinterpret_cast<uint8_t*>(g_FadeWorkZero)[0x1d];
+uint8_t&   g_FadeB = reinterpret_cast<uint8_t*>(g_FadeWorkZero)[0x1e];
+int32_t&   g_FadePhase = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(g_FadeWorkZero) + 0x04U);
+int32_t&   g_FadeTimer = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(g_FadeWorkZero) + 0x10U);
 int32_t    g_FadeStepCount = 1;
 uint8_t    g_ScreenFadeActive = 0;
 uint8_t    g_FadeReqType = 0;
@@ -228,7 +227,6 @@ int32_t    g_TitleSubTimer = 0;
 uint8_t    g_TitleEnterPressed = 0;
 uint8_t    g_Title3DLogoEnabled = 0;
 uint32_t   g_TitleExtraUnk678a44 = 0;
-uint8_t    g_TitleUnlockExtra = 0;
 int32_t    g_TitleCursorIdx = 0;
 int32_t    g_TitleLastSelected = -1;
 int32_t    g_TitleMenuCount = 0;
@@ -246,7 +244,7 @@ uint32_t   g_PadUiAxisCur = 0;
 uint32_t   g_PadUiButtonCur = 0;
 uint32_t   g_PrngSeed = 1;
 uint32_t   g_SoundPrngSeed = 1;
-uint32_t   g_McSaveCheckState = 0;
+uint16_t   g_McSaveCheckState = 0;
 uint8_t    g_SaveFilePresent = 0;
 uint8_t    g_SaveClearArcia = 0;
 uint8_t    g_SaveClearNorm = 0;
@@ -263,8 +261,10 @@ uint32_t   g_McSelectedSlot = 0;
 int32_t    g_McCheckData[8] = {};
 uintptr_t  g_CurrentMcCheckPtr = 0;
 uintptr_t  g_MsgSlotTex[8] = {};
-int32_t    g_MsgSlotIds[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
-int32_t    g_MsgSlotLru[8] = {};
+CLMsgSlot  g_MsgSlots[8] = {
+  { -1, 0 }, { -1, 0 }, { -1, 0 }, { -1, 0 },
+  { -1, 0 }, { -1, 0 }, { -1, 0 }, { -1, 0 },
+};
 int32_t    g_MsgCurId = -1;
 int32_t    g_MsgPrevId = -1;
 int32_t    g_MsgCurSlot = -1;
@@ -273,23 +273,23 @@ int32_t    g_MsgX = 0;
 int32_t    g_MsgY = 0x144;
 uint32_t   g_MsgColor = 0x70606060U;
 uint8_t    g_MsgDrawActive = 0;
-char       g_IhtPathBuf[260] = {};
+char       g_IhtPathBuf[0x100] = {};
 uintptr_t  g_PermTexHandles[12] = {};
-uint8_t    g_SaveSysBuf[0x1650] = {};
+alignas(4) uint8_t g_SaveSysBuf[0x1650] = {};
 uint8_t    g_SaveSysWork[0x1650] = {};
 uint8_t    g_SaveSlotsBuf[6 * 0x250] = {};
 uint8_t    g_SaveSlotsWork[6 * 0x250] = {};
-uint32_t   g_MenuConfigBak[12] = {};
+uint32_t   (&g_MenuConfigBak)[12] = *reinterpret_cast<uint32_t (*)[12]>(g_SaveSysBuf + 0x410U);
 uint32_t   g_GameConfig[12] = {};
-uint32_t   g_OptionBak[0x480] = {};
+uint32_t   (&g_OptionBak)[0x480] = *reinterpret_cast<uint32_t (*)[0x480]>(g_SaveSysBuf + 0x450U);
 uint32_t   g_OptionData[0x480] = {};
 uint32_t   g_MsgWinWork[0x360] = {};
-uint8_t    g_MsgBoxOpen = 0;
-uint8_t    g_MsgBoxType = 0;
-uint8_t    g_MsgBoxAlpha = 0;
-uint8_t    g_MsgBoxConfirmLock = 0;
-uint8_t    g_OptScreenDone = 0;
-uint32_t   g_OptCursor = 0;
+uint8_t&   g_MsgBoxOpen = reinterpret_cast<uint8_t*>(g_MsgWinWork)[0x6e];
+uint8_t&   g_MsgBoxType = reinterpret_cast<uint8_t*>(g_MsgWinWork)[0x68];
+uint8_t&   g_MsgBoxAlpha = reinterpret_cast<uint8_t*>(g_MsgWinWork)[0x70];
+uint8_t&   g_MsgBoxConfirmLock = reinterpret_cast<uint8_t*>(g_MsgWinWork)[0x55];
+uint8_t&   g_OptScreenDone = reinterpret_cast<uint8_t*>(g_OptPageState_00674328)[0x0e];
+uint32_t&  g_OptCursor = g_OptPageState_00674328[4];
 uint32_t   g_MenuSlotData[0xe6e] = {};
 uint32_t   g_CombatFlags_00ad6414 = 0;
 int32_t    g_ConfirmYesNoCursor = 0;
@@ -305,7 +305,7 @@ int32_t    g_StageTileCursor = 0;
 uintptr_t  g_StageTileWork[11] = {};
 uint32_t   g_StageTileClear[0x100] = {};
 uint32_t   g_StageTileBaseTag = 0;
-uint8_t    g_StageGcsBuf[0x10000] = {
+uint8_t    g_StageGcsBuf[0x40] = {
   0x63, 0x6c, 0x6d, 0x1a, 0x01, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x20, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00,
@@ -315,7 +315,7 @@ uint8_t    g_StageGcsBuf[0x10000] = {
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00,
 };
-uint8_t    g_StageGcsFileBuf[0x10000] = {};
+uint8_t    g_StageGcsFileBuf[0x4000] = {};
 float      g_IdentityMat4[16] = {
   1.0f, 0.0f, 0.0f, 0.0f,
   0.0f, 1.0f, 0.0f, 0.0f,
@@ -357,7 +357,6 @@ uint32_t   g_ScenePacTexCount = 0;
 uint32_t   g_SceneStagePrimFlags = 0;
 uint32_t   g_SceneD3DVertexFmt = 0;
 uint32_t   g_D3DRenderMode = 1;
-uint32_t   g_D3DFogPixelMode = 0x01000100U;
 uint32_t   g_D3DMaxTexStages = 4;
 uint32_t   g_D3DHasMultitex = 1;
 uint32_t   g_D3DShaderCapMode = 2;
@@ -366,7 +365,7 @@ uint32_t   g_D3DSpecularCap = 0;
 int32_t    g_DebugDrawBbox = 0;
 uint32_t   g_SkinCurFvf = 0;
 uint32_t   g_BumpTangentSrcMode = 0;
-uint32_t   g_BumpFallbackStorage[90003] = {};
+uint32_t   g_BumpFallbackStorage[90000] = {};
 uint32_t* const g_BumpFallbackVecs = g_BumpFallbackStorage + 3;
 float* const    g_SkinTangentBase = reinterpret_cast<float*>(g_BumpFallbackStorage);
 uint8_t    g_SceneStageBboxIdxX[8] = {0, 1, 0, 1, 0, 1, 0, 1};
@@ -408,7 +407,7 @@ uint32_t   g_D3DPSDiffuse3LightBump = 0;
 uint32_t   g_D3DPSEnvBump = 0;
 uint32_t   g_D3DPSShadowMap = 0;
 uint32_t   g_D3DPSShadowClear = 0;
-char       g_D3DCustomPSAsmBuf[256] = {};
+char       g_D3DCustomPSAsmBuf[4] = {};
 uint32_t   g_BumpBinormalFallback[30000] = {};
 float      g_SkinTransformedPos[30000] = {};
 uint32_t   g_SkinSoftwareXformed = 0;
@@ -487,7 +486,6 @@ uint32_t   g_LoadNowLoadingDots = 0U;
 uint32_t   g_GsBlendParam = 0U;
 uint32_t   g_GsRegCache[8] = {};
 uint8_t    g_GsMiscClearBuf[24] = {};
-uint8_t    g_TitleCardAudioState[16] = {};
 uint32_t   g_CombatCamVisPtrs[16] = {};
 uint8_t    g_CombatCamVisGrid[0x800] = {};
 uint16_t   g_CamTargetOverrideFlag = 0U;
@@ -497,8 +495,8 @@ uint8_t    g_ParticleWorkBuf[0x45c0] = {};
 float      g_CameraViewMatTmp[16] = {};
 uint32_t   g_ClearColorQuad[4] = {};
 int32_t    g_StageSortReverseFlag = 0;
-uintptr_t  g_EnvTexHandle = 0U;
-uint32_t   g_FogSavedParam = 0U;
+uintptr_t& g_EnvTexHandle = *reinterpret_cast<uintptr_t*>(g_Unk00a637d8 + 0x300U);
+uint32_t&  g_FogSavedParam = *reinterpret_cast<uint32_t*>(g_Unk00a637d8 + 0x344U);
 uint16_t   g_OverlayFadeWords[2] = {};
 uint8_t    g_ActorRenderPool[0x2f80] = {};
 uint8_t    g_HudSpritePoolA[0x828] = {};
@@ -520,7 +518,7 @@ uint32_t   g_Player1Buf[0x842] = {};
 uint32_t   g_CombatCameraWork[0x230] = {};
 uint32_t   g_StageUnlockSlot[0x20] = {};
 uint32_t   g_AlgSlotPtrs[0x80] = {};
-uint8_t    g_AlgArenaBuf[0x20de0] = {};
+uint8_t    g_AlgArenaBuf[0x20000] = {};
 float      g_DepthFadeBias = 0.0f;
 float      g_DepthFadeScale = 0.0f;
 float      g_DepthFadeNear = 0.0f;
@@ -533,14 +531,14 @@ uint8_t    g_PlayerWorkVars[0x270] = {};
 uint8_t    g_WallColScratch[0x70] = {};
 uint8_t    g_EnemyTargetSlotWork[0x110] = {};
 uint32_t   g_AlgAttackHitFlag = 1U;
-uint8_t    g_StageDoorFlags[3 * 16 * 2] = {};
-uint8_t    g_DoorHudHideFlag = 0U;
+uint8_t    (&g_StageDoorFlags)[3 * 16 * 2] = *reinterpret_cast<uint8_t (*)[3 * 16 * 2]>(reinterpret_cast<uint8_t*>(g_MinimapWorkBuf_00673410) + 0x13cU);
+uint8_t&   g_DoorHudHideFlag = reinterpret_cast<uint8_t*>(g_HudWork00673328)[0x02];
 uint32_t   g_SoundCurBankMask_00683458[2] = {};
 uint32_t   g_StagePreloadCpcBits[2] = {};
 uint32_t   g_ClothPrevClip_00678a6c = 0U;
 int32_t    g_BgmBattleState = -1;
 int32_t    g_BgmBattleFlag = 0;
-uint8_t    g_MsgQueueWork[0x200] = {};
+uint8_t    g_MsgQueueWork[0x184] = {};
 uint32_t   g_CombatAssistFlags = 0U;
 uint32_t   g_AlgHitTmp[2] = {};
 uint32_t   g_CutsceneDoorTmp[6] = {};
@@ -555,7 +553,7 @@ uint32_t   g_SoundGroupVol[0x41] = {};
 int32_t    g_SoundGroupBank[0x41] = {};
 int32_t    g_SoundGroupCueMax[0x41] = {};
 int32_t    g_SoundGroupLoaded[0x41] = {};
-uint32_t   g_SoundActorOverrideBank = 0U;
+uint32_t   g_SoundActorOverrideBank = 1U;
 int32_t    g_BgmStageId = -1;
 uint32_t   g_BgmMasterVol = 0xffU;
 int32_t    g_BgmStreamVol[2] = { 0xff, 0xff };
@@ -599,10 +597,10 @@ uint8_t    g_MenuCursorWork_00673b08[0x58] = {};
 uint8_t    g_HudMsgBannerState_00673b60[0x26 * 4] = {};
 uint8_t    g_TutMsgKeyReady_00673bf8 = 0U;
 uint8_t    g_TutMsgDrawPass_00673bf9 = 0U;
-uint8_t    g_MenuCursorActive_00ad63ef = 0U;
+uint8_t&   g_MenuCursorActive_00ad63ef = reinterpret_cast<uint8_t*>(g_MenuSlotData)[0x39b7];
 CL2DSprite g_ItemIconSprite_00675c78 = {};
-int32_t    g_ItemIconCurId_005ba9b4 = 0;
-float      g_LockCursorVec_005c7778[4] = {};
+int32_t    g_ItemIconCurId_005ba9b4 = -1;
+float      g_LockCursorVec_005c7778[4] = { 256.0f, 224.0f, 0.0f, 0.0f };
 uint32_t   g_EffectMgrTargetState_00a68b48 = 0U;
 uint8_t    g_EffectMgrWorkExt_00a68bb0[0x508] = {};
 uint8_t    g_SpawnedUnitIdx_00959d10 = 0U;
@@ -617,7 +615,7 @@ int32_t        g_Unk006726d8[5 * 4] = {};
 int32_t        g_Unk00672728 = 0;
 uint32_t       g_Unk006731f8[13] = {};
 uint32_t       g_Unk006732bc = 0U;
-uint8_t        g_Unk0067333c[0x60] = {};
+uint8_t        (&g_Unk0067333c)[0x60] = *reinterpret_cast<uint8_t (*)[0x60]>(reinterpret_cast<uint8_t*>(g_HudWork00673328) + 0x14U);
 uint32_t       g_MinimapWorkBuf_00673410[0xa8] = {};
 uint8_t        g_Unk00675ce0[0x68] = {};
 uint32_t       g_Unk00675d48[10 * 16] = {};
@@ -627,8 +625,8 @@ uint32_t       g_Unk00676090[0x32 * 24] = {};
 int32_t        g_Unk00677350 = 0;
 int32_t        g_Unk00677354 = 0;
 uint32_t       g_Unk006775e8 = 0U;
-uint32_t       g_Unk00677616 = 0U;
-uint32_t       g_Unk0067761a = 0U;
+uint16_t       g_Unk00677616 = 0U;
+uint16_t       g_Unk0067761a = 0U;
 uint16_t       g_Unk0067761e = 0U;
 int16_t        g_Unk00678a68 = 0;
 int16_t        g_Unk00678a70 = 0;
@@ -641,11 +639,11 @@ uint32_t       g_Unk0067d880 = 0U;
 uint32_t       g_Unk0067d9b4 = 0U;
 uint32_t       g_Unk0067da14 = 0U;
 int32_t        g_Unk0067da18 = 0;
-uint8_t        g_Unk0067da20[64 * 0x50] = {};
-int32_t        g_Unk0067e748 = 0;
-uint32_t       g_Unk0067e790 = 0U;
+alignas(4) uint8_t g_Unk0067da20[64 * 0x50] = {};
+int32_t&       g_Unk0067e748 = *reinterpret_cast<int32_t*>(g_Unk0067da20 + 0xd28U);
+uint32_t&      g_Unk0067e790 = *reinterpret_cast<uint32_t*>(g_Unk0067da20 + 0xd70U);
 uint8_t        g_Unk0067f268[64 * 0x24] = {};
-uint32_t       g_Unk0067fc7c = 0U;
+uint16_t       g_Unk0067fc7c = 0U;
 uint16_t       g_Unk0067fc7e = 0U;
 int16_t        g_Unk0067fc80 = 0;
 uint32_t       g_Unk0067fd68[16] = {};
@@ -677,11 +675,10 @@ uint32_t       g_Unk00935450[17 * 24] = {};
 uint16_t       g_Unk00937640 = 0U;
 uint16_t       g_Unk00937642 = 0U;
 uint32_t       g_Unk00937648[17 * 24] = {};
-uint8_t        g_Unk00673329 = 0U;
+uint8_t&       g_Unk00673329 = reinterpret_cast<uint8_t*>(g_HudWork00673328)[0x01];
 uint32_t       g_Unk00675484 = 0U;
 CL2DSprite     g_KeyConfigBtnSprite_00673f18 = {};
 int32_t        g_Unk00675460 = 0;
-uint16_t       g_Unk00674342 = 0U;
 int32_t        g_Unk0079e0bc = 0;
 uint32_t       g_Unk0079e0c0 = 0U;
 uintptr_t      g_Unk00675568 = 0U;
@@ -699,7 +696,7 @@ uintptr_t      g_Unk00673238[0x19] = {};
 uint32_t       g_Unk00672730[0x280] = {};
 uint32_t       g_Unk006731f0 = 0U;
 uint32_t       g_Unk0063211c[100] = {};
-uint32_t       g_Unk005a5f50 = 0U;
+uint32_t       g_Unk005a5f50 = 0xffffffffU;
 uint32_t       g_Unk006324f4 = 0U;
 // Address 0x006717f8 lives inside g_MsgWinWork[4] (+0x10)
 uint32_t       g_Unk006324e8 = 0U;
@@ -721,8 +718,8 @@ uint32_t       g_Unk00678990 = 0U;
 uint32_t       g_Unk00678994 = 0U;
 uint32_t       g_Unk0066ff78[4] = {};
 uint32_t       g_Unk006700a8 = 0U;
-uint32_t       g_StageRunKills_00afd8e0 = 0U;
-uint32_t       g_StageAssistDropCnt_00afd8e8 = 0U;
+uint32_t&      g_StageRunKills_00afd8e0 = g_StageUnlockSlot[8];
+uint32_t&      g_StageAssistDropCnt_00afd8e8 = g_StageUnlockSlot[10];
 uint32_t       g_SoulCrestWaveSeq_009382f0 = 0U;
 int32_t        g_ResultBlinkPhase_00675c70 = 0;
 uint32_t       g_ResultRowHiFlags_00675588[9] = {};
@@ -733,7 +730,7 @@ char           g_ResultTotalRankStr_00675bac[0x40] = {};
 char           g_ResultBonusMultStr_00675bec[0x40] = {};
 char           g_ResultTotalExpStr_00675c2c[0x40] = {};
 uint32_t       g_BgmSavedVol_005ce8bc = 0x4000U;
-uint8_t        g_HitboxSeqCounter_00b1db4c = 0U;
+uint8_t&       g_HitboxSeqCounter_00b1db4c = g_WallColScratch[0x04];
 int32_t        g_Unk00674140[0x28] = {};
 int32_t        g_Unk006754d8 = 0;
 uint8_t        g_Unk006754d0 = 0U;
@@ -743,12 +740,10 @@ uint8_t        g_Unk00632698 = 0U;
 uint32_t       g_Unk00675464[8] = {};
 uint32_t       g_Unk00675488 = 0U;
 uint32_t       g_Unk0067548c = 0U;
-uint16_t       g_Unk0067433c = 0U;
-uint16_t       g_Unk0067433e = 0U;
 uint32_t       g_Unk00a89ec8 = 0U;
 uint32_t       g_Unk00a8ed1c[15] = {};
 CL2DSprite     g_McStageIconSprite_006774b0 = {};
-int32_t        g_Unk00ac7d58[4 * 256] = {};
+int32_t        (&g_Unk00ac7d58)[4 * 256] = *reinterpret_cast<int32_t (*)[4 * 256]>(g_TempFixedVerts_00ac6d58 + 4 * 256);
 int32_t        g_Unk00674058[0x28] = {};
 int32_t        g_Unk006754e0 = 0;
 uint32_t       g_Unk0079e0a0 = 0U;
@@ -790,13 +785,13 @@ uint64_t       g_FxFrameClock64_00935448 = 0ULL;
 int32_t        g_UiResArrowPulse_0067549c = 0;
 uint32_t       g_FxDistortTexBase_00af5f18 = 0U;
 uint32_t       g_MuzzleLightPtr_00936eac = 0U;
-uint32_t       g_MuzzleTaskId_005d3db4 = 0U;
-int32_t        g_TempDistortFix_00ac8d58[0x2000] = {};
+uint32_t       g_MuzzleTaskId_005d3db4 = 0xffffffffU;
+int32_t        g_TempDistortFix_00ac8d58[0x800] = {};
 uint32_t       g_UiFadeCtxPtr_00677600 = 0U;
 uint32_t       g_UiFadeInState_006776cc = 0U;
 uint32_t       g_UiFadeOutState_006776d0 = 0U;
 uint32_t       g_InterSlotTable_005b1d94[25 * 5] = {};
-int32_t        g_OptRowHitRects_006741e8[32 * 4] = {};
+int32_t        g_OptRowHitRects_006741e8[20 * 4] = {};
 int32_t        g_OptRowHitCnt_006754dc = 0;
 int32_t        g_OptArrowPulseDir_00675498 = 1;
 char           g_DebugTitleStr_00ad99d0[32] = {};
@@ -822,7 +817,7 @@ uint8_t        g_OptSaveDirty_005b9e70 = 1U; // Matches ChaosLegion.exe .data 0x
 #else
 uint8_t        g_OptSaveDirty_005b9e70 = 0U;
 #endif
-uint8_t        g_SpecialEndingShown_00afd8f0 = 0U;
+uint8_t&       g_SpecialEndingShown_00afd8f0 = reinterpret_cast<uint8_t*>(g_StageUnlockSlot)[0x30];
 uint8_t        g_BossArmorDebris_0067fe40[26 * 0x74] = {};
 int16_t        g_BgmTestTrackIdx_00683bcc = 0;
 int16_t        g_BgmTestFadeTimer_00683bce = 0;
@@ -845,21 +840,21 @@ uint32_t       g_KeyConfigSelSlot_005b596c = 0U;
 int32_t        g_InterSlotHitRects_006726b0[2 * 4] = {};
 int32_t        g_InterSlotHitCnt_006726d0 = 0;
 uint32_t       g_SeSavedVol_005ce8b8 = 0x100U;
-int32_t        g_SoundMaxChCap_0066ff90 = 32;
+int32_t&       g_SoundMaxChCap_0066ff90 = *reinterpret_cast<int32_t*>(&g_SoundInitCfg_0066ff88[2]);
 int16_t        g_InputKeyBindA_00ad9998 = 0;
 int16_t        g_InputKeyBindB_00ad999a = 0;
 int32_t        g_DesktopH_00630bb8 = 480;
 int32_t        g_DesktopW_00630bbc = 640;
-uint32_t       g_McMenuCursor_00677618 = 0U;
+uint16_t       g_McMenuCursor_00677618 = 0U;
 uint32_t       g_McSlotUiCtx_00677648 = 0U;
-uint32_t       g_McSlotCursor_00677658 = 0U;
+uint16_t       g_McSlotCursor_00677658 = 0U;
 int32_t        g_McSaveDelayTimer_00677660 = 0;
 int32_t        g_MovieSkipDelay_005a5b04 = 10;
 uint32_t       g_MovieLoopMode_005a5b08 = 0U;
 uint32_t       g_MovieCurClip_005a5f4c = 0xffffffffU;
 uint8_t        g_MoviePauseFlag_005a7be9 = 0U;
 int32_t        g_MovieSeqClipIdx_00632118 = 0;
-uint32_t       g_MovieTexEntry_006322b0[140] = {};
+uint32_t       g_MovieTexEntry_006322b0[0x8a] = {};
 uint32_t       g_MovieSeqRemMask_006324dc = 0U;
 uint32_t       g_MovieFlagE0_006324e0 = 0U;
 uint32_t       g_MovieFlagE4_006324e4 = 0U;
@@ -874,7 +869,7 @@ uint32_t       g_IKSoundMgrObj_01c733a0 = 0U;
 uint32_t       g_IKSoundEvt0_01c733a4 = 0U;
 uint32_t       g_IKSoundEvt1_01c733a8 = 0U;
 int32_t        g_IKSoundThread_00627c6c = -1;
-uintptr_t      g_IKSoundMgrVtbl_0059e664[12] = {};
+uintptr_t      g_IKSoundMgrVtbl_0059e664[29] = {};
 uintptr_t      g_TotalResArTex_006754bc = 0U;
 uint8_t        g_KeyCfgSideFlag_006754ac = 0U;
 uint8_t        g_KeyCfgEditing_006754ad = 0U;
@@ -897,7 +892,7 @@ uint32_t       g_FxBlurScale_00a80dc8 = 0U;
 uint32_t       g_FxRing_00936eb8[0xdc] = {};
 uint8_t        g_FxRig_00937ca8[0x2e4] = {};
 uint32_t       g_OffscreenPending_00a5d3bc = 0U;
-uint32_t       g_OffscreenTexDesc_00a5d188[0x90] = {};
+uint32_t       g_OffscreenTexDesc_00a5d188[0x8a] = {};
 uint32_t       g_D3DRtStackSurf_01b77170[16] = {};
 uint32_t       g_D3DRtStackObj_01b771b0[16] = {};
 uint32_t       g_D3DRtStackDepth_01b77490[8] = {};
@@ -959,11 +954,14 @@ int32_t        g_PauseBlurStages_005d6240[5][8] = {
     { 8960, 128, 96, 144, 112, 256, 8, 8 },
 };
 uint8_t        g_PauseCaptureBuf_0095d144[256 * 128 * 4] = {};
+uint8_t        g_TrainerOneHitKill = 0U;
 
 } // namespace cl_globals
 #endif
 
 #if INTPTR_MAX != INT32_MAX
+#include <cassert>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -991,9 +989,16 @@ uint32_t cl_ptr32_encode(const void* p) {
     return it->second;
   }
   auto& v = ptr32_vec();
+#ifdef CL_PTR32_CONSISTENCY
+  // Host-only infrastructure check: 31-bit token index must never truncate.
+  assert(v.size() <= 0x7fffffffU);
+#endif
   const uint32_t handle = 0x80000000U | static_cast<uint32_t>(v.size());
   v.push_back(p);
   m[key] = handle;
+#ifdef CL_PTR32_CONSISTENCY
+  assert(reinterpret_cast<uintptr_t>(cl_ptr32_decode_raw(handle)) == key);
+#endif
   return handle;
 }
 
@@ -1008,6 +1013,9 @@ void* cl_ptr32_decode_raw(uint32_t h) {
   if (idx < v.size()) {
     return const_cast<void*>(v[idx]);
   }
+#ifdef CL_PTR32_CONSISTENCY
+  assert(false && "invalid ptr32 token");
+#endif
   return nullptr;
 }
 } // namespace cl_decomp

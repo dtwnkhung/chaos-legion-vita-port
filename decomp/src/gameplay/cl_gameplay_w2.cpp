@@ -9,6 +9,23 @@
 #include <stdint.h>
 #include <string.h>
 
+namespace {
+inline int32_t rd_i32(const void* b, size_t off) {
+  int32_t v = 0;
+  memcpy(&v, static_cast<const uint8_t*>(b) + off, 4U);
+  return v;
+}
+inline void wr_i32(void* b, size_t off, int32_t v) {
+  memcpy(static_cast<uint8_t*>(b) + off, &v, 4U);
+}
+inline void wr_u16(void* b, size_t off, uint16_t v) {
+  memcpy(static_cast<uint8_t*>(b) + off, &v, 2U);
+}
+inline void wr_f32(void* b, size_t off, float v) {
+  memcpy(static_cast<uint8_t*>(b) + off, &v, 4U);
+}
+}  // namespace
+
 
 namespace cl_decomp {
 
@@ -79,6 +96,17 @@ extern "C" void     CL_CDECL CL_Sound_PlayActorBoneSe(
 extern "C" void*    CL_CDECL CL_Fx_SpawnAssistCrest(uint32_t* actor_ptr, uint32_t mode);                      // 0x0048dbb0
 extern "C" void*    CL_CDECL CL_Fx_SpawnDisintegrateTask00491e50(void* actor_ptr);                              // 0x00491e50
 extern "C" void     CL_CDECL CL_Fx_SpawnLandDust(const float* pos4);                                          // 0x00494a90
+extern "C" void     CL_CDECL CL_ActorList_DestroyAndFree(void* obj);                                         // 0x00501ea0
+extern "C" void     CL_CDECL CL_Stage_UnbindActorSlot(uint8_t* actor);                                        // 0x004e3cb0
+extern "C" void     CL_CDECL CL_Stage_BindActorSlot(uint8_t* actor, const float* pos);                         // 0x004e3bd0
+extern "C" uint8_t  CL_CDECL CL_Stage_IsTileWalkable(const float* pos);                                      // 0x004f7ce0
+extern "C" void*    CL_CDECL CL_Actor_AllocProjectile(uint32_t owner, uint8_t group, int32_t size,
+                                                       int32_t team, uint16_t slot);                          // 0x00501f90
+extern "C" void     CL_CDECL CL_Actor_ResetCombatFlags(void* actor, uint8_t group);                            // 0x00503910
+extern "C" void     CL_CDECL CL_Hitbox_EnableAtkSlot(void* actor, const uint32_t* entry,
+                                                      int32_t slot, int32_t trail);                            // 0x005036d0
+extern "C" void     CL_CDECL CL_TempMat_Store(void* out);                                                     // 0x004fcd90
+extern "C" float    CL_CDECL CL_Vec3_Atan2DeltaXZ(const float* from, const float* to);                        // 0x004fcba0
 extern "C" void*    CL_CDECL CL_Fx_SpawnE047Portal(const float* pos4, void* owner_actor);                     // 0x00496ab0
 extern "C" uint32_t CL_CDECL CL_Fx_CreateSlashTrail(void* actor_obj, uint32_t dur, uint32_t fx_type);         // 0x004a2ec0
 extern "C" void     CL_CDECL CL_Fx_SpawnShockwave(const float* pos4);                                         // 0x004a61e0
@@ -148,6 +176,7 @@ extern "C" uint64_t CL_CDECL CL_Stage_EvalFloor(float* floor_out, const float* p
 extern "C" void*    CL_CDECL CL_WaveSpawner_Alloc(void);                                                      // 0x00506e20
 extern "C" void     CL_CDECL CL_WaveSpawner_SetGroupClearMode(uint32_t group_id, int32_t mode);               // 0x005071d0
 extern "C" void     CL_CDECL CL_WaveSpawner_CheckRelease(void* spawner);                                      // 0x00507a30
+extern "C" void     CL_CDECL CL_WaveSpawner_ClearForceKillNoDrop(uint8_t* sp);                                // 0x005070c0
 extern "C" void     CL_CDECL CL_Mat4_Copy(void* dst, const void* src);                                        // 0x00543ba0
 extern "C" void     CL_CDECL CL_Vec3_Add(float* out, const float* a, const float* b);                         // 0x00543dd0
 extern "C" void     CL_CDECL CL_Vec3_Sub(float* out, const float* a, const float* b);                         // 0x00543e20
@@ -209,7 +238,7 @@ extern "C" void CL_CDECL CL_Unk004085b0(void* obj) {
       *p = static_cast<int8_t>(static_cast<int8_t>(i) * 6);
       p[-4] = 0;
       p[-3] = 0;
-      *reinterpret_cast<int32_t*>(p + 0xe) = -*reinterpret_cast<const int32_t*>(p + 10);
+      wr_i32(p, 0x0eU, -rd_i32(p, 0x0aU));  // 0x004085d6/0x004085e7: mov [ecx+0xa] / mov [ecx+0xe]
       p = p + 0x1c;
       i = i + 1;
     } while (i < *reinterpret_cast<const int32_t*>(o + 0x194));
@@ -305,7 +334,9 @@ extern "C" void CL_CDECL CL_Unk00432ff0(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Unk00434360(void) {
-  CL_GLOBAL_VAR(uint32_t, g_Unk0067d9b4, 0x0067d9b4) = 1U;
+  // 0x00434360 writes only the low 16 bits; 0x004f4ddc calls this for Arcia.
+  const uint16_t reset = 1U;
+  memcpy(&CL_GLOBAL_VAR(uint32_t, g_Unk0067d9b4, 0x0067d9b4), &reset, sizeof(reset));
 }
 
 // 0x00434850 FUN_00434850 (CL_Unk00434850)
@@ -689,16 +720,16 @@ extern "C" uint32_t CL_CDECL CL_Unk00408600(void* obj) {
         if (static_cast<uint8_t>(a - 0x10U) < 0x80U) {
           *p = 0x80U;
         }
-        int32_t v = *reinterpret_cast<const int32_t*>(p + 0x11);
+        int32_t v = rd_i32(p, 0x11U);  // 0x0040863a: mov esi, dword ptr [ecx + 0x11]
         v = (v - (v / 4)) + 1;
-        *reinterpret_cast<int32_t*>(p + 0x11) = v;
+        wr_i32(p, 0x11U, v);           // 0x00408650: mov dword ptr [ecx + 0x11], eax
         if (-3 < v) {
           p[0x11] = 0U;
           p[0x12] = 0U;
           p[0x13] = 0U;
           p[0x14] = 0U;
         }
-        if ((*p == 0x80U) && (*reinterpret_cast<const int32_t*>(p + 0x11) == 0)) {
+        if ((*p == 0x80U) && (rd_i32(p, 0x11U) == 0)) {  // 0x00408661: mov eax, dword ptr [ecx + 0x11]
           rem = rem - 1;
         }
       }
@@ -2106,6 +2137,9 @@ extern "C" void CL_CDECL CL_Unk0040b1f0(uint32_t unused, uint8_t* p) {
 extern "C" void CL_CDECL CL_Unk0042aef0(void) {
   CL_GLOBAL_VAR(uint32_t, g_Unk006775e8, 0x006775e8) = 0xffffffffU;
   CL_GLOBAL_VAR(uint32_t, g_Unk00677616, 0x00677616) = 0U;
+#if !defined(CL_WIN32_HOOK)
+  CL_GLOBAL_VAR(uint32_t, g_McMenuCursor_00677618, 0x00677618) = 0U;
+#endif
   CL_GLOBAL_VAR(uint32_t, g_Unk0067761a, 0x0067761a) = 0U;
   CL_GLOBAL_VAR(uint16_t, g_Unk0067761e, 0x0067761e) = 0U;
 }
@@ -2121,7 +2155,8 @@ extern "C" void CL_CDECL CL_Unk00433000(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Unk00434370(void) {
-  CL_GLOBAL_VAR(uint32_t, g_Unk0067d9b4, 0x0067d9b4) = 2U;
+  const uint16_t reset = 2U; // 0x00434370: mov word ptr [0x0067d9b4], 2
+  memcpy(&CL_GLOBAL_VAR(uint32_t, g_Unk0067d9b4, 0x0067d9b4), &reset, sizeof(reset));
 }
 
 // 0x0043c280 FUN_0043c280 (CL_Unk0043c280)
@@ -4758,11 +4793,20 @@ extern "C" float CL_CDECL CL_Actor_YawToPointClamped(const void* actor, const fl
 // @vita: yes
 extern "C" void CL_CDECL CL_Enemy_SpawnPortalWaveFrom1ec8(void* actor, int32_t count) {
   uint8_t* a = static_cast<uint8_t*>(actor);
+  if (a == nullptr) {
+    return;
+  }
   uint8_t* spawner = cl_ptr32_decode<uint8_t>(*reinterpret_cast<const uint32_t*>(a + 0x1ec8));
   const uint8_t* ms = reinterpret_cast<const uint8_t*>(
       CL_GLOBAL_PTR(uint32_t, g_MenuSlotData, 0x00ad2a38));
   const uint8_t* stage_tbl = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(ms + (0x00ad61c8U - 0x00ad2a38U)));
+  if (spawner == nullptr || stage_tbl == nullptr) {
+    return;
+  }
   const uint8_t* wave_desc = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(stage_tbl + 0x10));
+  if (wave_desc == nullptr) {
+    return;
+  }
   if ((0 < count) &&
       (static_cast<int32_t>(static_cast<uint32_t>(spawner[0xac]) + static_cast<uint32_t>(count)) <=
        static_cast<int32_t>(wave_desc[0x12]))) {
@@ -4770,6 +4814,9 @@ extern "C" void CL_CDECL CL_Enemy_SpawnPortalWaveFrom1ec8(void* actor, int32_t c
       const uint32_t ent_idx = *reinterpret_cast<const uint32_t*>(spawner + 0x50) & 0xfU;
       uint8_t* spawned = static_cast<uint8_t*>(
           CL_Enemy_Spawn(spawner, 1, wave_desc + 0x16 + ent_idx * 0x10U));
+      if (spawned == nullptr) {
+        break;
+      }
       spawned[0x1d6] = 2U;
       spawned[0x1d0] = 1U;
       spawned[0x1df9] = 0U;
@@ -4836,11 +4883,20 @@ extern "C" void CL_CDECL CL_Enemy_TickStunAnim(void* actor) {
 // @vita: yes
 extern "C" void CL_CDECL CL_Enemy_SpawnPortalWaveFrom1e88(void* actor, int32_t count) {
   uint8_t* a = static_cast<uint8_t*>(actor);
+  if (a == nullptr) {
+    return;
+  }
   uint8_t* spawner = cl_ptr32_decode<uint8_t>(*reinterpret_cast<const uint32_t*>(a + 0x1e88));
   const uint8_t* ms = reinterpret_cast<const uint8_t*>(
       CL_GLOBAL_PTR(uint32_t, g_MenuSlotData, 0x00ad2a38));
   const uint8_t* stage_tbl = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(ms + (0x00ad61c8U - 0x00ad2a38U)));
+  if (spawner == nullptr || stage_tbl == nullptr) {
+    return;
+  }
   const uint8_t* wave_desc = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(stage_tbl + 0x10));
+  if (wave_desc == nullptr) {
+    return;
+  }
   if ((0 < count) &&
       (static_cast<int32_t>(static_cast<uint32_t>(spawner[0xac]) + static_cast<uint32_t>(count)) <=
        static_cast<int32_t>(wave_desc[0x12]))) {
@@ -4848,6 +4904,9 @@ extern "C" void CL_CDECL CL_Enemy_SpawnPortalWaveFrom1e88(void* actor, int32_t c
       const uint32_t ent_idx = *reinterpret_cast<const uint32_t*>(spawner + 0x50) & 0xfU;
       uint8_t* spawned = static_cast<uint8_t*>(
           CL_Enemy_Spawn(spawner, 1, wave_desc + 0x16 + ent_idx * 0x10U));
+      if (spawned == nullptr) {
+        break;
+      }
       spawned[0x1d6] = 2U;
       spawned[0x1d0] = 1U;
       spawned[0x1df9] = 0U;
@@ -4930,6 +4989,73 @@ extern "C" void CL_CDECL CL_Player_StateRollOrStepTick(void* actor) {
       }
     }
   }
+}
+
+// 0x004aa220: projectile timer checks the old 16-bit value before expiry.
+extern "C" void CL_CDECL CL_ArciaProjectile_Tick_004aa220(void* actor) {
+  if (CL_GLOBAL_VAR(uint32_t, g_GameUpdatePhase, 0x00acad58) != 0U) return;
+  const uint8_t* menu = reinterpret_cast<const uint8_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_MenuSlotData, 0x00ad2a38));
+  if (menu[0x00ad63ecU - 0x00ad2a38U] != 0U) return;
+  uint8_t* a = static_cast<uint8_t*>(actor);
+  uint16_t timer;
+  memcpy(&timer, a + 0x1dc, sizeof(timer));
+  const uint16_t next = static_cast<uint16_t>(timer - 1U);
+  memcpy(a + 0x1dc, &next, sizeof(next));
+  // 0x004aa23e..0x004aa24b tests the value before decrement.
+  if (timer != 0U) return;
+  if ((a[0x185] & 2U) != 0U) {
+    a[0x185] &= static_cast<uint8_t>(~2U);
+  } else {
+    CL_Fx_SpawnLandDust(reinterpret_cast<const float*>(a + 0x224));
+  }
+  CL_ActorList_DestroyAndFree(a);
+}
+
+// 0x004aa290
+extern "C" float CL_CDECL CL_ArciaProjectile_Height_004aa290(void* actor) {
+  float height;
+  memcpy(&height, static_cast<uint8_t*>(actor) + 0x240, sizeof(height));
+  return height;
+}
+
+// 0x004aa2a0
+extern "C" void CL_CDECL CL_ArciaProjectile_Unbind_004aa2a0(void* actor) {
+  CL_Stage_UnbindActorSlot(static_cast<uint8_t*>(actor));
+}
+
+// 0x004aa120: projectile created by Arcia's aimed attack.
+extern "C" void CL_CDECL CL_ArciaProjectile_Spawn_004aa120(
+    const void* owner, const float* direction, const float* pos) {
+  if (CL_Stage_IsTileWalkable(pos) == 0U) return;
+  const uint8_t* source = static_cast<const uint8_t*>(owner);
+  uint32_t owner_handle;
+  memcpy(&owner_handle, source, sizeof(owner_handle));
+  uint8_t* a = static_cast<uint8_t*>(
+      CL_Actor_AllocProjectile(owner_handle, source[0x20], 0x50, 0, 0U));
+  if (a == nullptr) return;  // 0x004aa155..0x004aa157
+  const uint32_t tick = cl_ptr32_encode(reinterpret_cast<const void*>(CL_ArciaProjectile_Tick_004aa220));
+  const uint32_t unbind = cl_ptr32_encode(reinterpret_cast<const void*>(CL_ArciaProjectile_Unbind_004aa2a0));
+  const uint32_t height = cl_ptr32_encode(reinterpret_cast<const void*>(CL_ArciaProjectile_Height_004aa290));
+  memcpy(a + 0x1c4, &tick, 4U);
+  memcpy(a + 0x1c8, &unbind, 4U);
+  memcpy(a + 0x1e4, &height, 4U);
+  CL_Actor_ResetCombatFlags(a, source[0x20]);
+  static const uint32_t kPrimitive005d5480[8] = {
+      0U, 0U, 0U, 0x300U, 0U, 0U, 0U, 0x3f800000U};
+  // The EXE descriptor at 0x00595378 has a single primitive.
+  const uint32_t descriptor[2] = {cl_ptr32_encode(kPrimitive005d5480), 0x010000b5U};
+  CL_Hitbox_EnableAtkSlot(a, descriptor, 0, 0);
+  memcpy(a + 0x192, source + 0x192, 2U);
+  CL_TempMat_Identity();
+  memcpy(a + 0x234, direction, 16U);
+  CL_TempMat_Store(a + 0x1f4);
+  memcpy(a + 0x224, pos, 16U);
+  CL_Stage_BindActorSlot(a, pos);
+  const uint16_t timer = 1U;
+  memcpy(a + 0x1dc, &timer, 2U);
+  const float yaw = CL_Vec3_Atan2DeltaXZ(direction, pos);
+  memcpy(a + 0x240, &yaw, 4U);
 }
 
 // 0x00456a80 FUN_00456a80 (CL_Player_StateAirDropTick)
@@ -6062,6 +6188,259 @@ extern "C" uint32_t CL_CDECL CL_Fx_InitParticleList255And8Slots(void* task) {
   *reinterpret_cast<uint16_t*>(work + 0x486) = 0U;
   t[0x14] = 1U;
   return 0U;
+}
+
+extern "C" void CL_CDECL CL_FxTask_FreeRaw(void* task_ptr); // forward declaration (defined below)
+
+extern "C" void CL_CDECL CL_Vec4_FromNegYawXZ(float*, float); // 0x004eb4d0
+
+extern "C" void CL_CDECL CL_Fx_Vec3TransformCoordMat(float*, const float*, const float*);
+extern "C" void CL_CDECL CL_Particle32_PushRadial(void*, const float*, float, float);
+extern "C" void CL_CDECL fx_trigger_blur_004883c0(void);
+
+extern "C" int32_t CL_CDECL CL_Fx_RandMod(int32_t);
+extern "C" void CL_CDECL CL_Fx_RandVec3Signed(float*, float);
+extern "C" void CL_CDECL CL_Fx_RandJitterPos(float*, const float*, float);
+extern "C" void CL_CDECL CL_Fx_ParticleListEmit(void*, const float*, const float*, int16_t);
+
+extern "C" void CL_CDECL CL_Fx_UpdateBeamSegment0048d230(uint8_t*);
+extern "C" void CL_CDECL CL_Cam_AddRandomJitter(float);
+
+extern "C" float CL_CDECL CL_Fx_RandScale(float);
+extern "C" void CL_CDECL CL_Camera_GetLockOnAimPos(float*, const void*);
+
+// 0x0048c550, render-phase light at 0x0048ca9c..0x0048cc32; caller checks pause.
+extern "C" void CL_CDECL CL_ArciaBeam_UpdateLight0048c550(void* work_ptr) {
+  uint8_t* work = static_cast<uint8_t*>(work_ptr);
+  uint8_t* actor = cl_ptr32_decode<uint8_t>(*reinterpret_cast<uint32_t*>(work + 0x48c));
+  uint8_t* light = cl_ptr32_decode<uint8_t>(*reinterpret_cast<uint32_t*>(work + 0x488));
+  const int16_t timer = *reinterpret_cast<int16_t*>(work + 0x480);
+  if (timer == 0 || timer >= 70) {
+    memset(actor + 0x1cc4, 0, 16);
+    if (light != nullptr) memset(light + 0x30, 0, 16);
+    return;
+  }
+  const float color[4] = {1.6f, 1.3f, 1.3f, 0.0f};
+  float direction[4];
+  direction[0] = CL_Fx_RandScale(2.0f) - 1.0f;
+  direction[1] = CL_Fx_RandScale(0.4f) - 0.2f;
+  direction[2] = CL_Fx_RandScale(2.0f) - 1.0f;
+  direction[3] = 0.0f;
+  const float brightness = CL_Fx_RandScale(0.5f) + 0.5f;
+  CL_Vec4_Scale(reinterpret_cast<float*>(actor + 0x1cc4), color, brightness);
+  CL_Vec3_NormalizeVec4(reinterpret_cast<float*>(actor + 0x1c84), direction);
+  *reinterpret_cast<uint32_t*>(actor + 0x1c90) = 0U;
+  if (light != nullptr) {
+    float position[4];
+    CL_Camera_GetLockOnAimPos(position, actor);
+    memcpy(light + 0x10, direction, 16);
+    memcpy(light + 0x20, position, 16);
+    memcpy(light + 0x30, color, 16);
+  }
+}
+
+// 0x0048c550, active-frame timer and segment emission at 0x0048c570..0x0048c603.
+extern "C" void CL_CDECL CL_ArciaBeam_AdvanceTimer0048c550(void* task_ptr, void* work_ptr, void* actor_ptr) {
+  uint8_t* work = static_cast<uint8_t*>(work_ptr);
+  uint8_t* actor = static_cast<uint8_t*>(actor_ptr);
+  uint16_t& timer = *reinterpret_cast<uint16_t*>(work + 0x480);
+  if ((actor[0x1e46] & 0x80U) != 0U) timer = 0U;
+  actor[0x1e46] |= 0x10U;
+  if (timer != 0U) {
+    if (CL_Fx_RandMod(2) != 0 && static_cast<int16_t>(timer) < 70) {
+      CL_Fx_UpdateBeamSegment0048d230(static_cast<uint8_t*>(task_ptr));
+      const int16_t value = static_cast<int16_t>(timer);
+      const float scale = value < 30 ? static_cast<float>(static_cast<double>(value) * 0.7f * 0.033333335f) : 0.7f;
+      CL_Cam_AddRandomJitter(scale);
+    }
+    timer = static_cast<uint16_t>(timer - 1U);
+  }
+}
+
+// 0x0048c550, two hand emitters at 0x0048c603..0x0048c77d.
+extern "C" void CL_CDECL CL_ArciaBeam_EmitParticles0048c550(void* work_ptr, const void* actor_ptr) {
+  uint8_t* work = static_cast<uint8_t*>(work_ptr);
+  const uint8_t* actor = static_cast<const uint8_t*>(actor_ptr);
+  const int16_t timer = *reinterpret_cast<const int16_t*>(work + 0x480);
+  if (timer == 0 || timer >= 70) return;
+  for (int32_t i = 0; i < 3; ++i) {
+    for (int32_t hand = 0; hand < 2; ++hand) {
+      if (i != 0 && CL_Fx_RandMod(1) == 0) continue;
+      float velocity[4], pos[4];
+      CL_Fx_RandVec3Signed(velocity, 0x1.333332p-2f);
+      const float offset[4] = {hand == 0 ? -0x1.0cccccp+2f : 0x1.0cccccp+2f,
+                               0.8f, -0.9f, 1.0f};
+      const uint32_t bone_ptr = *reinterpret_cast<const uint32_t*>(actor + (hand == 0 ? 0x320 : 0x310));
+      const uint8_t* bone = cl_ptr32_decode<const uint8_t>(bone_ptr);
+      CL_Fx_Vec3TransformCoordMat(pos, reinterpret_cast<const float*>(bone + 0xc0), offset);
+      CL_Fx_RandJitterPos(pos, pos, 0x1.999998p-3f);
+      const int32_t life = CL_Fx_RandMod(10) + timer + 0x26;
+      CL_Fx_ParticleListEmit(work + 0x4fc, pos, velocity, static_cast<int16_t>(life));
+    }
+  }
+}
+
+// 0x0048c550, animation-triggered particle burst at 0x0048c7c2..0x0048c86d.
+extern "C" void CL_CDECL CL_ArciaBeam_TriggerBurst0048c550(void* work_ptr, const void* actor_ptr) {
+  uint8_t* work = static_cast<uint8_t*>(work_ptr);
+  const uint8_t* actor = static_cast<const uint8_t*>(actor_ptr);
+  if ((actor[0x1e46] & 0x80U) != 0U ||
+      *reinterpret_cast<const int16_t*>(actor + 0x6a4) != 0x226 ||
+      *reinterpret_cast<const int16_t*>(actor + 0x6a8) != 0) return;
+  const float offset[4] = {-0x1.4cccccp+2f, 0.8f, -0.9f, 1.0f};
+  float center[4];
+  const uint8_t* bone = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(actor + 0x320));
+  CL_Fx_Vec3TransformCoordMat(center, reinterpret_cast<const float*>(bone + 0xc0), offset);
+  CL_Particle32_PushRadial(work + 0x4fc, center, 32.0f, 0x1.999998p+1f);
+  *reinterpret_cast<uint32_t*>(work + 0x4b0) = 0x3f47ae14U;
+  *reinterpret_cast<uint32_t*>(work + 0x4b4) = 0x3f47ae14U;
+  *reinterpret_cast<uint32_t*>(work + 0x4b8) = 0x3f47ae14U;
+  *reinterpret_cast<uint32_t*>(work + 0x4bc) = 0x3f800000U;
+  *reinterpret_cast<uint16_t*>(work + 0x486) = 4U;
+  fx_trigger_blur_004883c0();
+}
+
+// 0x0048c550, motion adjustment at 0x0048c7c2 and 0x0048c86d..0x0048c8d6.
+extern "C" void CL_CDECL CL_ArciaBeam_AdjustMotion0048c550(void* work_ptr, const void* actor_ptr) {
+  uint8_t* work = static_cast<uint8_t*>(work_ptr);
+  const uint8_t* actor = static_cast<const uint8_t*>(actor_ptr);
+  if ((actor[0x1e46] & 0x80U) != 0U) return;
+  if (*reinterpret_cast<int16_t*>(work + 0x480) == 20) {
+    *reinterpret_cast<uint32_t*>(work + 0x4c0) = 0x3b449ba6U;
+    *reinterpret_cast<uint32_t*>(work + 0x4c4) = 0xbba3d70aU;
+    *reinterpret_cast<uint32_t*>(work + 0x4c8) = 0x3b03126fU;
+    *reinterpret_cast<uint32_t*>(work + 0x4cc) = 0U;
+  }
+  uint16_t& timer = *reinterpret_cast<uint16_t*>(work + 0x486);
+  if (timer != 0U) {
+    timer = static_cast<uint16_t>(timer - 1U);
+    if (timer == 0U) {
+      float* motion = reinterpret_cast<float*>(work + 0x4c0);
+      CL_Vec4_FromNegYawXZ(motion, *reinterpret_cast<const float*>(actor + 0x744));
+      CL_Vec4_Scale(motion, motion, -0x1.333332p+0f); // 0xbf999999
+    }
+  }
+}
+
+// 0x0048c550, segment loop 0x0048c8d6..0x0048c99b. This is kept
+// separate until the remaining beam update is translated and wired.
+extern "C" int32_t CL_CDECL CL_ArciaBeam_AdvanceSegments0048c550(void* work_ptr) {
+  uint8_t* work = static_cast<uint8_t*>(work_ptr);
+  int32_t active = 0;
+  for (int32_t i = 0; i < 8; ++i) {
+    uint8_t* slot = work + i * 0x90;
+    int16_t& enabled = *reinterpret_cast<int16_t*>(slot + 0x80);
+    if (enabled == 0) continue;
+    uint16_t& age_bits = *reinterpret_cast<uint16_t*>(slot + 0x82);
+    age_bits = static_cast<uint16_t>(age_bits + 1U);
+    const int16_t age = static_cast<int16_t>(age_bits);
+    if (age > 9) { enabled = 0; continue; }
+    if (age <= 0) continue;
+    const float* origin = reinterpret_cast<const float*>(slot);
+    for (int32_t j = 0; j < 3; ++j) {
+      float* a = reinterpret_cast<float*>(slot + 0x20 + j * 0x20);
+      float* b = reinterpret_cast<float*>(slot + 0x30 + j * 0x20);
+      CL_Vec4_Sub(a, a, origin);
+      CL_Vec4_Sub(b, b, origin);
+      CL_Vec4_Scale(a, a, 0.9f);
+      CL_Vec4_Scale(b, b, 0.6f);
+      CL_Vec4_Add(a, a, origin);
+      CL_Vec4_Add(b, b, origin);
+    }
+    *reinterpret_cast<float*>(slot + 0x8c) *= 0.6f;
+    ++active;
+  }
+  return active;
+}
+
+// 0x0048c550, completion test at 0x0048c9a1..0x0048c9c7.
+extern "C" bool CL_CDECL CL_ArciaBeam_FinishIfEmpty0048c550(
+    void* task_ptr, const void* work_ptr, int32_t active_segments, int32_t active_particles) {
+  const uint8_t* work = static_cast<const uint8_t*>(work_ptr);
+  if (active_segments != 0 || *reinterpret_cast<const int16_t*>(work + 0x480) != 0 ||
+      active_particles != 0) return false;
+  static_cast<uint8_t*>(task_ptr)[0x14] = 3U;
+  return true;
+}
+
+extern "C" int32_t CL_CDECL CL_Fx_ParticleListStep(void*, const float*, const float*);
+
+// 0x0048c550, simulation 0x0048c570..0x0048c9c7; caller checks phase and pause.
+extern "C" bool CL_CDECL CL_ArciaBeam_Simulate0048c550(void* task_ptr, void* work_ptr) {
+  uint8_t* work = static_cast<uint8_t*>(work_ptr);
+  uint8_t* actor = cl_ptr32_decode<uint8_t>(*reinterpret_cast<uint32_t*>(work + 0x48c));
+  CL_ArciaBeam_AdvanceTimer0048c550(task_ptr, work, actor);
+  CL_ArciaBeam_EmitParticles0048c550(work, actor);
+  const int32_t particles = CL_Fx_ParticleListStep(work + 0x4fc,
+      reinterpret_cast<const float*>(work + 0x4c0), reinterpret_cast<const float*>(work + 0x4b0));
+  if ((actor[0x1e46] & 0x80U) == 0U && actor[0x1d3] != 0U)
+    CL_Unk0048c390(reinterpret_cast<int16_t*>(work + 0x4fc), 1);
+  CL_ArciaBeam_TriggerBurst0048c550(work, actor);
+  CL_ArciaBeam_AdjustMotion0048c550(work, actor);
+  const int32_t segments = CL_ArciaBeam_AdvanceSegments0048c550(work);
+  return CL_ArciaBeam_FinishIfEmpty0048c550(task_ptr, work, segments, particles);
+}
+
+extern "C" void CL_CDECL CL_NoOpLog(void);
+extern "C" int32_t CL_CDECL CL_Gs_EmitAlphaPacketRegs(uintptr_t);
+extern "C" int32_t CL_CDECL CL_Fx_DrawMuzzleFlash0048cc40(void*, uintptr_t);
+extern "C" int32_t CL_CDECL CL_Fx_EmitSmokeSpritesRampPacket0048d560(void*, uintptr_t);
+extern "C" uint32_t CL_CDECL CL_D3D_PrepareAdditiveRenderState(void);
+
+// 0x0048c550: phase, pause and render packet dispatch (0x0048c568..0x0048ca9c).
+extern "C" void CL_CDECL CL_ArciaBeam_Update0048c550(void* task_ptr) {
+  uint8_t* task = static_cast<uint8_t*>(task_ptr);
+  uint8_t* work = cl_ptr32_decode<uint8_t>(*reinterpret_cast<uint32_t*>(task + 0xec));
+  const uint8_t* menu = reinterpret_cast<const uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_MenuSlotData, 0x00ad2a38));
+  const bool paused = menu[0x00ad63ecU - 0x00ad2a38U] != 0U;
+  const uint32_t phase = CL_GLOBAL_VAR(uint32_t, g_GameUpdatePhase, 0x00acad58);
+  if (phase == 0U) {
+    uint8_t* actor = cl_ptr32_decode<uint8_t>(*reinterpret_cast<uint32_t*>(work + 0x48c));
+    if ((actor[0x1e46] & 0x80U) != 0U) *reinterpret_cast<uint16_t*>(work + 0x480) = 0U;
+    if (!paused && CL_ArciaBeam_Simulate0048c550(task, work)) return;
+  }
+  if (phase != 2U) return;
+  const uintptr_t cmd = CL_GLOBAL_VAR(uintptr_t, g_RenderCmdPtr, 0x007b4180);
+  const uint32_t buf_idx = CL_GLOBAL_VAR(uint32_t, g_GpuActiveBufIdx, 0x00ad9d30);
+  const int32_t avail = static_cast<int32_t>(((static_cast<uintptr_t>(buf_idx) * 3U << 18) +
+      reinterpret_cast<uintptr_t>(CL_GLOBAL_PTR(uint8_t, g_RenderCmdPool, 0x007b4188)) + 0xc0000U - cmd) &
+      ~static_cast<uintptr_t>(0x0fU));
+  if (avail > 0x4000) { // 0x0048c9f6: signed comparison
+    int32_t qwc = CL_Gs_EmitAlphaPacketRegs(cmd + 0x10U);
+    for (int32_t i = 0; i < 8; ++i) {
+      uint8_t* segment = work + i * 0x90;
+      if (*reinterpret_cast<uint16_t*>(segment + 0x80) != 0U)
+        qwc += CL_Fx_DrawMuzzleFlash0048cc40(segment, cmd + static_cast<uintptr_t>(qwc + 1) * 0x10U);
+    }
+    qwc += CL_Fx_EmitSmokeSpritesRampPacket0048d560(work, cmd + static_cast<uintptr_t>(qwc + 1) * 0x10U);
+    // 0x00499f20 forwards to 0x00485760; its return contributes to the packet length.
+    qwc += static_cast<int32_t>(CL_D3D_PrepareAdditiveRenderState());
+    if (qwc != 0) CL_NoOpLog();
+    CL_GLOBAL_VAR(uintptr_t, g_RenderCmdPtr, 0x007b4180) = cmd + static_cast<uintptr_t>(qwc + 2) * 0x10U;
+  }
+  if (!paused) CL_ArciaBeam_UpdateLight0048c550(work);
+}
+
+// 0x0048c500: the beam effect task-state dispatch.
+extern "C" void CL_CDECL CL_ArciaBeam_Task0048c500(void* task) {
+  uint8_t* t = static_cast<uint8_t*>(task);
+  switch (t[0x14]) {
+    case 0:
+      if (CL_Fx_InitParticleList255And8Slots(task) != 0U) return;
+      [[fallthrough]];
+    case 1: {
+      CL_ArciaBeam_Update0048c550(task);
+      return;
+    }
+    case 2:
+      t[0x14] = 3U;
+      return;
+    case 3:
+      CL_FxTask_FreeRaw(task);
+      return;
+    default:
+      return;
+  }
 }
 
 // 0x0049af10 FUN_0049af10 (CL_Fx_Step6BouncingParticles)
@@ -8186,7 +8565,12 @@ static const uint16_t kUnk005c4d34[4][4] = {
     {10U, 25U, 140U, 0xffffU},
     {10U, 30U, 160U, 0xffffU},
 };
-static const float kUnk005c562c[8] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+// 0x005c562c..0x005c5673: all 18 speeds, followed by the dispatch table at 005c5674.
+// Original 0046a1ea..0046a1f9 indexes with signed actor+2d4; ST29 uses index 11.
+static const float kUnk005c562c[18] = {
+    0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f,
+    2.5f, 2.75f, 3.0f, 3.25f, 3.5f, 3.75f, 4.0f, 4.25f, 4.5f,
+};
 static const int16_t kUnk005c6958[2] = {0, 532};
 static const int32_t kUnk005ce8bc = 16384;
 }  // namespace
@@ -8632,9 +9016,9 @@ static const int16_t kUnk005c32c0[5 * 5] = {
     30, 0, 150, 50, 2,    180, 0, 270, 80, 0,   450, 100, 150, 200, 0,
     600, 0, 150, 180, -1, -1, 0, 30, 0, 150,
 };
-static const int16_t kUnk005c32ec[3 * 5] = {
-    30, 0, 150, 50, 2,    180, 0, 200, 80, 0,   -1, 0, 0, 0, 0,
-};
+// 0x005c32ec: 00446201..0044620e steps 10-byte rows, stopping at the first -1 word.
+// The sentinel has no payload; 005c3302 is alignment, 005c3304 begins function pointers.
+static const int16_t kUnk005c32ec[11] = {30, 0, 150, 50, 2, 180, 0, 200, 80, 0, -1};
 static const int16_t kUnk005d3da4[8] = {0, 1, 1, 2, 2, 2, 2, 2};
 static const int16_t kUnk005d41cc[8] = {0, 1, 1, 2, 2, 2, 2, 2};
 }  // namespace
@@ -10162,11 +10546,8 @@ extern "C" void CL_CDECL CL_Boss_AllocWaveSpawnerSlot(void* actor, int32_t slot_
       *reinterpret_cast<float*>(sp + 0x3c) = 1.0f;
       *reinterpret_cast<float*>(sp + 0x40) = 768.0f;
       *reinterpret_cast<float*>(sp + 0x48) = 768.0f;
-      uint32_t* slots = reinterpret_cast<uint32_t*>(a + 0x1ecb + slot_idx * 0x10);
-      slots[0] = 0xffffffffU;
-      slots[1] = 0xffffffffU;
-      slots[2] = 0xffffffffU;
-      slots[3] = 0xffffffffU;
+      // 0x0044d9ed..0x0044d9ff: four dword -1 stores at unaligned actor+1ecb+slot*16.
+      memset(a + 0x1ecb + slot_idx * 0x10, 0xff, 16U);
     }
   }
 }
@@ -10396,10 +10777,14 @@ extern "C" void CL_CDECL CL_Legion_DispatchSpecialSubstate(void* actor) {
   CL_Vec4_Copy(a + 0x224, a + 0x750);
   a[0x188] = 1U;
   const uint8_t* cfg = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(a + 0x1dc8));
-  const uint32_t* tbl = cl_ptr32_decode<const uint32_t>(*reinterpret_cast<const uint32_t*>(cfg + 0x60));
+  const uint32_t* tbl = cfg ? cl_ptr32_decode<const uint32_t>(*reinterpret_cast<const uint32_t*>(cfg + 0x60)) : nullptr;
   using CLActorSubFn = void(CL_CDECL*)(void*);
-  CLActorSubFn fn = reinterpret_cast<CLActorSubFn>(cl_ptr32_decode<void>(tbl[a[0x1dfb]]));
-  fn(a);
+  if (tbl != nullptr && a[0x1dfb] < 10U) {
+    CLActorSubFn fn = reinterpret_cast<CLActorSubFn>(cl_ptr32_decode<void>(tbl[a[0x1dfb]]));
+    if (fn != nullptr) {
+      fn(a);
+    }
+  }
 }
 
 // ============================================================================
@@ -10500,15 +10885,19 @@ static const int32_t kUnk005b2738[136][6] = {
     {1536, 3072, 3072, 4608, 11, 0}, {3072, 3072, 4608, 4608, 11, 0},
     {4608, 3072, 6144, 4608, 11, 0}, {6144, 3072, 7680, 4608, 11, 0},
 };
-static const uint8_t kUnk005d2fa8[32][4] = {
-    {255, 255, 0, 0},  {0, 0, 55, 78},  {0, 0, 55, 78},  {10, 0, 76, 0},
-    {1, 0, 60, 78},    {11, 0, 70, 0},  {1, 0, 60, 78},  {10, 0, 76, 0},
-    {2, 0, 56, 81},    {10, 0, 76, 0},  {2, 0, 56, 81},  {2, 0, 56, 81},
-    {11, 0, 70, 0},    {3, 0, 65, 81},  {3, 0, 65, 81},  {4, 0, 70, 81},
-    {4, 0, 70, 81},    {10, 0, 76, 0},  {5, 0, 65, 81},  {5, 0, 65, 81},
-    {5, 0, 65, 81},    {11, 0, 70, 0},  {6, 0, 63, 84},  {6, 0, 63, 84},
-    {10, 0, 76, 0},    {7, 0, 60, 88},  {7, 0, 60, 88},  {11, 0, 70, 0},
-    {7, 0, 60, 88},    {7, 0, 60, 88},  {13, 0, 70, 0},  {8, 0, 65, 82},
+// 0x005d2fa8..0x005d3047: complete 40-stage BGM table (next table starts at 005d3048).
+// 0x00482808..00482815 reads the signed battle volume at base + stage*4 + 3.
+static const uint8_t kUnk005d2fa8[40][4] = {
+    {255, 255, 0, 0}, {0, 0, 55, 78}, {0, 0, 55, 78}, {10, 0, 76, 0},
+    {1, 0, 60, 78}, {11, 0, 70, 0}, {1, 0, 60, 78}, {10, 0, 76, 0},
+    {2, 0, 56, 81}, {10, 0, 76, 0}, {2, 0, 56, 81}, {2, 0, 56, 81},
+    {11, 0, 70, 0}, {3, 0, 65, 81}, {3, 0, 65, 81}, {4, 0, 70, 81},
+    {4, 0, 70, 81}, {10, 0, 76, 0}, {5, 0, 65, 81}, {5, 0, 65, 81},
+    {5, 0, 65, 81}, {11, 0, 70, 0}, {6, 0, 63, 84}, {6, 0, 63, 84},
+    {10, 0, 76, 0}, {7, 0, 60, 88}, {7, 0, 60, 88}, {11, 0, 70, 0},
+    {7, 0, 60, 88}, {7, 0, 60, 88}, {13, 0, 70, 0}, {8, 0, 65, 82},
+    {8, 0, 65, 82}, {11, 0, 70, 0}, {9, 0, 54, 74}, {9, 0, 54, 74},
+    {9, 0, 54, 74}, {14, 0, 70, 0}, {12, 0, 95, 0}, {15, 0, 90, 0},
 };
 struct CLMinionFormationEnt {
   int16_t dx;
@@ -11446,7 +11835,8 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckEvadeOrGuardInput(void* actor) {
       CL_GLOBAL_PTR(uint32_t, g_MenuSlotData, 0x00ad2a38));
   uint32_t res = 0U;
   if (ms[0x00ad2e91U - 0x00ad2a38U] == 0U) {
-    *reinterpret_cast<uint16_t*>(ms + (0x00ad2eb0U - 0x00ad2a38U)) = 0U;
+    // 0x00453aec writes only the hold counter byte.
+    ms[0x00ad2eb0U - 0x00ad2a38U] = 0U;
     if (a[0x1df6] == 0U) {
       const uint32_t btn = *reinterpret_cast<const uint32_t*>(a + 0x1e74);
       const uint32_t cfg0 = CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410)[0] & 0xffffU;
@@ -11475,7 +11865,8 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckEvadeOrGuardInput(void* actor) {
       }
     }
   } else if (a[0x1df6] == 0U) {
-    if (*reinterpret_cast<const int16_t*>(ms + (0x00ad2eb0U - 0x00ad2a38U)) < 0x29) {
+    // 0x00453add..0x00453ae4 uses an unsigned byte comparison.
+    if (ms[0x00ad2eb0U - 0x00ad2a38U] <= 0x28U) {
       return res;
     }
     return 0x42U;
@@ -11579,21 +11970,279 @@ struct CLPlayerClothAnimRow {
   uint8_t flags;
   int16_t clip[2];
 };
-static const CLPlayerClothAnimRow kUnk005c3fa0[12] = {
-    {0x01U, {590, 592}}, {0x00U, {590, 592}}, {0x00U, {0, 0}},     {0x00U, {590, 592}},
-    {0x00U, {602, 604}}, {0x00U, {590, 592}}, {0x00U, {0, 0}},     {0x00U, {0, 0}},
-    {0x00U, {590, 592}}, {0x00U, {602, 604}}, {0x00U, {590, 592}}, {0x00U, {594, 596}},
+// 0x005c3fa0: byte-indexed 20-byte records, flags and clips at +0x10/+0x12.
+static const CLPlayerClothAnimRow kUnk005c3fa0[256] = {
+    {0x01U, {590, 592}},
+    {0x00U, {590, 592}},
+    {0x00U, {0, 0}},
+    {0x00U, {590, 592}},
+    {0x00U, {602, 604}},
+    {0x00U, {590, 592}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {590, 592}},
+    {0x00U, {602, 604}},
+    {0x00U, {590, 592}},
+    {0x00U, {594, 596}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x02U, {602, 604}},
+    {0x00U, {590, 592}},
+    {0x00U, {594, 596}},
+    {0x00U, {0, 0}},
+    {0x00U, {594, 596}},
+    {0x00U, {590, 592}},
+    {0x00U, {590, 592}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {278, 280}},
+    {0x00U, {278, 280}},
+    {0x00U, {278, 280}},
+    {0x00U, {274, 276}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {594, 596}},
+    {0x00U, {590, 592}},
+    {0x00U, {590, 592}},
+    {0x00U, {590, 592}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, 0}},
+    {0xd0U, {25744, 69}},
+    {0xd0U, {26272, 69}},
+    {0xb0U, {27408, 69}},
+    {0xb0U, {28544, 69}},
+    {0x10U, {19376, 69}},
+    {0x30U, {21808, 69}},
+    {0x30U, {23824, 69}},
+    {0xa0U, {18176, 69}},
+    {0xf0U, {21696, 69}},
+    {0x00U, {23440, 69}},
+    {0x10U, {24192, 69}},
+    {0x90U, {257, 1}},
+    {0x00U, {0, 17024}},
+    {0x00U, {0, 17024}},
+    {0x00U, {0, 16640}},
+    {0x00U, {0, 17008}},
+    {0x00U, {0, 17024}},
+    {0x00U, {0, 17088}},
+    {0x00U, {0, 16640}},
+    {0x00U, {0, 17076}},
+    {0x00U, {-4, -4}},
+    {0xf8U, {35, 25}},
+    {0x19U, {35, 25}},
+    {0x19U, {0, 16672}},
+    {0x00U, {0, 16736}},
+    {0x00U, {0, 16256}},
+    {0x00U, {0, -16032}},
+    {0x00U, {0, 0}},
+    {0x00U, {0, -16032}},
+    {0x00U, {0, 16256}},
+    {0x00U, {518, 0}},
+    {0x08U, {594, 0}},
+    {0x00U, {-3408, 69}},
+    {0xc0U, {-9520, 71}},
+    {0x24U, {0, 0}},
+    {0x20U, {-31584, 71}},
+    {0xc0U, {-31168, 71}},
+    {0x80U, {0, 0}},
+    {0x00U, {31840, 71}},
+    {0xe0U, {23456, 64}},
+    {0xf0U, {-31024, 71}},
+    {0x00U, {-30704, 71}},
+    {0xa0U, {516, 0}},
+    {0x06U, {594, 0}},
+    {0x54U, {-25792, 69}},
+    {0xd0U, {-11936, 69}},
+    {0x60U, {-8848, 69}},
+    {0x24U, {0, 0}},
+    {0x00U, {-8160, 69}},
+    {0x20U, {-22960, 71}},
+    {0xf0U, {-8032, 69}},
+    {0xa0U, {-22848, 71}},
+    {0x60U, {-31952, 71}},
+    {0xa0U, {-31360, 71}},
+    {0x40U, {0, 0}},
+    {0x00U, {-26544, 69}},
+    {0x60U, {-31504, 71}},
+    {0xa0U, {192, 70}},
+    {0xd0U, {0, 0}},
+    {0x10U, {518, 0}},
+    {0x08U, {150, 0}},
+    {0x80U, {-3408, 69}},
+    {0xc0U, {-9520, 71}},
+    {0x24U, {0, 0}},
+    {0x40U, {-31584, 71}},
+    {0xc0U, {-31168, 71}},
+    {0x80U, {0, 0}},
+    {0x00U, {31840, 71}},
+    {0xe0U, {23456, 64}},
+    {0xf0U, {-31024, 71}},
+    {0x00U, {-30704, 71}},
+    {0xa0U, {192, 70}},
+    {0xe0U, {192, 70}},
+    {0xd0U, {0, 0}},
+    {0x00U, {-320, 69}},
+    {0xa0U, {-31552, 71}},
+    {0xa0U, {-11136, 71}},
+    {0xb0U, {0, 0}},
+    {0x00U, {32224, 71}},
+    {0x00U, {-31504, 71}},
+    {0x30U, {0, 0}},
+    {0x00U, {-26976, 71}},
+    {0x01U, {2336, 70}},
+    {0x00U, {548, 530}},
+    {0x00U, {5184, 70}},
+    {0x40U, {-23616, 71}},
+    {0xd0U, {5344, 70}},
+    {0xe0U, {-23472, 71}},
+    {0xb0U, {32160, 71}},
+    {0xa0U, {23456, 64}},
+    {0x20U, {-30800, 71}},
+    {0x00U, {-9984, 71}},
+    {0x20U, {-32256, 71}},
+    {0x70U, {-31440, 71}},
+    {0xf0U, {0, 0}},
+    {0x00U, {530, 0}},
+    {0x14U, {568, 0}},
+    {0x3aU, {594, 0}},
+    {0x54U, {604, 0}},
+    {0x5eU, {30976, 71}},
+    {0xb0U, {11696, 70}},
+    {0xd0U, {512, 20}},
+    {0x00U, {-31952, 71}},
+    {0xa0U, {-31360, 71}},
+    {0x40U, {0, 0}},
+    {0x00U, {5760, 70}},
+    {0x60U, {-31504, 71}},
+    {0xa0U, {192, 70}},
+    {0xd0U, {0, 0}},
+    {0x10U, {10, 15}},
+    {0x5aU, {140, -1}},
+    {0x0aU, {516, 0}},
+    {0x00U, {514, 0}},
+    {0x04U, {30976, 71}},
+    {0xb0U, {16320, 70}},
+    {0xd0U, {0, 528}},
+    {0x00U, {-31952, 71}},
+    {0xa0U, {-31360, 71}},
+    {0x40U, {0, 0}},
+    {0x00U, {13200, 70}},
+    {0x60U, {-31504, 71}},
+    {0xa0U, {192, 70}},
+    {0xd0U, {0, 0}},
+    {0x10U, {17568, 70}},
+    {0xa0U, {-23344, 71}},
+    {0x50U, {17632, 70}},
+    {0xe0U, {-23120, 71}},
+    {0xc0U, {18112, 70}},
+    {0xd0U, {30976, 71}},
+    {0xe0U, {0, 0}},
+    {0x00U, {18000, 70}},
+    {0xa0U, {-31552, 71}},
+    {0xa0U, {-11136, 71}},
+    {0xb0U, {0, 0}},
+    {0x00U, {32224, 71}},
+    {0x00U, {-31504, 71}},
+    {0x30U, {0, 0}},
+    {0x00U, {-26976, 71}},
+    {0x00U, {40, 0}},
+    {0x28U, {26720, 70}},
+    {0xb0U, {21040, 70}},
+    {0x00U, {548, 0}},
+    {0x00U, {18000, 70}},
+    {0xa0U, {-31552, 71}},
+    {0xa0U, {-11136, 71}},
+    {0xb0U, {0, 0}},
+    {0x00U, {32224, 71}},
+    {0x00U, {-31504, 71}},
+    {0x30U, {0, 0}},
+    {0x00U, {-26976, 71}},
+    {0x00U, {40, 0}},
+    {0x28U, {518, 0}},
+    {0x28U, {40, 0}},
+    {0x38U, {40, 0}},
+    {0x28U, {26720, 70}},
+    {0xb0U, {21040, 70}},
+    {0x00U, {548, 0}},
+    {0x00U, {18000, 70}},
+    {0xa0U, {-31552, 71}},
+    {0xa0U, {-11136, 71}},
+    {0xb0U, {0, 0}},
+    {0x00U, {32224, 71}},
+    {0x00U, {-31504, 71}},
+    {0x30U, {0, 0}},
+    {0x00U, {-26976, 71}},
+    {0x00U, {40, 0}},
+    {0x28U, {516, 0}},
+    {0x28U, {40, 0}},
+    {0x38U, {40, 0}},
+    {0x28U, {26720, 70}},
+    {0xb0U, {21040, 70}},
+    {0x00U, {548, 0}},
+    {0x00U, {18000, 70}},
+    {0xa0U, {-31552, 71}},
+    {0xa0U, {-11136, 71}},
+    {0xb0U, {0, 0}},
+    {0x00U, {32224, 71}},
+    {0x00U, {-31504, 71}},
+    {0x30U, {0, 0}},
+    {0x00U, {-26976, 71}},
+    {0xf0U, {224, 70}},
+    {0xd0U, {-9520, 71}},
+    {0xd0U, {548, 0}},
+    {0x00U, {-9520, 71}},
+    {0xd0U, {-31504, 71}},
+    {0xf0U, {-31504, 71}},
+    {0xf0U, {0, 0}},
+    {0x00U, {512, 512}},
+    {0x00U, {-9520, 71}},
+    {0xd0U, {30528, 70}},
+    {0x00U, {30976, 71}},
+    {0x00U, {0, 0}},
 };
-static const uint8_t kUnk00593074[96] = {
-    0U, 0U, 0U, 0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
-    0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U, 1U, 1U, 0U, 0U, 0U, 0U, 0U, 0U,
-    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
-    0U, 1U, 1U, 0U, 1U, 1U, 0U, 1U,
-    1U, 1U, 1U, 1U, 1U, 1U, 0U, 1U,
-    1U, 1U, 1U, 1U, 1U, 0U, 0U, 0U,
-    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
-    1U, 1U, 1U, 1U, 0U, 1U, 0U, 0U,
-    0U, 1U, 0U, 0U, 1U, 0U, 1U, 1U,
+// 0x00593074: original callback VA tokens, compared with zero only (0045e2a4..0045e2b0).
+static const uint32_t kUnk00593074[96] = {
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x0045b7c0U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x0045be10U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x0045c2e0U, 0x0045b7c0U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x0045ced0U, 0x0045c4e0U, 0x00000000U, 0x0045bc20U, 0x0045b600U, 0x00000000U, 0x0045b600U,
+    0x0045afd0U, 0x0045bc20U, 0x0045be10U, 0x0045b600U, 0x0045ced0U, 0x0045c4e0U, 0x00000000U, 0x0045bc20U,
+    0x0045b600U, 0x0045c370U, 0x0045b600U, 0x0045afd0U, 0x0045b600U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x0045c030U, 0x0045c030U, 0x0045c030U, 0x0045ced0U, 0x00000000U, 0x0045c4e0U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x0045bc20U, 0x00000000U, 0x00000000U, 0x0045afd0U, 0x00000000U, 0x0045afd0U, 0x0045c4e0U,
 };
 static const uint16_t kUnk00592f58[2] = {12U, 34U};
 static const uint16_t kUnk00592f60[2] = {14U, 36U};
@@ -11668,7 +12317,7 @@ extern "C" void CL_CDECL CL_Player_TickCapeMotionLayer(void* actor) {
     *reinterpret_cast<uint32_t*>(cape + 0x14) = 0U;
     *reinterpret_cast<uint32_t*>(cape + 0x910) = 0U;
   } else if (st == 1U) {
-    const int16_t clip = (idx < 12U) ? kUnk005c3fa0[idx].clip[a[0x1ecb]] : 0;
+    const int16_t clip = kUnk005c3fa0[idx].clip[a[0x1ecb]];
     if (clip != 0) {
       if ((kUnk005c3fa0[idx].flags & 1U) != 0U) {
         CL_Cpc_SetMotionClip(a, static_cast<uint16_t>(clip));
@@ -11765,10 +12414,11 @@ extern "C" void CL_CDECL CL_Player_State3_RunTick(void* actor) {
   *reinterpret_cast<uint32_t*>(a + 0x1dd0) = *reinterpret_cast<const uint32_t*>(a + 0x1dd4);
   if ((CL_Player_CheckFall(a) == 0U) && (CL_Player_CheckSwordHit(a) == 0U)) {
     const uint8_t* pw = CL_GLOBAL_PTR(uint8_t, g_PlayerWorkVars, 0x00681320);
-    const uint32_t* p78 = cl_ptr32_decode<const uint32_t>(*reinterpret_cast<const uint32_t*>(pw + 0x58));
-    const uint8_t* cfg = cl_ptr32_decode<const uint8_t>(*p78);
     const uint8_t sub = a[0x1d9];
     if (sub == 0U) {
+      // 0x00454c5b..0x00454c6b: configuration is read only on this path.
+      const uint32_t* p78 = cl_ptr32_decode<const uint32_t>(*reinterpret_cast<const uint32_t*>(pw + 0x58));
+      const uint8_t* cfg = cl_ptr32_decode<const uint8_t>(*p78);
       *reinterpret_cast<uint32_t*>(a + 0x200) = 0U;
       const float spd = *reinterpret_cast<const float*>(cfg + 8);
       a[0x1d9] = 1U;
@@ -11803,6 +12453,9 @@ extern "C" void CL_CDECL CL_Player_State3_RunTick(void* actor) {
       CL_Actor_SetState(a, 2U);
       return;
     }
+    // 0x00454d31 and 0x00454d5b load the configuration after the early exits.
+    const uint32_t* p78 = cl_ptr32_decode<const uint32_t>(*reinterpret_cast<const uint32_t*>(pw + 0x58));
+    const uint8_t* cfg = cl_ptr32_decode<const uint8_t>(*p78);
     if (((a[0x716] & 2U) != 0U) &&
         (static_cast<uint32_t>(*reinterpret_cast<const uint16_t*>(a + 0x6d4)) ==
          static_cast<uint32_t>(kUnk00592f58[stance]) + 1U)) {
@@ -12176,7 +12829,10 @@ extern "C" void CL_CDECL CL_Hud_SetMode00675460(int32_t mode) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Input_SetFlag00674342(void) {
-  CL_GLOBAL_VAR(uint16_t, g_Unk00674342, 0x00674342) = 1U;
+  uint8_t* opt = reinterpret_cast<uint8_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_OptPageState_00674328, 0x00674328));
+  const uint16_t one = 1U;
+  memcpy(opt + 0x1aU, &one, 2U); // 0x0041dd80: word [0x00674342] = 1
 }
 
 // 0x004319a0 FUN_004319a0 (CL_Pad_GetKeyState)
@@ -12274,11 +12930,22 @@ extern "C" uint32_t CL_CDECL CL_Actor_TryRegisterLockTarget(void* actor) {
             CL_Vec3_Scale(p_in, p_in, 1.0f / w_f);
             scr[2] = static_cast<int32_t>(p_in[2]);
           }
-          int32_t rect[8] = {
-              scr[0] - 0x20, scr[1] - 0x20, scr[2], scr[3],
-              scr[0] + 0x20, scr[1] + 0x20, scr[2], scr[3],
+          // 0x00425142..0x0042517f: writes two 16-byte corners at esp+0x34/+0x44
+          // inside the 0x70-byte stack frame; callee 0x00425db0 copies 4x3 dwords
+          // at stride 0x10 (reading up to offset 0x38..0x3b, i.e., 60 bytes of the
+          // 64-byte 4x4 slot). Sole consumer 0x00425e00 (0x00425ec8..0x00425f1f)
+          // only reads entry[0,1,2,4,5], so the tail dwords are never used.
+          struct LockTargetFrameSpan {
+            int32_t corner0[4];
+            int32_t corner1[4];
+            int32_t unused_frame_tail[8];
           };
-          CL_Unk00425db0(rect);
+          LockTargetFrameSpan rect = {
+              {scr[0] - 0x20, scr[1] - 0x20, scr[2], scr[3]},
+              {scr[0] + 0x20, scr[1] + 0x20, scr[2], scr[3]},
+              {},
+          };
+          CL_Unk00425db0(&rect);
           return 1U;
         }
         return 0U;
@@ -12480,6 +13147,9 @@ extern "C" void CL_CDECL CL_Hud_SetDoorHideBit2(const uint8_t* flags, int32_t hi
 // @vita: yes
 extern "C" void CL_CDECL CL_McCheck_ResetAndInitMsgCacheA(void) {
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656) = 0U;
+#if !defined(CL_WIN32_HOOK)
+  CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658) = 0U;
+#endif
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckB, 0x0067765a) = 0U;
   *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckC, 0x0067765e)) = 0U;
   CL_Msg_InitCache();
@@ -12490,6 +13160,9 @@ extern "C" void CL_CDECL CL_McCheck_ResetAndInitMsgCacheA(void) {
 // @vita: yes
 extern "C" void CL_CDECL CL_McCheck_ResetAndInitMsgCacheB(void) {
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656) = 0U;
+#if !defined(CL_WIN32_HOOK)
+  CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658) = 0U;
+#endif
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckB, 0x0067765a) = 0U;
   *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckC, 0x0067765e)) = 0U;
   CL_Msg_InitCache();
@@ -12601,6 +13274,9 @@ extern "C" void CL_CDECL CL_Save_PackProgressSys(void);  // 0x00407b00
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Continue_ResetAndLoadSprites(void) {
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656) = 0U;
+#if !defined(CL_WIN32_HOOK)
+  CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658) = 0U;
+#endif
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckB, 0x0067765a) = 0U;
   *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckC, 0x0067765e)) = 0U;
   CL_Continue_LoadBgSprites();
@@ -13161,7 +13837,7 @@ extern "C" void     CL_CDECL CL_Mouse_ClearClicks(void);                        
 extern "C" int32_t  CL_CDECL CL_Mouse_HitTestRects(const int32_t* rects, int32_t count);                      // 0x00403950
 extern "C" bool     CL_CDECL CL_Save_ReadKindError(int32_t kind);                                             // 0x00407980
 extern "C" void     CL_CDECL CL_Save_CommitWorkToLive(void);                                                  // 0x00407c10
-extern "C" void     CL_CDECL CL_Save_UnpackSlot(void);                                                        // 0x00407c30
+extern "C" void     CL_CDECL CL_Save_ApplyLoadedToGame(void);                                                 // 0x00407c30
 extern "C" bool     CL_CDECL CL_Save_VerifyChecksum(void);                                                    // 0x00407d30
 extern "C" uint32_t CL_CDECL CL_McSys_InitSprites(int32_t mode);                                              // 0x00428a60
 extern "C" void     CL_CDECL CL_McYesNo_Reset(int32_t default_yes);                                           // 0x00429220
@@ -13363,7 +14039,7 @@ extern "C" int32_t CL_CDECL CL_KeyConfig_StepCursorSelection(int32_t cur, int32_
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_McCheck_ConfirmYesNoCallback(void(CL_CDECL* on_yes)(void)) {
-  uint32_t& st = CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656);
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
   if (st == 0U) {
     CL_McSys_InitSprites(4);
     CL_McYesNo_Reset(0);
@@ -13464,7 +14140,7 @@ extern "C" int32_t CL_CDECL CL_McCheck_LoadSlotAndUnpack(int32_t slot) {
         CL_Save_CommitWorkToLive();
         *reinterpret_cast<int32_t*>(CL_GLOBAL_PTR(uint8_t, g_SaveSysBuf, 0x00ad7528) + 0x08) = slot;
         CL_Save_UpdateChecksum();
-        CL_Save_UnpackSlot();
+        CL_Save_ApplyLoadedToGame(); // 0x0042a388: call 0x00407c30 (unpacks g_GameConfig + unlocks + options + slot)
         return 0;
       }
     }
@@ -13567,6 +14243,10 @@ extern "C" void CL_CDECL CL_Boss_RefreshFlkSpawners(void* actor) {
       CL_Boss_AllocFlkSpawner(a, i);
     }
     const uint8_t* sp = cl_ptr32_decode<const uint8_t>(sp_handles[i]);
+    if (sp == nullptr) {
+      slot_arr += 8;
+      continue;
+    }
     for (int32_t j = 0; j < 8; ++j) {
       const int8_t idx = static_cast<int8_t>(slot_arr[j]);
       if ((-1 < idx) && (*reinterpret_cast<const uint32_t*>(sp + 0x58 + idx * 4) == 0U)) {
@@ -13768,7 +14448,7 @@ extern "C" void CL_CDECL CL_Option_DrawAlignedLabel(
 extern "C" void CL_CDECL CL_Stage_RestoreSaveAndEnterCombat(void) {
   CL_GLOBAL_VAR(int32_t, g_TitleLastSelected, 0x005b57cc) = -1;
   uint8_t* save_sys = CL_GLOBAL_PTR(uint8_t, g_SaveSysBuf, 0x00ad7528);
-  if (*reinterpret_cast<const uint32_t*>(save_sys + 0x0c) != 0U) {
+  if (*reinterpret_cast<const uint16_t*>(save_sys + 0x0c) != 0U) {
     const uint32_t* s0 = reinterpret_cast<const uint32_t*>(save_sys + 0x10);
     uint32_t* d0 = CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30);
     for (int32_t i = 0; i < 0x70; ++i) {
@@ -14116,60 +14796,7 @@ void CL_CDECL CL_Obj_SetState2(void* obj);
 uint8_t CL_CDECL CL_Obj_IsState4(const void* obj);
 }
 
-namespace {
-static const uint8_t kEnemyDesc_005c8cd8[0xb0] = {
-  0x0aU, 0x1eU, 0x00U, 0x00U, 0x00U, 0x04U, 0x00U, 0x00U, 0x8fU, 0xc2U, 0xf5U, 0x3cU, 0x8fU, 0xc2U, 0xf5U, 0x3cU,
-  0x00U, 0x00U, 0x80U, 0x3fU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x80U, 0xbfU, 0x0aU, 0xd7U, 0x23U, 0x3cU,
-  0x01U, 0x01U, 0x00U, 0x00U, 0x18U, 0x49U, 0x59U, 0x00U, 0xfeU, 0x02U, 0x00U, 0x0aU, 0xf0U, 0x48U, 0x59U, 0x00U,
-  0xb0U, 0x79U, 0x47U, 0x00U, 0xa0U, 0x8cU, 0x47U, 0x00U, 0x8cU, 0x4bU, 0x5cU, 0x00U, 0xd4U, 0x4bU, 0x5cU, 0x00U,
-  0x64U, 0x4bU, 0x5cU, 0x00U, 0x3cU, 0x4bU, 0x5cU, 0x00U, 0xc0U, 0x13U, 0x46U, 0x00U, 0x64U, 0x18U, 0x5cU, 0x00U,
-  0x00U, 0x00U, 0xe0U, 0x40U, 0x00U, 0x00U, 0x98U, 0xc1U, 0x00U, 0x00U, 0x40U, 0xc0U, 0x00U, 0x80U, 0x3bU, 0x45U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x20U, 0xc1U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x41U,
-  0x02U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-};
-static const uint8_t kEnemyDesc_005c8d88[0xb0] = {
-  0x0aU, 0x1eU, 0x00U, 0x00U, 0x00U, 0x04U, 0x00U, 0x00U, 0x8fU, 0xc2U, 0xf5U, 0x3cU, 0x8fU, 0xc2U, 0xf5U, 0x3cU,
-  0x00U, 0x00U, 0x80U, 0x3fU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x80U, 0xbfU, 0x0aU, 0xd7U, 0x23U, 0x3cU,
-  0x01U, 0x01U, 0x00U, 0x00U, 0x18U, 0x49U, 0x59U, 0x00U, 0xfeU, 0x02U, 0x00U, 0x0aU, 0xf0U, 0x48U, 0x59U, 0x00U,
-  0xb0U, 0x79U, 0x47U, 0x00U, 0xa0U, 0x8cU, 0x47U, 0x00U, 0x8cU, 0x4bU, 0x5cU, 0x00U, 0xd4U, 0x4bU, 0x5cU, 0x00U,
-  0x64U, 0x4bU, 0x5cU, 0x00U, 0x3cU, 0x4bU, 0x5cU, 0x00U, 0xc0U, 0x13U, 0x46U, 0x00U, 0x64U, 0x18U, 0x5cU, 0x00U,
-  0x00U, 0x00U, 0xe0U, 0x40U, 0x00U, 0x00U, 0x98U, 0xc1U, 0x00U, 0x00U, 0x40U, 0xc0U, 0x00U, 0x00U, 0x20U, 0x41U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x20U, 0xc1U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x41U,
-  0x02U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-};
-static const uint8_t kEnemyDesc_005caa68[0xb0] = {
-  0x0aU, 0x1eU, 0x00U, 0x01U, 0x00U, 0x04U, 0x00U, 0x00U, 0x8fU, 0xc2U, 0xf5U, 0x3cU, 0x8fU, 0xc2U, 0xf5U, 0x3cU,
-  0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0xccU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0xccU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0x4cU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0x4cU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U, 0x9aU, 0x99U, 0x19U, 0xc0U, 0xcdU, 0xccU, 0xccU, 0x3dU,
-  0x02U, 0x01U, 0x00U, 0x00U, 0x1cU, 0x4dU, 0x59U, 0x00U, 0xffU, 0x01U, 0x00U, 0x06U, 0x04U, 0x4dU, 0x59U, 0x00U,
-  0x10U, 0x21U, 0x47U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x64U, 0x69U, 0x5cU, 0x00U, 0xacU, 0x69U, 0x5cU, 0x00U,
-  0x1cU, 0x6aU, 0x5cU, 0x00U, 0xf4U, 0x69U, 0x5cU, 0x00U, 0xb0U, 0x20U, 0x47U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-  0x00U, 0x00U, 0x20U, 0x41U, 0x00U, 0x00U, 0xc0U, 0xc1U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x80U, 0xbbU, 0x45U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x50U, 0xc1U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x40U, 0x41U,
-  0x04U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-};
-static const uint8_t kEnemyDesc_005ca9b8[0xb0] = {
-  0x0aU, 0x1eU, 0x00U, 0x01U, 0x00U, 0x04U, 0x00U, 0x00U, 0x8fU, 0xc2U, 0xf5U, 0x3cU, 0x8fU, 0xc2U, 0xf5U, 0x3cU,
-  0xcdU, 0xccU, 0xccU, 0x3eU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0xccU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0xccU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U, 0xcdU, 0xccU, 0x4cU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U,
-  0xcdU, 0xccU, 0x4cU, 0x3dU, 0x00U, 0x00U, 0x00U, 0x00U, 0x9aU, 0x99U, 0x19U, 0xc0U, 0xcdU, 0xccU, 0xccU, 0x3dU,
-  0x02U, 0x01U, 0x00U, 0x00U, 0x1cU, 0x4dU, 0x59U, 0x00U, 0xffU, 0x01U, 0x00U, 0x06U, 0xecU, 0x4cU, 0x59U, 0x00U,
-  0x10U, 0x21U, 0x47U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x64U, 0x69U, 0x5cU, 0x00U, 0xacU, 0x69U, 0x5cU, 0x00U,
-  0x1cU, 0x6aU, 0x5cU, 0x00U, 0xf4U, 0x69U, 0x5cU, 0x00U, 0xb0U, 0x20U, 0x47U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-  0x00U, 0x00U, 0x20U, 0x41U, 0x00U, 0x00U, 0xc0U, 0xc1U, 0x00U, 0x00U, 0x00U, 0x00U, 0xf0U, 0x23U, 0x74U, 0x49U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-  0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x50U, 0xc1U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x40U, 0x41U,
-  0x04U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
-};
-}  // namespace
+extern "C" void* CL_CDECL CL_Enemy_GetRelocatedDescByVa(uint32_t va);
 
 // 0x00431250 FUN_00431250 (CL_Task_ResetField04)
 // @verified: emu_ab
@@ -14211,7 +14838,7 @@ extern "C" void CL_CDECL CL_Hud_Enter00424ee0(void) {
   const uint8_t* unlock_slot = reinterpret_cast<const uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_StageUnlockSlot, 0x00afd8c0));
   *reinterpret_cast<uint16_t*>(mode_work + 2) = static_cast<uint16_t>(unlock_slot[0x31]);
   CL_GLOBAL_VAR(int32_t, g_TitleLastSelected, 0x005b57cc) = -1;
-  CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30)[0] = 0U;
+  reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30))[0] = 0U; // 0x00424f03: mov byte ptr [0xad9b30], al
   *reinterpret_cast<uint16_t*>(mode_work + 4) = 0U;
   *reinterpret_cast<uint16_t*>(mode_work + 6) = 0U;
   CL_Task_YieldSwitch(
@@ -14224,13 +14851,12 @@ extern "C" void CL_CDECL CL_Hud_Enter00424ee0(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Enemy_SetAnimTables00460240(uint8_t* param_1, int32_t param_2) {
-  if (param_2 == 1) {
-    *reinterpret_cast<uint32_t*>(param_1 + 0x1dc8) = cl_ptr32_encode(kEnemyDesc_005c8cd8);
-    *reinterpret_cast<uint32_t*>(param_1 + 0x1e28) = cl_ptr32_encode(kEnemyDesc_005c8cd8 + 0x70);
-    return;
+  uint8_t* desc = static_cast<uint8_t*>(
+      CL_Enemy_GetRelocatedDescByVa((param_2 == 1) ? 0x005c8cd8U : 0x005c8d88U));
+  if (desc != nullptr) {
+    *reinterpret_cast<uint32_t*>(param_1 + 0x1dc8) = cl_ptr32_encode(desc);
+    *reinterpret_cast<uint32_t*>(param_1 + 0x1e28) = cl_ptr32_encode(desc + 0x70);
   }
-  *reinterpret_cast<uint32_t*>(param_1 + 0x1dc8) = cl_ptr32_encode(kEnemyDesc_005c8d88);
-  *reinterpret_cast<uint32_t*>(param_1 + 0x1e28) = cl_ptr32_encode(kEnemyDesc_005c8d88 + 0x70);
 }
 
 // 0x00432790 FUN_00432790 (CL_Movie_ResetBuf00432790)
@@ -14255,7 +14881,9 @@ extern "C" void CL_CDECL CL_Enemy_ReleaseSubSlot0043b5f0(uint8_t* param_1, int32
   const uint32_t slot_h = *reinterpret_cast<uint32_t*>(param_1 + 0x1e88 + param_2 * 4);
   if (slot_h != 0U) {
     uint8_t* sub = cl_ptr32_decode<uint8_t>(slot_h);
-    *reinterpret_cast<uint32_t*>(sub + 0xa0) = 12U;  // LAB_005070c0 -> cl_gcs_script tick_mode 12
+    // 0x0043b603: mov dword ptr [edx + 0xa0], 0x5070c0 (CL_WaveSpawner_ClearForceKillNoDrop)
+    *reinterpret_cast<uint32_t*>(sub + 0xa0) =
+        cl_ptr32_encode(reinterpret_cast<const void*>(&CL_WaveSpawner_ClearForceKillNoDrop));
     *reinterpret_cast<uint32_t*>(param_1 + 0x1e88 + param_2 * 4) = 0U;
     uint32_t* pu = reinterpret_cast<uint32_t*>(param_1 + 0x1e98 + param_2 * 8);
     pu[0] = 0xffffffffU;
@@ -14268,15 +14896,13 @@ extern "C" void CL_CDECL CL_Enemy_ReleaseSubSlot0043b5f0(uint8_t* param_1, int32
 // @vita: yes
 extern "C" void CL_CDECL CL_Enemy_SetPhase00471c80(uint8_t* param_1, int16_t param_2) {
   *reinterpret_cast<int16_t*>(param_1 + 0x2d2) = param_2;
-  if (param_2 == 0) {
-    CL_Cpc_SetSlotBoneTex(param_1, 9, 5);
-    *reinterpret_cast<uint32_t*>(param_1 + 0x1dc8) = cl_ptr32_encode(kEnemyDesc_005caa68);
-    *reinterpret_cast<uint32_t*>(param_1 + 0x1e28) = cl_ptr32_encode(kEnemyDesc_005caa68 + 0x70);
-    return;
+  CL_Cpc_SetSlotBoneTex(param_1, 9, (param_2 == 0) ? 5 : 4);
+  uint8_t* desc = static_cast<uint8_t*>(
+      CL_Enemy_GetRelocatedDescByVa((param_2 == 0) ? 0x005caa68U : 0x005ca9b8U));
+  if (desc != nullptr) {
+    *reinterpret_cast<uint32_t*>(param_1 + 0x1dc8) = cl_ptr32_encode(desc);
+    *reinterpret_cast<uint32_t*>(param_1 + 0x1e28) = cl_ptr32_encode(desc + 0x70);
   }
-  CL_Cpc_SetSlotBoneTex(param_1, 9, 4);
-  *reinterpret_cast<uint32_t*>(param_1 + 0x1dc8) = cl_ptr32_encode(kEnemyDesc_005ca9b8);
-  *reinterpret_cast<uint32_t*>(param_1 + 0x1e28) = cl_ptr32_encode(kEnemyDesc_005ca9b8 + 0x70);
 }
 
 // 0x0044d4e0 FUN_0044d4e0 (CL_Enemy_ReleaseSubSlot0044d4e0)
@@ -14287,13 +14913,12 @@ extern "C" void CL_CDECL CL_Enemy_ReleaseSubSlot0044d4e0(uint8_t* param_1, int32
     const uint32_t slot_h = *reinterpret_cast<uint32_t*>(param_1 + 0x1e88 + param_2 * 4);
     if (slot_h != 0U) {
       uint8_t* sub = cl_ptr32_decode<uint8_t>(slot_h);
-      *reinterpret_cast<uint32_t*>(sub + 0xa0) = 12U;  // LAB_005070c0 -> cl_gcs_script tick_mode 12
+      // 0x0044d4f7: mov dword ptr [edx + 0xa0], 0x5070c0 (CL_WaveSpawner_ClearForceKillNoDrop)
+      *reinterpret_cast<uint32_t*>(sub + 0xa0) =
+          cl_ptr32_encode(reinterpret_cast<const void*>(&CL_WaveSpawner_ClearForceKillNoDrop));
       *reinterpret_cast<uint32_t*>(param_1 + 0x1e88 + param_2 * 4) = 0U;
-      uint32_t* pu = reinterpret_cast<uint32_t*>(param_1 + param_2 * 0x10 + 0x1ecb);
-      pu[0] = 0xffffffffU;
-      pu[1] = 0xffffffffU;
-      pu[2] = 0xffffffffU;
-      pu[3] = 0xffffffffU;
+      // 0x0044d50f..0x0044d521: lea eax,[eax+ecx+0x1ecb]; 4x mov dword ptr [eax+0..0xc], -1 (unaligned +0x1ecb)
+      memset(param_1 + param_2 * 0x10 + 0x1ecb, 0xff, 16U);
     }
   }
 }
@@ -14757,7 +15382,7 @@ static const char* const kExtraNewsPaths005b98dc[7] = {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_McFlow_SaveConfig00429540(void) {
-  uint16_t& st = *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656));
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
   int32_t iVar1 = 0;
   switch (st) {
     case 0U:
@@ -14856,7 +15481,7 @@ extern "C" uint32_t CL_CDECL CL_McFlow_SaveConfig00429540(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_McFlow_SaveContinue00429840(void) {
-  uint16_t& st = *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656));
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
   int32_t iVar1 = 0;
   switch (st) {
     case 0U:
@@ -14958,7 +15583,7 @@ extern "C" uint32_t CL_CDECL CL_McFlow_SaveContinue00429840(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_McFlow_SaveProgress00429a80(void) {
-  uint16_t& st = *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656));
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
   int32_t iVar1 = 0;
   switch (st) {
     case 0U:
@@ -15122,6 +15747,9 @@ extern "C" uint8_t CL_CDECL CL_Hud_TickChoiceList00427ba0(
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Stage_CalcResultRank0042e9d0(int32_t* param_1, int32_t* param_2) {
   static const int16_t local_10[8] = { 0x96, 0x7d, 100, 0x50, 0x3c, 0x28, 0x14, 0 };
+  auto clamp_rank = [](int32_t r) -> int32_t {
+    return (r < 0) ? 0 : ((r > 7) ? 7 : r);
+  };
   const uint8_t* mc = reinterpret_cast<const uint8_t*>(
       CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30));
   const uint8_t* unlock = reinterpret_cast<const uint8_t*>(
@@ -15129,19 +15757,19 @@ extern "C" uint32_t CL_CDECL CL_Stage_CalcResultRank0042e9d0(int32_t* param_1, i
   const uint8_t* mode_work = reinterpret_cast<const uint8_t*>(
       CL_GLOBAL_PTR(uint32_t, g_GameModeWork, 0x00ad99a0));
 
-  int32_t iVar9 = CL_Unk0042ec00(
+  int32_t iVar9 = clamp_rank(CL_Unk0042ec00(
       *reinterpret_cast<const int32_t*>(mc + 0x88),
-      *reinterpret_cast<const uint32_t*>(unlock + 0x00));
+      *reinterpret_cast<const uint32_t*>(unlock + 0x00)));
   const int16_t sVar1 = local_10[iVar9];
   param_1[0] = iVar9;
 
-  iVar9 = CL_Unk0042ec00(
+  iVar9 = clamp_rank(CL_Unk0042ec00(
       *reinterpret_cast<const int32_t*>(mc + 0x8c),
-      *reinterpret_cast<const uint32_t*>(unlock + 0x04));
+      *reinterpret_cast<const uint32_t*>(unlock + 0x04)));
   const int16_t sVar2 = local_10[iVar9];
   param_1[1] = iVar9;
 
-  const uint8_t char_id = mc[0x0e];
+  const uint8_t char_id = (mc[0x0e] < 2U) ? mc[0x0e] : 0U;
   const uint8_t flags = mc[0x90];
   iVar9 = CL_Unk0042ec50(
       static_cast<int32_t>(*reinterpret_cast<const int16_t*>(mc + 0x1a)),
@@ -15149,6 +15777,7 @@ extern "C" uint32_t CL_CDECL CL_Stage_CalcResultRank0042e9d0(int32_t* param_1, i
   if ((iVar9 == 3) && ((flags & 1U) == 0U)) {
     iVar9 = 2;
   }
+  iVar9 = clamp_rank(iVar9);
   const int16_t sVar3 = local_10[iVar9];
   param_1[4] = iVar9;
 
@@ -15165,16 +15794,17 @@ extern "C" uint32_t CL_CDECL CL_Stage_CalcResultRank0042e9d0(int32_t* param_1, i
       iVar9 = 2;
     }
   }
+  iVar9 = clamp_rank(iVar9);
   const int16_t sVar4 = local_10[iVar9];
   param_1[5] = iVar9;
 
   const uint32_t score_cur = *reinterpret_cast<const uint32_t*>(mc + 0x98);
   const uint32_t score_par = *reinterpret_cast<const uint32_t*>(unlock + 0x10);
-  iVar9 = CL_Unk0042eca0(static_cast<int32_t>(score_cur & 0xffffU), score_par & 0xffffU);
+  iVar9 = clamp_rank(CL_Unk0042eca0(static_cast<int32_t>(score_cur & 0xffffU), score_par & 0xffffU));
   const int16_t sVar5 = local_10[iVar9];
   param_1[2] = iVar9;
 
-  iVar9 = CL_Unk0042eca0(static_cast<int32_t>(score_cur >> 16), score_par >> 16);
+  iVar9 = clamp_rank(CL_Unk0042eca0(static_cast<int32_t>(score_cur >> 16), score_par >> 16));
   const int16_t sVar6 = local_10[iVar9];
   param_1[3] = iVar9;
 
@@ -15196,14 +15826,18 @@ extern "C" uint32_t CL_CDECL CL_Stage_CalcResultRank0042e9d0(int32_t* param_1, i
   } else {
     uVar11 = (uVar10 != 0x259U) ? 1U : 0U;
   }
-  const uint16_t stg_idx = *reinterpret_cast<const uint16_t*>(mode_work + 2);
-  const uint32_t tier_idx =
+  const uint16_t raw_stg = *reinterpret_cast<const uint16_t*>(mode_work + 2);
+  const uint16_t stg_idx = (raw_stg < 16U) ? raw_stg : 15U;
+  const uint32_t raw_tier =
       static_cast<uint32_t>(kStageRankGroup005915b8[stg_idx]) +
       static_cast<uint32_t>(mc[0x00] == 0U) +
       static_cast<uint32_t>(mc[0x09]);
+  const uint32_t tier_idx = (raw_tier < 8U) ? raw_tier : 7U;
   const uint32_t row = static_cast<uint32_t>(kStageRankTier005915c8[tier_idx]) +
                        static_cast<uint32_t>(char_id) * 3U;
-  *param_2 = CL_Stage_ChooseAssistWave(static_cast<int32_t>(kStageRankWave005915d0[row * 8U + uVar11]));
+  const uint32_t wave_idx = row * 8U + uVar11;
+  *param_2 = CL_Stage_ChooseAssistWave(
+      (wave_idx < 48U) ? static_cast<int32_t>(kStageRankWave005915d0[wave_idx]) : 0);
   return uVar11;
 }
 
@@ -15291,10 +15925,9 @@ static const int32_t kExtraColX005b9a50[16] = {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Option_ResetExtraAndLoad0041ef50(void) {
-  CL_GLOBAL_VAR(uint8_t, g_OptScreenDone, 0x00674336) = 0U;
-  CL_GLOBAL_VAR(uint32_t, g_OptCursor, 0x00674338) = 0U;
-  CL_GLOBAL_VAR(uint16_t, g_Unk0067433c, 0x0067433c) = 0U;
-  CL_GLOBAL_VAR(uint16_t, g_Unk0067433e, 0x0067433e) = 0U;
+  uint8_t* opt = reinterpret_cast<uint8_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_OptPageState_00674328, 0x00674328));
+  memset(opt + 0x0e, 0, 10U); // 0x00674336..0x0067433f
   CL_Option_LoadExtraSprites0041b9c0();
   return 0U;
 }
@@ -15597,6 +16230,9 @@ extern "C" void CL_CDECL CL_Mc_LoadStageIcon00429cd0(uint32_t param_1) {
 // @vita: yes
 extern "C" void CL_CDECL CL_Mc_ResetState00429cb0(void) {
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656) = 0U;
+#if !defined(CL_WIN32_HOOK)
+  CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658) = 0U;
+#endif
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckB, 0x0067765a) = 0U;
   *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckC, 0x0067765e)) = 0U;
   CL_Mc_LoadStageIcon00429cd0(0xffffffffU);
@@ -15607,6 +16243,9 @@ extern "C" void CL_CDECL CL_Mc_ResetState00429cb0(void) {
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Mc_ResetStateRet0_0042a800(void) {
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656) = 0U;
+#if !defined(CL_WIN32_HOOK)
+  CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658) = 0U;
+#endif
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckB, 0x0067765a) = 0U;
   *reinterpret_cast<uint16_t*>(&CL_GLOBAL_VAR(uint32_t, g_McSaveCheckC, 0x0067765e)) = 0U;
   CL_Mc_LoadStageIcon00429cd0(0xffffffffU);
@@ -18015,7 +18654,8 @@ extern "C" void CL_CDECL CL_Hud_InitHpGauge0040f260(void* gauge, void* actor, ui
   } else if (clamped_max < *reinterpret_cast<int16_t*>(o + 0x1a)) {
     *reinterpret_cast<int16_t*>(o + 0x1a) = clamped_max;
   }
-  *reinterpret_cast<uint32_t*>(o + 0x1f) = 0U;
+  // 0x0040f31e: mov dword ptr [esi + 0x1f], edx (edx == 0; unaligned 4-byte zero store).
+  memset(o + 0x1f, 0, 4U);
   memset(o + 0x24, 0, 9U * 4U);
   if (mc[0x00ad9b3eU - 0x00ad9b30U] == 0U) {
     CL_Hud_InitHpGaugeDetail0040f450(o);
@@ -19226,7 +19866,8 @@ extern "C" void CL_CDECL CL_Enemy_TickLeapAttack00457010(void* actor) {
       CL_Sound_PlayActorBoneSe(0x20400U, act, 0, 0U);
       act[0x1df6] = 1U;
       *reinterpret_cast<float*>(act + 0x1f8) = -0.952381f;
-      *reinterpret_cast<float*>(act + 0x208) = 0.047619004f;
+      // 0x004570b4 stores 0x3d430c24, not the adjacent float.
+      *reinterpret_cast<float*>(act + 0x208) = 0.04761900007724762f;
       *reinterpret_cast<uint32_t*>(act + 0x1f4) = *reinterpret_cast<const uint32_t*>(act + 0x1e4);
       *reinterpret_cast<uint32_t*>(act + 0x1fc) = *reinterpret_cast<const uint32_t*>(act + 0x1ec);
       *reinterpret_cast<uint32_t*>(act + 0x20c) = 0U;
@@ -20550,7 +21191,9 @@ extern "C" void CL_CDECL CL_Boss_TickGrabSlam0045afd0(void* actor, const uint8_t
             25.0f, 0.1f, 1.6f, 0x32, 120.0f);
         const uint8_t* bone = cl_ptr32_decode<const uint8_t>(
             *reinterpret_cast<const uint32_t*>(target + 0x2f8));
-        CL_Fx_SpawnSlamShockwave(reinterpret_cast<const float*>(bone + 0xf0));
+        if (bone != nullptr) {
+          CL_Fx_SpawnSlamShockwave(reinterpret_cast<const float*>(bone + 0xf0));
+        }
         CL_Pad_SetVibration(10, 0x14, 0x50, 0, 0);
         CL_Sound_PlayActorCatSe(0x13U, 6, reinterpret_cast<const float*>(act + 0x750), act);
         *reinterpret_cast<uint32_t*>(target + 0x754) = *reinterpret_cast<const uint32_t*>(target + 0x240);
@@ -21669,7 +22312,7 @@ extern "C" void CL_CDECL CL_Inter_LoadBgSlotTex0040dd30(void* ui_obj) {
     CL_2DTex_FreeHandle(t1);
     t1 = 0U;
   }
-  t1 = CL_2DTex_LoadFile(kInterBgSlotPaths[u[0]], 0U);
+  t1 = (u[0] < 4U) ? CL_2DTex_LoadFile(kInterBgSlotPaths[u[0]], 0U) : 0U;
   u[0x60] = static_cast<uint8_t>(u[0x60] | 1U);
   (void)CL_Pad_SetVibration(0x15, 0, 0, 0, 0);
 }
@@ -21703,6 +22346,7 @@ extern "C" void CL_CDECL CL_Inter_LoadPortraitIht0040c560(void* ui_obj, int32_t 
 extern "C" void CL_CDECL CL_Inter_EnsureLegionPortrait0040c790(
     void* ui_obj, int32_t legion_idx, int32_t row, int32_t col) {
   static const int32_t kPortraitBaseIds[7] = {117, 63, 10, 104, 49, 23, 36};
+  if (legion_idx < 0 || legion_idx >= 7) return;
   const int32_t iht_id = kPortraitBaseIds[legion_idx] + row * 4 + col;
   uint8_t* u = reinterpret_cast<uint8_t*>(ui_obj);
   if (iht_id != *reinterpret_cast<const int32_t*>(u + 0x64)) {
@@ -22101,7 +22745,9 @@ extern "C" void CL_CDECL CL_Option_DrawResolutionSelector004058f0(
     text_col = (static_cast<uint32_t>(arrow_a) << 24) | 0x646464U;
   }
   const int32_t sel = static_cast<int32_t>(CL_GLOBAL_VAR(uint32_t, g_Unk00632690, 0x00632690));
-  CL_Font_DrawStringAligned(text_col, 0x109, 0x80, 0U, kResLabels[sel]);
+  if (sel >= 0 && sel < 20) {
+    CL_Font_DrawStringAligned(text_col, 0x109, 0x80, 0U, kResLabels[sel]);
+  }
   const uint8_t* entries = CL_GLOBAL_PTR(uint8_t, g_UiMenuEntryState_00632500, 0x00632500);
   int32_t cur = static_cast<int32_t>(CL_GLOBAL_VAR(uint32_t, g_Unk00632690, 0x00632690));
   int32_t idx = cur;
@@ -22188,6 +22834,7 @@ extern "C" void CL_CDECL CL_Inter_DrawPortraitQuad0040c5e0(
 // @vita: yes
 extern "C" int32_t CL_CDECL CL_PermTex_DrawQuadWhite004116e0(
     int32_t passthrough, int32_t x_fp4, int32_t y_fp4, int32_t rect_idx) {
+  if (rect_idx < 0 || rect_idx >= 136) return passthrough;
   const int32_t* r = kUnk005b2738[rect_idx];
   const int32_t x0 = x_fp4 - 8;
   const int32_t y0 = y_fp4 - 8;
@@ -22365,6 +23012,7 @@ extern "C" uint32_t CL_CDECL CL_Debug_DrawTexturedLineAlpha00489fb0(
 extern "C" void CL_CDECL CL_PermTex_DrawQuadClippedLeft00411500(
     int32_t x_fp4, int32_t y_fp4, int32_t rect_idx,
     uint32_t rgba, uint32_t /*rgba_hi*/, int32_t left_clip_fp4) {
+  if (rect_idx < 0 || rect_idx >= 136) return;
   const int32_t* r = kUnk005b2738[rect_idx];
   const int32_t x0 = x_fp4 - 8;
   const int32_t y0 = y_fp4 - 8;
@@ -25462,6 +26110,10 @@ extern "C" uint32_t CL_CDECL CL_Boss_SummonWavePattern0043fbb0(void* actor) {
       const uint8_t* cfg = reinterpret_cast<const uint8_t*>(
           CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30));
       uint8_t* spawner = cl_ptr32_decode<uint8_t>(*reinterpret_cast<const uint32_t*>(act + 0x1e88));
+      if (spawner == nullptr) {
+        act[0x1f0f] = 3U;
+        break;
+      }
       int32_t slot_out = 0;
       for (int32_t ring = 0; ring < 3; ++ring) {
         float rad = static_cast<float>(2 - ring) * 95.0f * 0.5f;
@@ -26805,10 +27457,11 @@ extern "C" void CL_CDECL CL_Fx_TickAndDrawLightningBurst00496bc0(void* obj) {
   if (CL_GLOBAL_VAR(uint32_t, g_GameUpdatePhase, 0x00acad58) == 2U) {
     CL_Mat4_BuildCameraInvPose(o);
     const float* pos = reinterpret_cast<const float*>(o + 0x30);
-    const uint32_t cam_va = CL_GLOBAL_VAR(uint32_t, g_ActiveCameraPtr, 0x00ad6408);
-    const float dist = CL_Vec3_Dist3D(pos, cl_ptr32_decode<const float>(cam_va + 0x10U));
+    const uint8_t* cam = cl_ptr32_decode<const uint8_t>(
+        CL_GLOBAL_VAR(uint32_t, g_ActiveCameraPtr, 0x00ad6408));
+    const float dist = CL_Vec3_Dist3D(pos, reinterpret_cast<const float*>(cam + 0x10U));
     if (120.0f <= dist) {
-      CL_TempMat_Load(cl_ptr32_decode<const void>(cam_va + 0xf0U));
+      CL_TempMat_Load(cam + 0xf0U);
       int32_t tmp_out[4];
       const int32_t alpha_fix = CL_TempMat_TransformVec4WFix16(tmp_out, pos);
       *reinterpret_cast<int16_t*>(work + 0x49e) = static_cast<int16_t>(alpha_fix);
@@ -28315,17 +28968,11 @@ extern "C" bool CL_CDECL CL_PermTex_ReloadSlot0040ef10(const char* path, int32_t
 // @vita: yes
 extern "C" void CL_CDECL CL_Inter_DrawFooterHint0040e2e0(const uint8_t* ctx) {
   if (ctx[0x70] != 0xffU) {
-    static const int32_t kFooterRects_005b2738[17][2] = {
-        { 0, 4096 }, { 4096, 8192 }, { 0, 4096 }, { 4096, 8192 },
-        { 0, 4096 }, { 4096, 8192 }, { 0, 4096 }, { 4096, 8192 },
-        { 0, 4096 }, { 4096, 8192 }, { 0, 4096 }, { 4320, 6368 },
-        { 4320, 6368 }, { 4320, 6368 }, { 5632, 6144 }, { 6528, 8192 },
-        { 6528, 8192 },
-    };
+    // 0x0040e2f8 adds0x5f;0040e303..0040e30d reads rect+0/+8 from24-byte rows.
     const int32_t idx = static_cast<int32_t>(ctx[0x70]);
     const int32_t rect_id = idx + 0x5f;
-    const int32_t x0 = kFooterRects_005b2738[idx][0];
-    const int32_t x1 = kFooterRects_005b2738[idx][1];
+    const int32_t x0 = kUnk005b2738[rect_id][0];
+    const int32_t x1 = kUnk005b2738[rect_id][2];
     if ((ctx[0] & 2U) == 2U) {
       CL_D3D_Apply2DFlags(0x146U);
       float verts[18];
@@ -28998,11 +29645,17 @@ extern "C" void CL_CDECL CL_Hud_LoadStageCockpitAndMinimap0040ee10(void) {
     };
     static const int32_t kLegionGroup_005b2428[8] = { 0, 1, 2, 0, 3, 4, 5, 6 };
     static const int32_t kLegionTexKeys_005b22dc[2] = { 15808, 15824 };
-    const int32_t cnt = static_cast<int32_t>(mc[4]);
+    const int32_t raw_cnt = static_cast<int32_t>(mc[4]);
+    const int32_t cnt = (raw_cnt > 2) ? 2 : raw_cnt;
     for (int32_t i = 0; i < cnt; ++i) {
       const uint32_t leg_id = static_cast<uint32_t>(mc[6 + i]);
-      CL_PermTex_ReloadSlot0040ef10(kLegionCockpitTex_005b22c0[kLegionGroup_005b2428[leg_id]],
-                                    kLegionTexKeys_005b22dc[i]);
+      if (leg_id < 8U) {
+        const int32_t grp = kLegionGroup_005b2428[leg_id];
+        if (grp >= 0 && grp < 7) {
+          CL_PermTex_ReloadSlot0040ef10(kLegionCockpitTex_005b22c0[grp],
+                                        kLegionTexKeys_005b22dc[i]);
+        }
+      }
     }
   } else {
     CL_PermTex_ReloadSlot0040ef10("TIM\\COCK\\CC01_04.TM2", 0x3e00);
@@ -29176,9 +29829,9 @@ extern "C" void CL_CDECL CL_Enemy_DispatchPatrol4Way00470c80(void* actor) {
   }
   typedef void (CL_CDECL *EnemyStateFn)(void*);
   static const EnemyStateFn kStates_005c66a4[9] = {
-      CL_Enemy_SpWaitAnimEnd, CL_Enemy_SpReturnIdle, CL_Enemy_SpReturnIdle,
-      CL_Enemy_SpReturnIdle,  CL_Enemy_SpReturnIdle, CL_Enemy_SpReturnIdle,
-      CL_Enemy_SpWaitAnimEnd, CL_Enemy_TickPatrolTurn4Way00470a10, CL_Enemy_SpReturnIdle,
+      &CL_Enemy_SpWaitAnimEnd, &CL_Enemy_SpReturnIdle, &CL_Enemy_SpReturnIdle,
+      &CL_Enemy_SpReturnIdle,  &CL_Enemy_SpReturnIdle, &CL_Enemy_SpReturnIdle,
+      &CL_Enemy_SpWaitAnimEnd, &CL_Enemy_TickPatrolTurn4Way00470a10, &CL_Enemy_SpReturnIdle,
   };
   kStates_005c66a4[a[0x1df9]](actor);
 }
@@ -29204,9 +29857,9 @@ extern "C" void CL_CDECL CL_Enemy_DispatchPatrol00471260(void* actor) {
   }
   typedef void (CL_CDECL *EnemyStateFn)(void*);
   static const EnemyStateFn kStates_005c67bc[9] = {
-      CL_Enemy_SpWaitAnimEnd, CL_Enemy_SpReturnIdle, CL_Enemy_SpReturnIdle,
-      CL_Enemy_SpReturnIdle,  CL_Enemy_SpReturnIdle, CL_Enemy_SpReturnIdle,
-      CL_Enemy_SpWaitAnimEnd, CL_Enemy_TickPatrolTurn00471020, CL_Enemy_SpReturnIdle,
+      &CL_Enemy_SpWaitAnimEnd, &CL_Enemy_SpReturnIdle, &CL_Enemy_SpReturnIdle,
+      &CL_Enemy_SpReturnIdle,  &CL_Enemy_SpReturnIdle, &CL_Enemy_SpReturnIdle,
+      &CL_Enemy_SpWaitAnimEnd, &CL_Enemy_TickPatrolTurn00471020, &CL_Enemy_SpReturnIdle,
   };
   kStates_005c67bc[a[0x1df9]](actor);
 }
@@ -29257,6 +29910,15 @@ extern "C" uint32_t CL_CDECL CL_Enemy_ApplyHitAndReact00478d90(void* actor_ptr) 
   if ((*dmg_p != 0) && (mc[1] != 0U)) {
     *dmg_p = 0x7fff;
   }
+#if !defined(CL_WIN32_HOOK)
+  if ((*dmg_p > 0) && (cl_globals::g_TrainerOneHitKill != 0U) &&
+      (act[0x1d0] == 1U || act[0x1d0] == 3U)) { // 1=enemy/boss, 3=Jenon/generator (0x0050990b in 0x00509810)
+    const int16_t cur_hp = *reinterpret_cast<const int16_t*>(act + 0x1e0c);
+    if (cur_hp > *dmg_p) {
+      *dmg_p = static_cast<int32_t>(cur_hp);
+    }
+  }
+#endif
   const uint8_t hit_flag = atk_desc[4];
   attacker[0x1d4] = hit_flag;
   act[0x1d4] = hit_flag;
@@ -29482,6 +30144,37 @@ extern "C" uint32_t CL_CDECL CL_D3D_SetLightFromScene(const uint8_t* light, int3
 extern "C" void*    CL_CDECL CL_FxTask_AllocRaw(int32_t group, int32_t prio, uint16_t type_id);     // 0x004ea140
 extern "C" void*    CL_CDECL CL_VfsPool_Alloc(uint32_t size, int32_t list_idx);                     // 0x004ef540
 
+// 0x0048c3d0: create the beam task.
+extern "C" void CL_CDECL CL_ArciaBeam_Spawn0048c3d0(void* actor) {
+  uint8_t* task = static_cast<uint8_t*>(CL_FxTask_AllocRaw(-1, 1, 0xf0U));
+  if (task == nullptr) return;
+  *reinterpret_cast<uint32_t*>(task) = cl_ptr32_encode(reinterpret_cast<void*>(&CL_ArciaBeam_Task0048c500));
+  *reinterpret_cast<uint32_t*>(task + 4) = cl_ptr32_encode(reinterpret_cast<void*>(&CL_Fx_ClearOwnerFlagAndFreeWork));
+  uint8_t* work = static_cast<uint8_t*>(CL_VfsPool_Alloc(0x24fcU, 2));
+  *reinterpret_cast<uint32_t*>(task + 0xec) = cl_ptr32_encode(work);
+  if (work == nullptr) { // 0x0048c410..0x0048c426
+    CL_FxTask_FreeRaw(task);
+    return;
+  }
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  *reinterpret_cast<uint32_t*>(work + 0x48c) = cl_ptr32_encode(actor);
+  act[0x1e46] |= 0x10U;
+  uint8_t* light = CL_HudSpritePoolA_Alloc();
+  *reinterpret_cast<uint32_t*>(work + 0x488) = cl_ptr32_encode(light);
+  if (light != nullptr) {
+    light[2] = 1U;
+    light[0] = 3U;
+    *reinterpret_cast<float*>(light + 8) = 35.0f;
+    float* direction = reinterpret_cast<float*>(light + 0x10);
+    CL_Vec4_FromNegYawXZ(direction, *reinterpret_cast<float*>(act + 0x744));
+    CL_Vec4_Scale(direction, direction, -1.0f);
+    CL_Camera_GetLockOnAimPos(reinterpret_cast<float*>(light + 0x20), act);
+    memset(light + 0x30, 0, 16U);
+  }
+  *reinterpret_cast<uint16_t*>(act + 0x1e46) &= 0xff7fU; // 0x0048c4e7
+}
+
+
 namespace {
 static const float kFx9d0a0_Pi_0059144c = 3.14159274f;
 static const float kFx9d0a0_Scale_00592014 = 0.00100000005f;
@@ -29510,6 +30203,36 @@ extern "C" uint32_t CL_CDECL CL_Fx_SetupSceneTransformAndLights004866a0(
   return 0U;
 }
 
+// 0x004992f0 FUN_004992f0 (CL_FxCleanup_MuzzleBlast004992f0)
+// Disassembly: 0x004992f0..0x0049934c
+static void CL_CDECL CL_FxCleanup_MuzzleBlast004992f0(void* task_ptr) {
+  uint8_t* t = static_cast<uint8_t*>(task_ptr);
+  uint32_t work_h = 0U;
+  memcpy(&work_h, t + 0xecU, 4U);
+  uint8_t* work = cl_ptr32_decode<uint8_t>(work_h);
+  if (work != nullptr) {
+    uint16_t tid = 0U;
+    memcpy(&tid, t + 8U, 2U);
+    if (CL_GLOBAL_VAR(uint32_t, g_MuzzleTaskId_005d3db4, 0x005d3db4) == static_cast<uint32_t>(tid)) {
+      uint32_t act_h = 0U;
+      memcpy(&act_h, work + 0x90U, 4U);
+      uint8_t* act = cl_ptr32_decode<uint8_t>(act_h);
+      if (act != nullptr) {
+        uint16_t flg = 0U;
+        memcpy(&flg, act + 0x1e46U, 2U);
+        flg = static_cast<uint16_t>(flg & 0xffefU);
+        memcpy(act + 0x1e46U, &flg, 2U);
+      }
+      uint32_t lh = CL_GLOBAL_VAR(uint32_t, g_MuzzleLightPtr_00936eac, 0x00936eac);
+      if (lh != 0U) {
+        CL_HudSpritePoolA_Free(cl_ptr32_decode<uint8_t>(lh));
+        CL_GLOBAL_VAR(uint32_t, g_MuzzleLightPtr_00936eac, 0x00936eac) = 0U;
+      }
+    }
+    CL_Mem_FreeTracked(work, 2); // 0x49933d..0x499340: call 0x4ef5b0
+  }
+}
+
 // 0x00498150 FUN_00498150 (CL_Fx_SpawnMuzzleBlast00498150)
 // @verified: emu_ab
 // @vita: yes
@@ -29517,7 +30240,9 @@ extern "C" void CL_CDECL CL_Fx_SpawnMuzzleBlast00498150(void* actor_ptr, int32_t
   uint8_t* task = static_cast<uint8_t*>(CL_FxTask_AllocRaw(-1, 1, 0xf0U));
   if (task != nullptr) { // 0x498165: test %edi,%edi; je 0x498241
     const uint32_t upd_h = cl_ptr32_encode(reinterpret_cast<void*>(&CL_Fx_TaskUpdateMuzzleFlash00498250));
+    const uint32_t dtor_h = cl_ptr32_encode(reinterpret_cast<void*>(&CL_FxCleanup_MuzzleBlast004992f0));
     memcpy(task + 0, &upd_h, 4U);
+    memcpy(task + 4, &dtor_h, 4U); // 0x49817a: mov dword ptr [edi+4], 0x4992f0
     uint8_t* work = static_cast<uint8_t*>(CL_VfsPool_Alloc(0xc0U, 2));
     const uint32_t work_h = cl_ptr32_encode(work);
     memcpy(task + 0xec, &work_h, 4U);
@@ -29896,10 +30621,15 @@ extern "C" void CL_CDECL CL_Stage_BuildResultSummary004235c0(void) {
   *total_time = (*total_time / 0x3cU) * 0x3cU;
 
   int32_t row_ranks[6] = {};
-  const uint32_t total_rank = CL_Stage_CalcResultRank0042e9d0(
+  uint32_t total_rank = CL_Stage_CalcResultRank0042e9d0(
       row_ranks, &CL_GLOBAL_VAR(int32_t, g_ResultBonusItem_00675c6c, 0x00675c6c));
+  if (total_rank >= 8U) total_rank = 7U;
+  for (int32_t& rr : row_ranks) {
+    if (rr < 0) rr = 0;
+    else if (rr > 7) rr = 7;
+  }
 
-  const uint32_t char_idx = static_cast<uint32_t>(mc[0x0e]);
+  const uint32_t char_idx = (mc[0x0e] < 2U) ? static_cast<uint32_t>(mc[0x0e]) : 0U;
   uint32_t* exp_ptr = reinterpret_cast<uint32_t*>(mc + 0x64 + char_idx * 0x18U);
   const double raw_exp = floor(static_cast<double>(static_cast<float>(*exp_ptr) *
                                                    kResultRankMult_00591564[total_rank]));
@@ -29914,21 +30644,23 @@ extern "C" void CL_CDECL CL_Stage_BuildResultSummary004235c0(void) {
     const int32_t rec_idx = static_cast<int32_t>(mc[0x0b]) +
                             ((static_cast<int32_t>(char_idx) + static_cast<int32_t>(mc[9]) * 2) * 0x10 +
                              stage_slot) * 2;
-    uint8_t* opt =
-        reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_OptionData, 0x00afc6c0));
-    uint8_t* rec = opt + static_cast<uintptr_t>(rec_idx) * 0x18U;
-    const uint32_t prev_rank = static_cast<uint32_t>(rec[0]);
-    if ((*reinterpret_cast<const uint32_t*>(rec + 8) == 0U) ||
-        (static_cast<int32_t>(total_rank) < static_cast<int32_t>(prev_rank)) ||
-        ((prev_rank == total_rank) &&
-         (*reinterpret_cast<const uint32_t*>(rec + 0x14) == 0U) &&
-         (*reinterpret_cast<const uint32_t*>(rec + 0x10) < final_exp))) {
-      *reinterpret_cast<uint32_t*>(rec + 0x10) = final_exp;
-      *reinterpret_cast<uint32_t*>(rec + 0x14) = 0U;
-      *reinterpret_cast<uint32_t*>(rec + 8) = *stage_time;
-      *reinterpret_cast<uint32_t*>(rec + 0x0c) = *total_time;
-      *reinterpret_cast<uint32_t*>(rec + 4) = *reinterpret_cast<const uint32_t*>(mc + 0x98) & 0xffffU;
-      rec[0] = static_cast<uint8_t>(total_rank);
+    if (rec_idx >= 0 && rec_idx < 192) {
+      uint8_t* opt =
+          reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_OptionData, 0x00afc6c0));
+      uint8_t* rec = opt + static_cast<uintptr_t>(rec_idx) * 0x18U;
+      const uint32_t prev_rank = static_cast<uint32_t>(rec[0]);
+      if ((*reinterpret_cast<const uint32_t*>(rec + 8) == 0U) ||
+          (static_cast<int32_t>(total_rank) < static_cast<int32_t>(prev_rank)) ||
+          ((prev_rank == total_rank) &&
+           (*reinterpret_cast<const uint32_t*>(rec + 0x14) == 0U) &&
+           (*reinterpret_cast<const uint32_t*>(rec + 0x10) < final_exp))) {
+        *reinterpret_cast<uint32_t*>(rec + 0x10) = final_exp;
+        *reinterpret_cast<uint32_t*>(rec + 0x14) = 0U;
+        *reinterpret_cast<uint32_t*>(rec + 8) = *stage_time;
+        *reinterpret_cast<uint32_t*>(rec + 0x0c) = *total_time;
+        *reinterpret_cast<uint32_t*>(rec + 4) = *reinterpret_cast<const uint32_t*>(mc + 0x98) & 0xffffU;
+        rec[0] = static_cast<uint8_t>(total_rank);
+      }
     }
   }
 
@@ -31386,15 +32118,25 @@ static const uint8_t kBoneEmitterTable_005d653c[1628] = {
     0x06U, 0x20U, 0x08U, 0x00U, 0x09U, 0x20U, 0x08U, 0x00U, 0x08U, 0x18U, 0x09U, 0x00U, 0x05U, 0x18U, 0x09U, 0x00U,
     0x03U, 0x18U, 0x09U, 0x00U, 0x04U, 0x18U, 0x0dU, 0x00U, 0xffU, 0x00U, 0x00U, 0x00U,
 };
-static const int16_t kBoneEmitterPtrOfs_005d6b98[128] = {
-       0,    0,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,
-      -1,   -1,   -1,   -1,   -1,   -1,  640,   -1,   -1,   -1,   -1,   -1,   -1,  640,   -1,   -1,
-    1096, 1164, 1220,   -1, 1268, 1320, 1376, 1424, 1456, 1512, 1560,   -1,   -1,   -1,   -1,   -1,
-      -1,   76,   76,   76,  156,  256,  276,  296,  352,  156,  980,  428,   76,   76,   76,  156,
-     256,  276,  296,  352,  428,   -1,  500,  500,  560,  560,  608,  640,  640,  672,  672,  692,
-     736,  736,  736,   76,   -1,   76,   -1,   76,   -1,  156,   -1,   -1,  352,  640,  352,  296,
-      -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,   -1,  804,  804,  852,  852,
-      -1,   -1,  908,  908,  908,   -1,  908,  908,  908,   -1,  428,   -1,   -1,   -1,   -1,   -1,
+// 0x005d6b98: original descriptor VA tokens; subtract005d653c only when nonzero.
+// 0048f1ad,00491e95,00492d63 load DWORD table entries before null tests.
+static const uint32_t kBoneEmitterPtrOfs_005d6b98[128] = {
+    0x005d653cU, 0x005d653cU, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d67bcU, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d67bcU, 0x00000000U, 0x00000000U,
+    0x005d6984U, 0x005d69c8U, 0x005d6a00U, 0x00000000U, 0x005d6a30U, 0x005d6a64U, 0x005d6a9cU, 0x005d6accU,
+    0x005d6aecU, 0x005d6b24U, 0x005d6b54U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x005d6588U, 0x005d6588U, 0x005d6588U, 0x005d65d8U, 0x005d663cU, 0x005d6650U, 0x005d6664U,
+    0x005d669cU, 0x005d65d8U, 0x005d6910U, 0x005d66e8U, 0x005d6588U, 0x005d6588U, 0x005d6588U, 0x005d65d8U,
+    0x005d663cU, 0x005d6650U, 0x005d6664U, 0x005d669cU, 0x005d66e8U, 0x00000000U, 0x005d6730U, 0x005d6730U,
+    0x005d676cU, 0x005d676cU, 0x005d679cU, 0x005d67bcU, 0x005d67bcU, 0x005d67dcU, 0x005d67dcU, 0x005d67f0U,
+    0x005d681cU, 0x005d681cU, 0x005d681cU, 0x005d6588U, 0x00000000U, 0x005d6588U, 0x00000000U, 0x005d6588U,
+    0x00000000U, 0x005d65d8U, 0x00000000U, 0x00000000U, 0x005d669cU, 0x005d67bcU, 0x005d669cU, 0x005d6664U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d6860U, 0x005d6860U, 0x005d6890U, 0x005d6890U,
+    0x00000000U, 0x00000000U, 0x005d68c8U, 0x005d68c8U, 0x005d68c8U, 0x00000000U, 0x005d68c8U, 0x005d68c8U,
+    0x005d68c8U, 0x00000000U, 0x005d66e8U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
 };
 }  // namespace
 
@@ -31454,7 +32196,8 @@ extern "C" int32_t CL_CDECL CL_Fx_InitBoneEmitter0048f150(void* task_ptr) {
     w[2] = 0U;
   }
   const uint16_t etype = *reinterpret_cast<const uint16_t*>(act + 0x1df2);
-  const int16_t ofs = (etype < 128U) ? kBoneEmitterPtrOfs_005d6b98[etype] : -1;
+  const uint32_t desc_va = (etype < 128U) ? kBoneEmitterPtrOfs_005d6b98[etype] : 0U;
+  const int32_t ofs = desc_va == 0U ? -1 : static_cast<int32_t>(desc_va - 0x005d653cU);
   const uint32_t desc_h = (ofs < 0) ? 0U : cl_ptr32_encode(kBoneEmitterTable_005d653c + ofs);
   w[0x1a5] = desc_h;
   if (desc_h == 0U) {
@@ -31478,9 +32221,9 @@ extern "C" int32_t CL_CDECL CL_Fx_InitBoneEmitter0048f150(void* task_ptr) {
   w[9] = 0x30U;
   CL_Fx_InitActorTrailDesc(act, w + 4);
   w[10] = 0x14U;
-  *reinterpret_cast<float*>(w + 0xb) = 0.6f;
-  *reinterpret_cast<float*>(w + 0xc) = 0.1f;
-  *reinterpret_cast<float*>(w + 0xd) = -0.1f;
+  wr_f32(wb, 0x2cU, 0.6f);   // 0x0048f235: mov dword ptr [esi + 0x2c], 0x3f199999
+  wr_f32(wb, 0x30U, 0.1f);   // 0x0048f23c: mov dword ptr [esi + 0x30], 0x3dcccccc
+  wr_f32(wb, 0x34U, -0.1f);  // 0x0048f243: mov dword ptr [esi + 0x34], 0xbdcccccc
   uint32_t* slot = w + 0x1d;
   for (int32_t i = 0x30; i != 0; --i) {
     *reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(slot) + 2) = 0U;
@@ -31496,14 +32239,14 @@ extern "C" int32_t CL_CDECL CL_Fx_InitBoneEmitter0048f150(void* task_ptr) {
   w[0x13] = 0U;
   w[0x12] = 0U;
   w[3] = 0U;
-  *reinterpret_cast<float*>(w + 0x196) = CL_Fx_RandScale(360.0f) * 6.2831855f * 0.0027777778f;
+  wr_f32(wb, 0x658U, CL_Fx_RandScale(360.0f) * 6.2831855f * 0.0027777778f);  // 0x0048f2ab: fstp dword ptr [esi + 0x658]
   const float r2 = CL_Fx_RandScale(360.0f);
-  *reinterpret_cast<float*>(w + 0x199) = -1.0f;
-  *reinterpret_cast<float*>(w + 0x19d) = -1.0f;
+  wr_f32(wb, 0x664U, -1.0f);  // 0x0048f2c4: mov dword ptr [esi + 0x664], eax
+  wr_f32(wb, 0x674U, -1.0f);  // 0x0048f2ca: mov dword ptr [esi + 0x674], eax
   w[0x198] = 0U;
   w[0x19a] = 0U;
   w[0x19b] = 0U;
-  *reinterpret_cast<float*>(w + 0x197) = r2 * 6.2831855f * 0.0027777778f;
+  wr_f32(wb, 0x65cU, r2 * 6.2831855f * 0.0027777778f);  // 0x0048f2ed: fstp dword ptr [esi + 0x65c]
   w[0x19c] = 0U;
   w[0x19e] = 0U;
   w[0x19f] = 0U;
@@ -31579,7 +32322,8 @@ extern "C" uint32_t CL_CDECL CL_Fx_InitBoneTrail00492d40(void* task_ptr) {
   const uint8_t* act = cl_ptr32_decode<const uint8_t>(act_h);
   w[0] = act_h;
   const uint16_t etype = *reinterpret_cast<const uint16_t*>(act + 0x1ce);
-  const int16_t ofs = (etype < 128U) ? kBoneEmitterPtrOfs_005d6b98[etype] : -1;
+  const uint32_t desc_va = (etype < 128U) ? kBoneEmitterPtrOfs_005d6b98[etype] : 0U;
+  const int32_t ofs = desc_va == 0U ? -1 : static_cast<int32_t>(desc_va - 0x005d653cU);
   uint8_t* wb = reinterpret_cast<uint8_t*>(w);
   *reinterpret_cast<uint16_t*>(wb + 10) = 0U;
   w[7] = (ofs < 0) ? 0U : cl_ptr32_encode(kBoneEmitterTable_005d653c + ofs);
@@ -31602,13 +32346,13 @@ extern "C" uint32_t CL_CDECL CL_Fx_InitBoneTrail00492d40(void* task_ptr) {
     *reinterpret_cast<uint16_t*>(p4) = 0U;
     p4 += 8;
   }
-  *reinterpret_cast<uint16_t*>(w + 0x69) = 0U;
-  *reinterpret_cast<uint16_t*>(wb + 0x1a6) = 0U;
+  wr_u16(wb, 0x1a4U, 0U);  // 0x00492dc2: mov word ptr [esi + 0x1a4], bx
+  wr_u16(wb, 0x1a6U, 0U);  // 0x00492dc9: mov word ptr [esi + 0x1a6], bx
   const uint8_t* desc = cl_ptr32_decode<const uint8_t>(
       *reinterpret_cast<const uint32_t*>(act + 0x1dc8));
   const float rad = CL_ClampFloatRange(2.0f, 6.0f,
                                        *reinterpret_cast<const float*>(desc + 0x9c) * 0.2777778f);
-  *reinterpret_cast<float*>(w + 0x6b) = rad;
+  wr_f32(wb, 0x1acU, rad);  // 0x00492df5: fstp dword ptr [esi + 0x1ac]
   *reinterpret_cast<uint32_t*>(t + 0x20) = 0U;
   *reinterpret_cast<uint32_t*>(t + 0x24) = 0U;
   *reinterpret_cast<uint32_t*>(t + 0x28) = 0U;
@@ -31665,7 +32409,8 @@ extern "C" void* CL_CDECL CL_Fx_SpawnDisintegrateTask00491e50(void* actor_ptr) {
     memcpy(task + 0xd0, &act_h, 4U);
     a[0x1d2] = static_cast<uint8_t>(a[0x1d2] + 1U);
     const uint16_t etype = *reinterpret_cast<const uint16_t*>(a + 0x1ce);
-    const int16_t ofs = (etype < 128U) ? kBoneEmitterPtrOfs_005d6b98[etype] : -1;
+    const uint32_t desc_va = (etype < 128U) ? kBoneEmitterPtrOfs_005d6b98[etype] : 0U;
+    const int32_t ofs = desc_va == 0U ? -1 : static_cast<int32_t>(desc_va - 0x005d653cU);
     if (ofs < 0) {
       *reinterpret_cast<uint32_t*>(task + 0xec) = 0U;
       task[0x0d] = 1U;
@@ -31773,7 +32518,17 @@ static const uint16_t kWavePresetEntries_00592580[64][16] = {
     { 0x00b4U, 0xffd3U, 0x0013U, 0x0000U, 0x001eU, 0x0064U, 0x0000U, 0x0000U, 0x0013U, 0xffd3U, 0x0080U, 0x001aU, 0x0000U, 0x0046U, 0x0700U, 0x0040U },
     { 0x00b4U, 0xffd3U, 0x0000U, 0x0000U, 0x0000U, 0x0064U, 0x0000U, 0x0000U, 0x0000U, 0xffc9U, 0x0080U, 0x001aU, 0x0000U, 0x0046U, 0x0700U, 0x0040U },
 };
-static const uint8_t kWavePresetStartIdx_00592d80[8] = { 0U, 8U, 16U, 24U, 40U, 32U, 56U, 48U };
+// 0x00592d80: original {entries VA, count} rows, loaded at0044c5d6/0044c5dd.
+static const uint32_t kWavePresetStartIdx_00592d80[8][2] = {
+    {0x00592580U, 8U},
+    {0x00592680U, 8U},
+    {0x00592780U, 8U},
+    {0x00592880U, 8U},
+    {0x00592a80U, 8U},
+    {0x00592980U, 8U},
+    {0x00592c80U, 8U},
+    {0x00592b80U, 8U},
+};
 static const uint32_t kInterItemRowCol_005b1a28[4] = {
     0x80808080U, 0x70783c3cU, 0x703c3c3cU, 0x703c3c3cU
 };
@@ -31786,8 +32541,9 @@ extern "C" void* CL_CDECL CL_Enemy_SpawnWavePreset0044c5c0(uint32_t unused_p1, i
   (void)unused_p1;
   uint8_t* sp = static_cast<uint8_t*>(CL_WaveSpawner_Alloc());
   if (sp != nullptr) { // 0x44c5ca: test %edi,%edi; je 0x44c68d
-    int32_t cnt = 8;
-    const uint16_t* ent = kWavePresetEntries_00592580[kWavePresetStartIdx_00592d80[preset_idx & 7]];
+    int32_t cnt = static_cast<int32_t>(kWavePresetStartIdx_00592d80[preset_idx][1]);
+    const uint32_t entries_va = kWavePresetStartIdx_00592d80[preset_idx][0];
+    const uint16_t* ent = kWavePresetEntries_00592580[(entries_va - 0x00592580U) / 32U];
     const uint32_t cb_h = cl_ptr32_encode(reinterpret_cast<void*>(&CL_WaveSpawner_CheckEmpty));
     memcpy(sp + 0xa0, &cb_h, 4U);
     sp[0xaf] = 0U;
@@ -33034,8 +33790,15 @@ extern "C" void CL_CDECL CL_Inter_DrawMenuButton00408700(
   if (0x80U < alpha) {
     alpha = 0x80U;
   }
+  if (ent[1] >= 3U) {
+    return;
+  }
   const uint32_t rgb = kInterBtnRgb_005b16c0[ent[1]];
   const int32_t r_idx = kInterBtnRectPair_005b16a8[ent[1]][0];
+  const int32_t r2_idx = kInterBtnRectPair_005b16a8[ent[1]][1];
+  if (r_idx < 0 || r_idx >= 136 || r2_idx < 0 || r2_idx >= 136) {
+    return;
+  }
   const int32_t* r = kUnk005b2738[r_idx];
   const int32_t x1 = (r[2] - r[0]) + x;
   const int32_t y1 = (y - r[1]) + r[3];
@@ -33058,7 +33821,6 @@ extern "C" void CL_CDECL CL_Inter_DrawMenuButton00408700(
   };
   (void)CL_2D_EmitVerticesScaled(4, 4, verts0, 2, 1U);
 
-  const int32_t r2_idx = kInterBtnRectPair_005b16a8[ent[1]][1];
   const int32_t* r2 = kUnk005b2738[r2_idx];
   int32_t bar_w = r2[2] - r2[0];
   if (*reinterpret_cast<const int32_t*>(ent + 0x10) * 0x10 < bar_w) {
@@ -34187,8 +34949,8 @@ extern "C" void CL_CDECL CL_Fx_UpdateBeamSegment0048d230(uint8_t* task) {
     CL_Fx_Vec3TransformCoordMat(p0, basis, p0);
     CL_Fx_Vec3TransformCoordMat(p1, basis, p1);
   }
-  *reinterpret_cast<float*>(seg + 0x23) = 0.68f;
-  *reinterpret_cast<uint16_t*>(seg + 0x21) = static_cast<uint16_t>(CL_Fx_RandMod(3));
+  wr_f32(seg, 0x8cU, 0.68f);  // 0x0048d536: mov dword ptr [ebx + 0x8c], 0x3f2e147b
+  wr_u16(seg, 0x84U, static_cast<uint16_t>(CL_Fx_RandMod(3)));  // 0x0048d548: mov word ptr [ebx + 0x84], ax
 }
 
 extern "C" {
@@ -34874,14 +35636,17 @@ static const int32_t s_InterItemMsgBase_005b19d8[10] = {
 static const int32_t s_InterItemIhtBase_005b185c[10] = {
     76, 0, 117, 63, 10, 104, 49, 23, 36, 882};
 #if defined(CL_VITA)
-static const uint8_t s_InterMainMenuIds0_005bb8e0[9] = {3, 4, 5, 8, 9, 17, 0, 16, 6};
-static const uint8_t s_InterMainMenuIds1_005bb940[8] = {3, 5, 8, 9, 17, 0, 16, 6};
-static const uint8_t s_InterMainMenuIds2_005bb998[9] = {3, 4, 5, 7, 9, 17, 1, 0, 2};
-static const uint8_t s_InterMainMenuIds3_005bb9f8[8] = {3, 5, 7, 9, 17, 1, 0, 2};
-static const uint8_t* const s_InterMainMenuPtrs_005bba50[4] = {
-    s_InterMainMenuIds0_005bb8e0, s_InterMainMenuIds1_005bb940,
-    s_InterMainMenuIds2_005bb998, s_InterMainMenuIds3_005bb9f8};
-static const int32_t s_InterMainMenuCnts_005bba54[4] = {9, 8, 9, 8};
+// Existing Vita TRAINER item (ID17): these are port menus, not EXE table copies.
+static const uint8_t s_PortInterMainMenuIds0[9] = {3, 4, 5, 8, 9, 17, 0, 16, 6};
+static const uint8_t s_PortInterMainMenuIds1[8] = {3, 5, 8, 9, 17, 0, 16, 6};
+static const uint8_t s_PortInterMainMenuIds2[9] = {3, 4, 5, 7, 9, 17, 1, 0, 2};
+static const uint8_t s_PortInterMainMenuIds3[8] = {3, 5, 7, 9, 17, 1, 0, 2};
+static const uint8_t* const s_PortInterMainMenuPtrs[4] = {
+    s_PortInterMainMenuIds0, s_PortInterMainMenuIds1,
+    s_PortInterMainMenuIds2, s_PortInterMainMenuIds3};
+static const int32_t s_PortInterMainMenuCnts[4] = {9, 8, 9, 8};
+static const auto& s_InterMainMenuPtrs_005bba50 = s_PortInterMainMenuPtrs;
+static const auto& s_InterMainMenuCnts_005bba54 = s_PortInterMainMenuCnts;
 #else
 static const uint8_t s_InterMainMenuIds0_005bb8e0[8] = {3, 4, 5, 8, 9, 0, 16, 6};
 static const uint8_t s_InterMainMenuIds1_005bb940[7] = {3, 5, 8, 9, 0, 16, 6};
@@ -35563,7 +36328,7 @@ extern "C" void CL_CDECL CL_Inter_TickMainMenu00426240(uint8_t* ctx) {
       return;
     case 0x42: {
       const uintptr_t hwnd = CL_GetMainHwnd();
-      (void)hwnd;
+      cl_plat_post_quit_message(reinterpret_cast<void*>(hwnd), 0);
       ctx[0x19] = static_cast<uint8_t>(ctx[0x19] + 1U);
       return;
     }
@@ -35613,8 +36378,8 @@ static const ClMcMenuEntry s_McLoadEntries_005bc278[7] = {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Mc_TickLoadMenu00429d10(void) {
-  uint32_t& st = CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656);
-  uint32_t& cur = CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658);
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
+  uint16_t& cur = CL_GLOBAL_VAR(uint16_t, g_McSlotCursor_00677658, 0x00677658);
   uint32_t& slot_h = CL_GLOBAL_VAR(uint32_t, g_UiFadeCtxPtr_00677600, 0x00677600);
   uint32_t* p_ctx = &CL_GLOBAL_VAR(uint32_t, g_McSlotUiCtx_00677648, 0x00677648);
   uint32_t* trig_arr = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8);
@@ -35874,8 +36639,8 @@ extern "C" uint32_t CL_CDECL CL_Mc_TickLoadMenu00429d10(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Mc_TickSaveMenu0042a820(void) {
-  uint32_t& st = CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656);
-  uint32_t& cur = CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658);
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
+  uint16_t& cur = CL_GLOBAL_VAR(uint16_t, g_McSlotCursor_00677658, 0x00677658);
   uint32_t& slot_h = CL_GLOBAL_VAR(uint32_t, g_UiFadeCtxPtr_00677600, 0x00677600);
   int32_t& delay = CL_GLOBAL_VAR(int32_t, g_McSaveDelayTimer_00677660, 0x00677660);
   uint32_t* p_ctx = &CL_GLOBAL_VAR(uint32_t, g_McSlotUiCtx_00677648, 0x00677648);
@@ -36143,8 +36908,8 @@ extern "C" uint32_t CL_CDECL CL_Mc_TickSaveMenu0042a820(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Mc_TickSaveLoadRoot0042af10(void) {
-  uint32_t& st = CL_GLOBAL_VAR(uint32_t, g_Unk00677616, 0x00677616);
-  uint32_t& cur = CL_GLOBAL_VAR(uint32_t, g_McMenuCursor_00677618, 0x00677618);
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_Unk00677616, 0x00677616);
+  uint16_t& cur = CL_GLOBAL_VAR(uint16_t, g_McMenuCursor_00677618, 0x00677618);
   uint32_t& slot_h = CL_GLOBAL_VAR(uint32_t, g_UiFadeCtxPtr_00677600, 0x00677600);
   uint32_t* trig_arr = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8);
   const uint32_t* rep_arr = CL_GLOBAL_PTR(uint32_t, g_PadBtnRepeatArr, 0x00ad9cf0);
@@ -37316,8 +38081,8 @@ extern "C" void CL_CDECL CL_Boss_TickPhaseController0044e050(uint8_t* actor) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Mc_TickSaveContinue0042b270(void) {
-  uint32_t& st = CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656);
-  uint32_t& cur = CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658);
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
+  uint16_t& cur = CL_GLOBAL_VAR(uint16_t, g_McSlotCursor_00677658, 0x00677658);
   uint32_t* trig_arr = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8);
   const uint32_t* rep_arr = CL_GLOBAL_PTR(uint32_t, g_PadBtnRepeatArr, 0x00ad9cf0);
   switch (st) {
@@ -38445,10 +39210,10 @@ extern "C" void CL_CDECL CL_Option_DrawTotalResults0041cfd0(
     memcpy(&vt, dev, sizeof(vt));
     reinterpret_cast<PFN_RS>(vt[200 / 4])(dev, 0x17U, 4U);
   }
-  snprintf(buf_title, sizeof(buf_title), "%s %s %s",
-           kTotalResCharLabels_005b9ad8[char_idx],
-           kTotalResSideLabels_005b9aec[side_idx],
-           kTotalResDiffLabels_005b9ae0[diff_idx]);
+  const char* char_lbl = (char_idx >= 0 && char_idx < 2) ? kTotalResCharLabels_005b9ad8[char_idx] : "";
+  const char* side_lbl = (side_idx >= 0 && side_idx < 2) ? kTotalResSideLabels_005b9aec[side_idx] : "";
+  const char* diff_lbl = (diff_idx >= 0 && diff_idx < 3) ? kTotalResDiffLabels_005b9ae0[diff_idx] : "";
+  snprintf(buf_title, sizeof(buf_title), "%s %s %s", char_lbl, side_lbl, diff_lbl);
   const int32_t fade_scaled = static_cast<int32_t>(menu_ctx[2]) * 0x80;
   const uint32_t fade_a = static_cast<uint32_t>(
       (fade_scaled + (static_cast<uint32_t>(fade_scaled >> 0x1f) & 0x7fU)) >> 7);
@@ -38461,7 +39226,7 @@ extern "C" void CL_CDECL CL_Option_DrawTotalResults0041cfd0(
   menu_ctx[0] = cl_ptr32_encode(s_col_hdr_items);
   menu_ctx[1] = 6U;
   CL_Option_DrawItemList0041d8a0(menu_ctx, 0, table_x, table_y);
-  if (-1 < diff_idx) {
+  if (-1 < diff_idx && diff_idx < 3 && char_idx >= 0 && char_idx < 2 && side_idx >= 0 && side_idx < 2) {
     int32_t stage_start = 1;
     int32_t stage_end = 0xe;
     if (side_idx == 0) {
@@ -38832,8 +39597,8 @@ extern "C" uint32_t CL_CDECL CL_Option_TickExtraRoot0041ef70(void) {
   uint32_t* hdr = (CL_GLOBAL_VAR(uint8_t, g_SaveClearNorm, 0x00ad03ea) == 0U) ? s_hdr_3 : s_hdr_4;
   uint8_t* state = reinterpret_cast<uint8_t*>(
       CL_GLOBAL_PTR(uint32_t, g_OptPageState_00674328, 0x00674328));
-  uint8_t& phase = CL_GLOBAL_VAR(uint8_t, g_OptScreenDone, 0x00674336);
-  uint32_t& cur = CL_GLOBAL_VAR(uint32_t, g_OptCursor, 0x00674338);
+  uint8_t& phase = state[0x0e];                                  // 0x00674336
+  uint32_t& cur = *reinterpret_cast<uint32_t*>(state + 0x10);    // 0x00674338
   uint32_t& rep = CL_GLOBAL_PTR(uint32_t, g_PadBtnRepeatArr, 0x00ad9cf0)[0];
   uint32_t& trig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8)[0];
   switch (phase) {
@@ -38891,8 +39656,8 @@ extern "C" uint32_t CL_CDECL CL_Option_TickExtraRoot0041ef70(void) {
       } else {
         CL_Obj_SetState2(hdr);
         cur = cur & 0xffffU;
-        CL_GLOBAL_VAR(uint16_t, g_Unk0067433e, 0x0067433e) = 0U;
-        CL_GLOBAL_VAR(uint16_t, g_Unk0067433c, 0x0067433c) = 0U;
+        *reinterpret_cast<uint16_t*>(state + 0x16) = 0U; // 0x0067433e
+        *reinterpret_cast<uint16_t*>(state + 0x14) = 0U; // 0x0067433c
         const uint32_t* items = cl_ptr32_decode<const uint32_t>(hdr[0]);
         if (items[cur * 2U] != 3U) {
           CL_Sound_PlaySe(0x400, -1, -1, -1);

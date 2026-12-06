@@ -31,6 +31,7 @@ void main(
     float3 in_normal : NORMAL,
     float4 in_color  : COLOR0,
     float2 in_uv0    : TEXCOORD0,
+    float2 in_uv1    : TEXCOORD1,
     uniform float4x4 u_wvp,
     uniform float4   u_c04_diffuse,
     uniform float4   u_c06_ambient,
@@ -41,28 +42,44 @@ void main(
     out float4 o_pos   : POSITION,
     out float4 v_color : TEXCOORD0,
     out float2 v_uv0   : TEXCOORD1,
-    out float  v_fog   : TEXCOORD2)
+    out float  v_fog   : TEXCOORD2,
+    out float2 v_uv1   : TEXCOORD3)
 {
     float4 pos_clip = mul(float4(in_pos, 1.0f), u_wvp);
     o_pos = pos_clip;
 
     float lighting_en = u_emissive_flags.x;
-    float cv_mat      = u_emissive_flags.y;
-    float3 mat_diff   = lerp(u_c04_diffuse.rgb, in_color.rgb, cv_mat);
-    float3 mat_amb    = lerp(float3(1.0f, 1.0f, 1.0f), in_color.rgb, cv_mat);
-    float  out_a      = u_c04_diffuse.a * u_vtx_flags.y + in_color.a * u_vtx_flags.x;
+    float s0_mode     = u_emissive_flags.y;
+    float has_diff    = u_vtx_flags.x;
+    float use_v_diff  = u_vtx_flags.y;
+    float use_v_amb   = u_vtx_flags.z;
+    float use_v_emis  = u_vtx_flags.w;
+    float3 mat_diff   = lerp(u_c04_diffuse.rgb, in_color.rgb, use_v_diff);
+    float3 mat_amb    = lerp(float3(1.0f, 1.0f, 1.0f), in_color.rgb, use_v_amb);
+    float3 mat_emis   = lerp(u_c06_ambient.www, in_color.rgb, use_v_emis);
+    float  lit_a      = lerp(u_c04_diffuse.a, in_color.a, use_v_diff);
+    float  unlit_a    = lerp(u_c04_diffuse.a, in_color.a, has_diff);
+    float  out_a      = lerp(unlit_a, lit_a, lighting_en);
 
     float  n2    = dot(in_normal, in_normal);
     float3 n     = (n2 > 1e-8f) ? (in_normal * rsqrt(n2)) : float3(0.0f, 1.0f, 0.0f);
     float  ndotl = max(dot(n, u_c08_light_dir.xyz), 0.0f);
 
-    float3 lit_rgb   = saturate(u_c06_ambient.www + u_c06_ambient.rgb * mat_amb
+    float3 lit_rgb   = saturate(mat_emis + u_c06_ambient.rgb * mat_amb
                                 + mat_diff * u_c09_light_color.rgb * ndotl);
-    float3 unlit_rgb = u_c04_diffuse.rgb * u_vtx_flags.y + in_color.rgb * u_vtx_flags.z;
-    float3 final_lit = lerp(lit_rgb, lit_rgb * in_color.rgb, u_vtx_flags.x * (u_vtx_flags.w - cv_mat));
-    float3 base_rgb  = lerp(unlit_rgb, final_lit, lighting_en);
+    float3 unlit_rgb = lerp(u_c04_diffuse.rgb, in_color.rgb, has_diff);
+    float3 base_rgb  = lerp(unlit_rgb, lit_rgb, lighting_en);
+    // s0_mode bits: 0=SELECTARG1(TEX) rgb=1, 1=ALPHAOP=SELECTARG1(TEX) a=1,
+    //               2=Stage 0 TEXCOORDINDEX!=0 (UV1), 3=Stage 1 TEXCOORDINDEX!=0 (UV1)
+    float  force_rgb1 = step(0.5f, fmod(s0_mode, 2.0f));
+    float  force_a1   = step(0.5f, fmod(floor(s0_mode * 0.5f), 2.0f));
+    float  s0_uv_sel  = step(0.5f, fmod(floor(s0_mode * 0.25f), 2.0f));
+    float  s1_uv_sel  = step(0.5f, floor(s0_mode * 0.125f));
+    base_rgb = lerp(base_rgb, float3(1.0f, 1.0f, 1.0f), force_rgb1);
+    out_a    = lerp(out_a, 1.0f, force_a1);
     v_color = float4(base_rgb * u_c09_light_color.w, saturate(out_a));
-    v_uv0   = in_uv0;
+    v_uv0   = lerp(in_uv0, in_uv1, s0_uv_sel);
+    v_uv1   = lerp(in_uv0, in_uv1, s1_uv_sel);
 
     float fog_raw = saturate((u_emissive_flags.w - pos_clip.w) * u_emissive_flags.z);
     v_fog = lerp(1.0f, fog_raw, u_c08_light_dir.w);
@@ -80,6 +97,7 @@ void main(
     float3 in_normal   : NORMAL,
     float4 in_color    : COLOR0,
     float2 in_uv0      : TEXCOORD0,
+    float2 in_uv1      : TEXCOORD3,
     float4 in_weights  : TEXCOORD1,
     float4 in_bone_idx : TEXCOORD2,
     uniform float4x4 u_wvp,
@@ -93,7 +111,8 @@ void main(
     out float4 o_pos   : POSITION,
     out float4 v_color : TEXCOORD0,
     out float2 v_uv0   : TEXCOORD1,
-    out float  v_fog   : TEXCOORD2)
+    out float  v_fog   : TEXCOORD2,
+    out float2 v_uv1   : TEXCOORD3)
 {
     int i0 = int(clamp(floor(in_bone_idx.x + 0.5f), 0.0f, 69.0f));
     float4 b0 = u_bones[i0 + 0] * in_weights.x;
@@ -126,22 +145,35 @@ void main(
     o_pos = pos_clip;
 
     float lighting_en = u_emissive_flags.x;
-    float cv_mat      = u_emissive_flags.y;
-    float3 mat_diff   = lerp(u_c04_diffuse.rgb, in_color.rgb, cv_mat);
-    float3 mat_amb    = lerp(float3(1.0f, 1.0f, 1.0f), in_color.rgb, cv_mat);
-    float  out_a      = u_c04_diffuse.a * u_vtx_flags.y + in_color.a * u_vtx_flags.x;
+    float s0_mode     = u_emissive_flags.y;
+    float has_diff    = u_vtx_flags.x;
+    float use_v_diff  = u_vtx_flags.y;
+    float use_v_amb   = u_vtx_flags.z;
+    float use_v_emis  = u_vtx_flags.w;
+    float3 mat_diff   = lerp(u_c04_diffuse.rgb, in_color.rgb, use_v_diff);
+    float3 mat_amb    = lerp(float3(1.0f, 1.0f, 1.0f), in_color.rgb, use_v_amb);
+    float3 mat_emis   = lerp(u_c06_ambient.www, in_color.rgb, use_v_emis);
+    float  lit_a      = lerp(u_c04_diffuse.a, in_color.a, use_v_diff);
+    float  unlit_a    = lerp(u_c04_diffuse.a, in_color.a, has_diff);
+    float  out_a      = lerp(unlit_a, lit_a, lighting_en);
 
     float  n2    = dot(snrm, snrm);
     float3 n     = (n2 > 1e-8f) ? (snrm * rsqrt(n2)) : float3(0.0f, 1.0f, 0.0f);
     float  ndotl = max(dot(n, u_c08_light_dir.xyz), 0.0f);
 
-    float3 lit_rgb   = saturate(u_c06_ambient.www + u_c06_ambient.rgb * mat_amb
+    float3 lit_rgb   = saturate(mat_emis + u_c06_ambient.rgb * mat_amb
                                 + mat_diff * u_c09_light_color.rgb * ndotl);
-    float3 unlit_rgb = u_c04_diffuse.rgb * u_vtx_flags.y + in_color.rgb * u_vtx_flags.z;
-    float3 final_lit = lerp(lit_rgb, lit_rgb * in_color.rgb, u_vtx_flags.x * (u_vtx_flags.w - cv_mat));
-    float3 base_rgb  = lerp(unlit_rgb, final_lit, lighting_en);
+    float3 unlit_rgb = lerp(u_c04_diffuse.rgb, in_color.rgb, has_diff);
+    float3 base_rgb  = lerp(unlit_rgb, lit_rgb, lighting_en);
+    float  force_rgb1 = step(0.5f, fmod(s0_mode, 2.0f));
+    float  force_a1   = step(0.5f, fmod(floor(s0_mode * 0.5f), 2.0f));
+    float  s0_uv_sel  = step(0.5f, fmod(floor(s0_mode * 0.25f), 2.0f));
+    float  s1_uv_sel  = step(0.5f, floor(s0_mode * 0.125f));
+    base_rgb = lerp(base_rgb, float3(1.0f, 1.0f, 1.0f), force_rgb1);
+    out_a    = lerp(out_a, 1.0f, force_a1);
     v_color = float4(base_rgb * u_c09_light_color.w, saturate(out_a));
-    v_uv0   = in_uv0;
+    v_uv0   = lerp(in_uv0, in_uv1, s0_uv_sel);
+    v_uv1   = lerp(in_uv0, in_uv1, s1_uv_sel);
 
     float fog_raw = saturate((u_emissive_flags.w - pos_clip.w) * u_emissive_flags.z);
     v_fog = lerp(1.0f, fog_raw, u_c08_light_dir.w);
@@ -188,19 +220,53 @@ float4 main(
 }
 )";
 
-// Full D3D8 comparison native Cg fragment shader (used only for non-GREATER alpha tests such as minimap EQUAL Z-mask).
-// Uniform buffer: 32 B (2 x float4 F32, all 8 lanes live: u_fog_color.rgba + u_alpha_test.{en,op,ref,eps}, 0 mod 16).
+// Full D3D8 comparison + Stage 0 ALPHAOP + Stage 1 combiner native Cg fragment shader.
+// Uniform buffer: 48 B (3 x float4 F32, all 12 lanes live: u_fog_color, u_alpha_test, u_tss_mode, 0 mod 16).
+// u_tss_mode: x=s0_alpha_use_tex (1 or 0), y=s1_color_op (0=off,4=MOD,5=MOD2X,7=ADD,8=ADDSIGNED,24=DOT3),
+//             z=s1_arg1_comp (0 or 1 for D3DTA_COMPLEMENT), w=s1_alpha_op (0=off,4=MOD,7=ADD,8=ADDSIGNED).
 inline constexpr const char* kFsStandardCg = R"(
 float4 main(
     float4 v_color : TEXCOORD0,
     float2 v_uv0   : TEXCOORD1,
     float  v_fog   : TEXCOORD2,
+    float2 v_uv1   : TEXCOORD3,
     uniform sampler2D u_tex0 : TEXUNIT0,
+    uniform sampler2D u_tex1 : TEXUNIT1,
     uniform float4 u_fog_color,
-    uniform float4 u_alpha_test) : COLOR
+    uniform float4 u_alpha_test,
+    uniform float4 u_tss_mode) : COLOR
 {
     half4 texel = (half4)tex2D(u_tex0, v_uv0);
-    float a = (float)texel.a * v_color.a * u_fog_color.w;
+    float s0_a = lerp(1.0f, (float)texel.a, u_tss_mode.x);
+    float a = s0_a * v_color.a * u_fog_color.w;
+    half3 rgb = saturate(texel.rgb * (half3)v_color.rgb);
+    if (u_tss_mode.y > 0.5f) {
+        half4 t1 = (half4)tex2D(u_tex1, v_uv1);
+        half4 a1 = lerp(t1, half4(1.0h, 1.0h, 1.0h, 1.0h) - t1, (half)u_tss_mode.z);
+        float op1 = u_tss_mode.y;
+        if (op1 < 4.5f) {
+            rgb = saturate(rgb * a1.rgb);
+        } else if (op1 < 5.5f) {
+            rgb = saturate(rgb * a1.rgb * 2.0h);
+        } else if (op1 < 7.5f) {
+            rgb = saturate(rgb + a1.rgb);
+        } else if (op1 < 8.5f) {
+            rgb = saturate(rgb + a1.rgb - half3(0.5h, 0.5h, 0.5h));
+        } else {
+            half3 v0 = a1.rgb * 2.0h - half3(1.0h, 1.0h, 1.0h);
+            half3 v1 = rgb * 2.0h - half3(1.0h, 1.0h, 1.0h);
+            half dp = saturate(dot(v0, v1));
+            rgb = half3(dp, dp, dp);
+        }
+        float aop1 = u_tss_mode.w;
+        if (aop1 > 3.5f && aop1 < 4.5f) {
+            a = saturate(a * (float)a1.a);
+        } else if (aop1 > 6.5f && aop1 < 7.5f) {
+            a = saturate(a + (float)a1.a);
+        } else if (aop1 > 7.5f && aop1 < 8.5f) {
+            a = saturate(a + (float)a1.a - 0.5f);
+        }
+    }
     if (u_alpha_test.x > 0.5f) {
         float r = u_alpha_test.z;
         float op = u_alpha_test.y;
@@ -217,7 +283,6 @@ float4 main(
             discard;
         }
     }
-    half3 rgb = saturate(texel.rgb * (half3)v_color.rgb);
     rgb = lerp((half3)u_fog_color.rgb, rgb, (half)v_fog);
     return float4(rgb, (half)a);
 }

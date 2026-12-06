@@ -24,7 +24,8 @@ enum UniformDirtyBit : uint32_t {
   UDIRTY_FOG_COLOR = 1U << 7,
   UDIRTY_ALPHA     = 1U << 8,
   UDIRTY_BONES     = 1U << 9,
-  UDIRTY_ALL       = (1U << 10) - 1U,
+  UDIRTY_TSS       = 1U << 10,
+  UDIRTY_ALL       = (1U << 11) - 1U,
 };
 
 enum ProgVariant : int {
@@ -48,9 +49,11 @@ struct ShaderProgState {
   GLint loc_vtx_flags;
   GLint loc_fog_color;
   GLint loc_alpha_test;
+  GLint loc_tss_mode;
   GLint loc_bones;
   GLint loc_tex0;
-  GLint attr_loc[6];
+  GLint loc_tex1;
+  GLint attr_loc[7];
   uint32_t attrib_mask;
   bool tex0_bound;
   bool is_skinned;
@@ -64,6 +67,7 @@ struct ShaderProgState {
   float s_vtx_flags[4];
   float s_fog_color[4];
   float s_alpha_test[4];
+  float s_tss_mode[4];
   uint32_t s_bone_vec4_cnt;
   uint32_t dirty_bone_end;
   float s_bones[72][4];
@@ -88,9 +92,26 @@ static float g_color_scale = 1.0f;
 static float g_light_ambient[4] = { 0.30f, 0.30f, 0.32f, 0.0f };
 static float g_fog_start = 100.0f;
 static float g_fog_end = 800.0f;
-static float g_emissive_flags[4] = { 1.0f, 0.0f, 1.0f / 700.0f, 800.0f };
+static float g_emissive_flags[4] = { 1.0f, 8.0f, 1.0f / 700.0f, 800.0f };
 static float g_fog_color[4] = { 0.35f, 0.35f, 0.38f, 1.0f };
 static float g_alpha_test[4] = { 0.0f, 8.0f, 0.0f, 0.001f };
+static float g_tss_mode[4] = { 1.0f, 0.0f, 0.0f, 0.0f }; // {s0_alpha_use_tex, s1_color_op, s1_arg1_comp, s1_alpha_op}
+static bool g_mat_use_vtx_diff = false;
+static bool g_mat_use_vtx_amb = false;
+static bool g_mat_use_vtx_emis = false;
+static uint32_t g_rs_zbias = 0U;
+static int g_rs_poly_offset = -1;
+
+struct StageSamplerState {
+  uint8_t addr_u = 1U; // D3DTADDRESS_WRAP
+  uint8_t addr_v = 1U;
+  uint8_t min_f = 2U;  // D3DTEXF_LINEAR
+  uint8_t mag_f = 2U;
+  uint8_t mip_f = 0U;  // D3DTEXF_NONE
+};
+static StageSamplerState g_stage_sampler[2]{};
+static CLGLTexBindingState g_tex_bind{};
+static bool g_has_tex1 = false;
 
 static CLTexture g_internal_white_tex{};
 static uint16_t* g_tex16_scratch = nullptr;
@@ -107,7 +128,6 @@ static bool g_rs_dst_known = false;
 static int g_rs_cull = -1;
 static GLenum g_rs_zfunc = GL_LEQUAL;
 static bool g_rs_zfunc_known = false;
-static GLuint g_bound_tex0 = 0xffffffffU;
 static bool g_bound_tex0_opaque = true;
 static GLuint g_bound_vbo = 0xffffffffU;
 static GLuint g_bound_ibo = 0xffffffffU;
@@ -175,7 +195,8 @@ static void reset_gl_state_cache() {
   g_rs_dst_known = false;
   g_rs_cull = -1;
   g_rs_zfunc_known = false;
-  g_bound_tex0 = 0xffffffffU;
+  g_rs_poly_offset = -1;
+  g_tex_bind.reset();
   g_bound_tex0_opaque = true;
   g_bound_vbo = 0xffffffffU;
   g_bound_ibo = 0xffffffffU;
@@ -284,9 +305,10 @@ static bool link_program_variant(ShaderProgState& p, GLuint vs, GLuint fs, bool 
   glBindAttribLocation(p.prog, 1, "in_normal");
   glBindAttribLocation(p.prog, 2, "in_color");
   glBindAttribLocation(p.prog, 3, "in_uv0");
+  glBindAttribLocation(p.prog, 4, "in_uv1");
   if (is_skinned) {
-    glBindAttribLocation(p.prog, 4, "in_weights");
-    glBindAttribLocation(p.prog, 5, "in_bone_idx");
+    glBindAttribLocation(p.prog, 5, "in_weights");
+    glBindAttribLocation(p.prog, 6, "in_bone_idx");
   }
   glLinkProgram(p.prog);
 
@@ -300,15 +322,15 @@ static bool link_program_variant(ShaderProgState& p, GLuint vs, GLuint fs, bool 
     return false;
   }
 
-  static const char* const kAttrNames[6] = {
-    "in_pos", "in_normal", "in_color", "in_uv0", "in_weights", "in_bone_idx"
+  static const char* const kAttrNames[7] = {
+    "in_pos", "in_normal", "in_color", "in_uv0", "in_uv1", "in_weights", "in_bone_idx"
   };
-  const int expected_attrs = is_skinned ? 6 : 4;
+  const int expected_attrs = is_skinned ? 7 : 5;
   p.attrib_mask = 0U;
-  for (int i = 0; i < 6; ++i) {
+  for (int i = 0; i < 7; ++i) {
     p.attr_loc[i] = (i < expected_attrs) ? glGetAttribLocation(p.prog, kAttrNames[i]) : -1;
     if (i < expected_attrs) {
-      if (p.attr_loc[i] < 0 || p.attr_loc[i] >= 6) {
+      if (p.attr_loc[i] < 0 || p.attr_loc[i] >= 7) {
         sceClibPrintf("[CL] Missing/invalid Cg attr '%s' (loc=%d, skinned=%d)\n",
                       kAttrNames[i], static_cast<int>(p.attr_loc[i]), is_skinned ? 1 : 0);
         return false;
@@ -326,6 +348,7 @@ static bool link_program_variant(ShaderProgState& p, GLuint vs, GLuint fs, bool 
   p.loc_vtx_flags = glGetUniformLocation(p.prog, "u_vtx_flags");
   p.loc_fog_color = glGetUniformLocation(p.prog, "u_fog_color");
   p.loc_alpha_test = glGetUniformLocation(p.prog, "u_alpha_test");
+  p.loc_tss_mode = glGetUniformLocation(p.prog, "u_tss_mode");
   if (is_skinned) {
     p.loc_bones = glGetUniformLocation(p.prog, "u_bones");
     if (p.loc_bones < 0) {
@@ -340,8 +363,10 @@ static bool link_program_variant(ShaderProgState& p, GLuint vs, GLuint fs, bool 
     p.loc_bones = -1;
   }
   p.loc_tex0 = glGetUniformLocation(p.prog, "u_tex0");
+  p.loc_tex1 = glGetUniformLocation(p.prog, "u_tex1");
   p.dirty_mask = UDIRTY_ALL;
   p.s_vtx_flags[0] = -1.0f;
+  p.s_tss_mode[0] = -1.0f;
   p.s_wvp[0] = 999999.0f;
   p.s_c04[0] = -999.0f;
   p.s_c06[0] = -999.0f;
@@ -515,7 +540,49 @@ void d3d8_set_color_scale(float scale) {
   }
 }
 
+static GLenum map_d3d_addr(uint32_t addr) {
+  switch (addr) {
+    case 1U: return GL_REPEAT;          // D3DTADDRESS_WRAP
+    case 2U: return GL_MIRRORED_REPEAT; // D3DTADDRESS_MIRROR
+    case 3U: return GL_CLAMP_TO_EDGE;   // D3DTADDRESS_CLAMP
+    case 4U: return GL_CLAMP_TO_EDGE;   // D3DTADDRESS_BORDER (fallback on ES2/vitaGL)
+    default: return GL_REPEAT;
+  }
+}
+
+static GLenum map_d3d_filter(uint32_t flt) {
+  return (flt == 1U) ? GL_NEAREST : GL_LINEAR; // 1=D3DTEXF_POINT, 2=D3DTEXF_LINEAR
+}
+
+struct VitaGLTexOps {
+  void active_texture(uint32_t stage) const {
+    glActiveTexture(stage == 0U ? GL_TEXTURE0 : GL_TEXTURE1);
+  }
+  void bind_texture(uint32_t id) const {
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(id));
+  }
+  void set_wrap_s(uint8_t addr) const {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, static_cast<GLint>(map_d3d_addr(addr)));
+  }
+  void set_wrap_t(uint8_t addr) const {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, static_cast<GLint>(map_d3d_addr(addr)));
+  }
+  void set_min_filter(uint8_t flt) const {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(map_d3d_filter(flt)));
+  }
+  void set_mag_filter(uint8_t flt) const {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, static_cast<GLint>(map_d3d_filter(flt)));
+  }
+};
+
+static void apply_stage_sampler_to_bound_tex(uint32_t stage) {
+  if (stage >= 2U) return;
+  const StageSamplerState& s = g_stage_sampler[stage];
+  g_tex_bind.apply_sampler(stage, s.addr_u, s.addr_v, s.min_f, s.mag_f, VitaGLTexOps{});
+}
+
 void d3d8_set_lighting_env(const float* ambient_rgb, float emissive_avg, bool lighting, bool color_vertex_mat) {
+  (void)color_vertex_mat;
   float a0 = g_light_ambient[0];
   float a1 = g_light_ambient[1];
   float a2 = g_light_ambient[2];
@@ -533,11 +600,65 @@ void d3d8_set_lighting_env(const float* ambient_rgb, float emissive_avg, bool li
     mark_uniform_dirty(UDIRTY_C06);
   }
   const float f0 = lighting ? 1.0f : 0.0f;
-  const float f1 = color_vertex_mat ? 1.0f : 0.0f;
-  if (f0 != g_emissive_flags[0] || f1 != g_emissive_flags[1]) {
+  if (f0 != g_emissive_flags[0]) {
     g_emissive_flags[0] = f0;
-    g_emissive_flags[1] = f1;
     mark_uniform_dirty(UDIRTY_EMISSIVE);
+  }
+}
+
+void d3d8_set_material_sources(bool use_vtx_diff, bool use_vtx_amb, bool use_vtx_emis) {
+  if (g_mat_use_vtx_diff != use_vtx_diff ||
+      g_mat_use_vtx_amb != use_vtx_amb ||
+      g_mat_use_vtx_emis != use_vtx_emis) {
+    g_mat_use_vtx_diff = use_vtx_diff;
+    g_mat_use_vtx_amb = use_vtx_amb;
+    g_mat_use_vtx_emis = use_vtx_emis;
+    mark_uniform_dirty(UDIRTY_USE_VCOL);
+  }
+}
+
+void d3d8_set_s0_mode(uint32_t s0_mode) {
+  const float fv = static_cast<float>(s0_mode & 0x0fU);
+  if (g_emissive_flags[1] != fv) {
+    g_emissive_flags[1] = fv;
+    mark_uniform_dirty(UDIRTY_EMISSIVE);
+  }
+}
+
+void d3d8_set_sampler_state(uint32_t stage, uint32_t addr_u, uint32_t addr_v,
+                            uint32_t min_f, uint32_t mag_f, uint32_t mip_f) {
+  if (stage >= 2U) return;
+  StageSamplerState& s = g_stage_sampler[stage];
+  const uint8_t au = static_cast<uint8_t>(addr_u);
+  const uint8_t av = static_cast<uint8_t>(addr_v);
+  const uint8_t mn = static_cast<uint8_t>(min_f);
+  const uint8_t mg = static_cast<uint8_t>(mag_f);
+  const uint8_t mp = static_cast<uint8_t>(mip_f);
+  if (s.addr_u == au && s.addr_v == av && s.min_f == mn && s.mag_f == mg && s.mip_f == mp) {
+    return;
+  }
+  s.addr_u = au;
+  s.addr_v = av;
+  s.min_f = mn;
+  s.mag_f = mg;
+  s.mip_f = mp;
+  apply_stage_sampler_to_bound_tex(stage);
+}
+
+void d3d8_set_tss_combiner(bool s0_alpha_use_tex, uint32_t s1_color_op,
+                           bool s1_arg1_comp, uint32_t s1_alpha_op) {
+  const float n0 = s0_alpha_use_tex ? 1.0f : 0.0f;
+  const float n1 = static_cast<float>(s1_color_op);
+  const float n2 = s1_arg1_comp ? 1.0f : 0.0f;
+  const float n3 = static_cast<float>(s1_alpha_op);
+  if (g_tss_mode[0] != n0 || g_tss_mode[1] != n1 ||
+      g_tss_mode[2] != n2 || g_tss_mode[3] != n3) {
+    g_tss_mode[0] = n0;
+    g_tss_mode[1] = n1;
+    g_tss_mode[2] = n2;
+    g_tss_mode[3] = n3;
+    g_progs[PROG_STD_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+    g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
   }
 }
 
@@ -790,34 +911,68 @@ void d3d8_set_render_state(uint32_t state, uint32_t value) {
       }
       break;
     }
-    case CL_RS_COLORVERTEX: {
-      const float fv = value ? 1.0f : 0.0f;
-      if (g_emissive_flags[1] != fv) {
-        g_emissive_flags[1] = fv;
-        mark_uniform_dirty(UDIRTY_EMISSIVE);
+    case CL_RS_ZBIAS: {
+      // 0x004864a6 / 0x004de020 / 0x004de977 pass 4 (decal/shadow bias); 0x0048655c / 0x004de166 / 0x00540d49 pass 0.
+      const uint32_t zb = (value <= 16U) ? value : 16U;
+      const int want_en = (zb > 0U) ? 1 : 0;
+      if (g_rs_poly_offset != want_en || g_rs_zbias != zb) {
+        g_rs_poly_offset = want_en;
+        g_rs_zbias = zb;
+        if (want_en) {
+          glEnable(GL_POLYGON_OFFSET_FILL);
+          glPolygonOffset(-1.0f, -4.0f * static_cast<float>(zb));
+        } else {
+          glDisable(GL_POLYGON_OFFSET_FILL);
+        }
       }
       break;
     }
+    case CL_RS_COLORVERTEX: {
+      // Material source routing is handled via d3d8_set_material_sources().
+      break;
+    }
+    case CL_RS_FILLMODE:
+    case CL_RS_SHADEMODE:
+    case CL_RS_LASTPIXEL:
+    case CL_RS_DITHERENABLE:
+    case CL_RS_SPECULARENABLE:
+    case CL_RS_TEXTUREFACTOR:
+    case CL_RS_NORMALIZENORMALS:
+    case CL_RS_DIFFUSEMATERIALSOURCE:
+    case CL_RS_SPECULARMATERIALSOURCE:
+    case CL_RS_AMBIENTMATERIALSOURCE:
+    case CL_RS_EMISSIVEMATERIALSOURCE:
+    case CL_RS_VERTEXBLEND:
+      break;
     default:
       break;
   }
 }
 
 void d3d8_set_texture(uint32_t stage, const CLTexture* tex) {
-  if (stage != 0) return;
+  if (stage >= 2U) return;
   const bool has = (tex && tex->valid && tex->gl_id != 0U);
-  const GLuint target = has ? tex->gl_id : (g_internal_white_tex.valid ? g_internal_white_tex.gl_id : 0U);
-  const bool is_opq = has ? tex->is_opaque : true;
-  if (g_has_tex0 != has) {
-    g_has_tex0 = has;
-    sync_c09_scale();
-  }
-  g_bound_tex0_opaque = is_opq;
-  if (g_bound_tex0 != target) {
-    g_bound_tex0 = target;
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, target);
-    ++g_perf_tex_binds;
+  if (stage == 0U) {
+    const bool is_opq = has ? tex->is_opaque : true;
+    if (g_has_tex0 != has) {
+      g_has_tex0 = has;
+      sync_c09_scale();
+    }
+    g_bound_tex0_opaque = is_opq;
+    if (g_tex_bind.bind_stage(0U, tex, &g_internal_white_tex, VitaGLTexOps{})) {
+      ++g_perf_tex_binds;
+    }
+    apply_stage_sampler_to_bound_tex(0U);
+  } else {
+    if (g_has_tex1 != has) {
+      g_has_tex1 = has;
+      g_progs[PROG_STD_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+      g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+    }
+    if (g_tex_bind.bind_stage(1U, tex, &g_internal_white_tex, VitaGLTexOps{})) {
+      ++g_perf_tex_binds;
+    }
+    apply_stage_sampler_to_bound_tex(1U);
   }
 }
 
@@ -853,9 +1008,7 @@ CLTexture d3d8_create_texture_rgba(uint32_t width, uint32_t height, const uint8_
   glGenTextures(1, &id);
   if (id == 0) return tex;
 
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, id);
-  g_bound_tex0 = id;
+  g_tex_bind.on_create_unit0(static_cast<uint32_t>(id), VitaGLTexOps{});
   g_bound_tex0_opaque = all_opaque;
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -905,19 +1058,46 @@ CLTexture d3d8_create_texture_rgba(uint32_t width, uint32_t height, const uint8_
   tex.valid = true;
   tex.is_opaque = all_opaque;
   tex.fmt_bpp = fmt_bpp;
+  tex.wrap_u = 1U; // GL_REPEAT
+  tex.wrap_v = 1U; // GL_REPEAT
+  tex.min_f = 2U;  // GL_LINEAR
+  tex.mag_f = 2U;  // GL_LINEAR
   return tex;
+}
+
+void d3d8_update_texture_rgba(CLTexture* tex, const uint8_t* rgba) {
+  if (!tex || !tex->valid || tex->gl_id == 0U || !rgba) return;
+  if (g_tex_bind.bind_stage(0U, tex, &g_internal_white_tex, VitaGLTexOps{})) {
+    ++g_perf_tex_binds;
+  }
+  if (!g_has_tex0) {
+    g_has_tex0 = true;
+    sync_c09_scale();
+  }
+  g_bound_tex0_opaque = tex->is_opaque;
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
+                  static_cast<GLsizei>(tex->width),
+                  static_cast<GLsizei>(tex->height),
+                  GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 }
 
 void d3d8_destroy_texture(CLTexture* tex) {
   if (tex && tex->valid && tex->gl_id != 0) {
     GLuint id = tex->gl_id;
-    if (g_bound_tex0 == id) {
-      g_bound_tex0 = 0xffffffffU;
+    bool cleared_s0 = false;
+    bool cleared_s1 = false;
+    g_tex_bind.on_destroy(tex, &g_internal_white_tex, VitaGLTexOps{}, cleared_s0, cleared_s1);
+    if (cleared_s0) {
       g_bound_tex0_opaque = true;
       if (g_has_tex0) {
         g_has_tex0 = false;
         sync_c09_scale();
       }
+    }
+    if (cleared_s1 && g_has_tex1) {
+      g_has_tex1 = false;
+      g_progs[PROG_STD_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
+      g_progs[PROG_SKIN_ALPHA_GEN].dirty_mask |= UDIRTY_TSS;
     }
     glDeleteTextures(1, &id);
     tex->gl_id = 0;
@@ -934,8 +1114,12 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
   // ChaosLegion.exe sets D3DRS_ALPHATESTENABLE=1, ALPHAFUNC=GREATER(5), ALPHAREF=0 on ALL 3D submeshes,
   // even completely opaque stone walls/floors/characters. Bypassing discard when tex & alpha are opaque
   // re-enables PowerVR SGX543MP4+ TBDR Hardware HSR / Early-Z across 85%+ of the scene!
-  int fs_kind = 0; // 0 = opaque (HSR), 1 = fast GREATER cutout, 2 = general 7-op compare
-  if (g_alpha_test[0] > 0.5f && g_alpha_test[1] < 7.5f) {
+  const bool need_tss_gen = (g_tss_mode[1] > 0.5f && g_has_tex1) ||
+                            (g_tss_mode[0] < 0.5f && !g_bound_tex0_opaque);
+  int fs_kind = 0; // 0 = opaque (HSR), 1 = fast GREATER cutout, 2 = general 7-op compare / multi-stage TSS
+  if (need_tss_gen) {
+    fs_kind = 2;
+  } else if (g_alpha_test[0] > 0.5f && g_alpha_test[1] < 7.5f) {
     const bool is_greater = (g_alpha_test[1] > 4.5f && g_alpha_test[1] < 5.5f);
     if (is_greater && g_alpha_test[2] <= 0.0f && g_bound_tex0_opaque &&
         (!use_vertex_color || verts_opaque) && g_vs_const[4][3] > 0.02f) {
@@ -962,12 +1146,21 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
         glUniform1i(p.loc_tex0, 0);
         ++g_perf_uniform_uploads;
       }
+      if (p.loc_tex1 >= 0) {
+        glUniform1i(p.loc_tex1, 1);
+        ++g_perf_uniform_uploads;
+      }
       p.tex0_bound = true;
     }
   }
 
-  const float uvc = use_vertex_color ? 1.0f : 0.0f;
-  if (p.s_vtx_flags[0] != uvc) {
+  const float vf_want[4] = {
+    use_vertex_color ? 1.0f : 0.0f,
+    (use_vertex_color && g_mat_use_vtx_diff) ? 1.0f : 0.0f,
+    (use_vertex_color && g_mat_use_vtx_amb) ? 1.0f : 0.0f,
+    (use_vertex_color && g_mat_use_vtx_emis) ? 1.0f : 0.0f
+  };
+  if (memcmp(p.s_vtx_flags, vf_want, 16U) != 0) {
     p.dirty_mask |= UDIRTY_USE_VCOL;
   }
 
@@ -1034,11 +1227,8 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
       }
     }
     if ((d & UDIRTY_USE_VCOL) && p.loc_vtx_flags >= 0) {
-      if (p.s_vtx_flags[0] != uvc) {
-        p.s_vtx_flags[0] = uvc;
-        p.s_vtx_flags[1] = 1.0f - uvc;
-        p.s_vtx_flags[2] = uvc;
-        p.s_vtx_flags[3] = 1.0f;
+      if (memcmp(p.s_vtx_flags, vf_want, 16U) != 0) {
+        memcpy(p.s_vtx_flags, vf_want, 16U);
         glUniform4fv(p.loc_vtx_flags, 1, p.s_vtx_flags);
         ++g_perf_uniform_uploads;
       }
@@ -1059,6 +1249,19 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
       if (memcmp(p.s_alpha_test, at_upload, 16U) != 0) {
         memcpy(p.s_alpha_test, at_upload, 16U);
         glUniform4fv(p.loc_alpha_test, 1, p.s_alpha_test);
+        ++g_perf_uniform_uploads;
+      }
+    }
+    if ((d & UDIRTY_TSS) && p.loc_tss_mode >= 0) {
+      const float tss_upload[4] = {
+        g_tss_mode[0],
+        g_has_tex1 ? g_tss_mode[1] : 0.0f,
+        g_tss_mode[2],
+        g_has_tex1 ? g_tss_mode[3] : 0.0f
+      };
+      if (memcmp(p.s_tss_mode, tss_upload, 16U) != 0) {
+        memcpy(p.s_tss_mode, tss_upload, 16U);
+        glUniform4fv(p.loc_tss_mode, 1, p.s_tss_mode);
         ++g_perf_uniform_uploads;
       }
     }
@@ -1084,7 +1287,7 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
 
   const uint32_t want_mask = p.attrib_mask;
   if (g_enabled_attrib_mask != want_mask) {
-    for (uint32_t a = 0U; a < 6U; ++a) {
+    for (uint32_t a = 0U; a < 7U; ++a) {
       const uint32_t bit = 1U << a;
       if ((want_mask & bit) != (g_enabled_attrib_mask & bit)) {
         if (want_mask & bit) glEnableVertexAttribArray(a);
@@ -1106,14 +1309,16 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
       glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[1]), 3, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLSkinnedVertex, nx));
       glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[2]), 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, base_ptr + offsetof(CLSkinnedVertex, diffuse_abgr));
       glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[3]), 2, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLSkinnedVertex, u));
-      glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[4]), 4, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLSkinnedVertex, w0));
-      glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[5]), 4, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLSkinnedVertex, bi0));
+      glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[4]), 2, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLSkinnedVertex, u1));
+      glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[5]), 4, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLSkinnedVertex, w0));
+      glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[6]), 4, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLSkinnedVertex, bi0));
     } else {
       const GLsizei stride = static_cast<GLsizei>(sizeof(CLVertex));
       glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[0]), 3, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLVertex, x));
       glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[1]), 3, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLVertex, nx));
       glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[2]), 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, base_ptr + offsetof(CLVertex, diffuse_abgr));
       glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[3]), 2, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLVertex, u));
+      glVertexAttribPointer(static_cast<GLuint>(p.attr_loc[4]), 2, GL_FLOAT, GL_FALSE, stride, base_ptr + offsetof(CLVertex, u1));
     }
   }
 }
@@ -1318,6 +1523,33 @@ bool d3d8_readback_rgba(uint8_t* dst_rgba, int width, int height) {
   glFinish();
   glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, dst_rgba);
   return true;
+}
+
+void renderer_log_memory_stats(const char* tag) {
+  SceKernelFreeMemorySizeInfo fmem{};
+  fmem.size = sizeof(fmem);
+  sceKernelGetFreeMemorySize(&fmem);
+  const struct mallinfo mi = mallinfo();
+  sceClibPrintf("[CL-MEM:%s] vgl(vram=%u/%u ram=%u/%u phy=%u/%u) "
+                "free(user=%d cdram=%d phycont=%d) heap(arena=%d used=%d free=%d) tex(565=%u 5551=%u 8888=%u)\n",
+                tag ? tag : "?",
+                static_cast<unsigned>(vglMemFree(VGL_MEM_VRAM)),
+                static_cast<unsigned>(vglMemTotal(VGL_MEM_VRAM)),
+                static_cast<unsigned>(vglMemFree(VGL_MEM_RAM)),
+                static_cast<unsigned>(vglMemTotal(VGL_MEM_RAM)),
+                static_cast<unsigned>(vglMemFree(VGL_MEM_PHYCONT)),
+                static_cast<unsigned>(vglMemTotal(VGL_MEM_PHYCONT)),
+                fmem.size_user, fmem.size_cdram, fmem.size_phycont,
+                mi.arena, mi.uordblks, mi.fordblks,
+                g_tex_cnt_565, g_tex_cnt_5551, g_tex_cnt_8888);
+}
+
+void renderer_trim_scratch(void) {
+  if (g_tex16_scratch) {
+    free(g_tex16_scratch);
+    g_tex16_scratch = nullptr;
+    g_tex16_scratch_cap = 0U;
+  }
 }
 
 } // namespace cl_vita

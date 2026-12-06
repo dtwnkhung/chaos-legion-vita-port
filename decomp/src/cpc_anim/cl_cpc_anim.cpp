@@ -1,3 +1,5 @@
+#include "cl_cpc_reloc.h"
+#include "cl_port_guard.h"
 #include "cl_types.h"
 #include "cl_globals.h"
 #include "cl_platform.h"
@@ -53,6 +55,29 @@ extern "C" void CL_CDECL CL_Scene_DrawPrimGroup(
     int32_t n_blends, float alpha, uint32_t vis_flags,
     uint32_t cull_mode, uint32_t shadow_pass);
 
+// Port pointer representation adapter; shared by CPC and gameplay consumers.
+// helper: relocate CPC relative offset or 64-bit tagged ptr32
+void* CL_Cpc_RelocPtr(const uint8_t* cpc_base, uint32_t val32) {
+  if (val32 == 0U) return nullptr;
+  if ((val32 & 0x80000000U) != 0U) {
+    return cl_ptr32_decode<void>(val32);
+  }
+  if (!cpc_base) {
+#if INTPTR_MAX == INT32_MAX
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(val32));
+#else
+    return nullptr;
+#endif
+  }
+#if INTPTR_MAX == INT32_MAX
+  // On 32-bit native/Wine, relocated pointers in cpc_buf are already valid absolute addresses.
+  if (val32 >= 0x00100000U) {
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(val32));
+  }
+#endif
+  return const_cast<uint8_t*>(cpc_base + val32);
+}
+
 namespace {
 
 // helper: unaligned uint32 read
@@ -94,28 +119,6 @@ inline void wr_u16(void* p, size_t off, uint16_t v) {
 // helper: unaligned float write
 inline void wr_f32(void* p, size_t off, float v) {
   memcpy(static_cast<uint8_t*>(p) + off, &v, 4U);
-}
-
-// helper: relocate CPC relative offset or 64-bit tagged ptr32
-inline void* cpc_reloc_ptr(const uint8_t* cpc_base, uint32_t val32) {
-  if (val32 == 0U) return nullptr;
-  if ((val32 & 0x80000000U) != 0U) {
-    return cl_ptr32_decode<void>(val32);
-  }
-  if (!cpc_base) {
-#if INTPTR_MAX == INT32_MAX
-    return reinterpret_cast<void*>(static_cast<uintptr_t>(val32));
-#else
-    return nullptr;
-#endif
-  }
-#if INTPTR_MAX == INT32_MAX
-  // On 32-bit native/Wine, relocated pointers in cpc_buf are already valid absolute addresses.
-  if (val32 >= 0x00100000U) {
-    return reinterpret_cast<void*>(static_cast<uintptr_t>(val32));
-  }
-#endif
-  return const_cast<uint8_t*>(cpc_base + val32);
 }
 
 // helper: D3D8 device global accessor
@@ -703,8 +706,9 @@ extern "C" void CL_CDECL CL_BoneNode_ComputeRenderMatFull(
 // 0x004fc120 FUN_004fc120 (CL_BoneTree_UpdateRenderFast)
 // @verified: emu_ab
 // @vita: yes
-extern "C" void CL_CDECL CL_BoneTree_UpdateRenderFast(
-    void* root_bone_node, const void* parent_p10, const void* light_rig) {
+static void CL_BoneTree_UpdateRenderFast_Impl(
+    void* root_bone_node, const void* parent_p10, const void* light_rig, int depth) {
+  if (depth >= 64) return;
   uint8_t* bn = static_cast<uint8_t*>(root_bone_node);
   const void* par = parent_p10;
   while (bn != nullptr) { // 0x4fc153: test %esi,%esi; je 0x4fc15b
@@ -712,18 +716,24 @@ extern "C" void CL_CDECL CL_BoneTree_UpdateRenderFast(
     CL_BoneNode_ComputeRenderMatFast(bn_p10, par, light_rig);
     void* sibling = dec_ptr_field(bn, 8U);
     if (sibling != nullptr) { // 0x4fc141: test %eax,%eax; je 0x4fc150
-      CL_BoneTree_UpdateRenderFast(sibling, par, light_rig);
+      CL_BoneTree_UpdateRenderFast_Impl(sibling, par, light_rig, depth + 1);
     }
     bn = static_cast<uint8_t*>(dec_ptr_field(bn, 4U));
     par = bn_p10;
   }
 }
 
+extern "C" void CL_CDECL CL_BoneTree_UpdateRenderFast(
+    void* root_bone_node, const void* parent_p10, const void* light_rig) {
+  CL_BoneTree_UpdateRenderFast_Impl(root_bone_node, parent_p10, light_rig, 0);
+}
+
 // 0x004fc160 FUN_004fc160 (CL_BoneTree_UpdateRenderFull)
 // @verified: emu_ab
 // @vita: yes
-extern "C" void CL_CDECL CL_BoneTree_UpdateRenderFull(
-    void* root_bone_node, const void* parent_p10, const void* light_rig) {
+static void CL_BoneTree_UpdateRenderFull_Impl(
+    void* root_bone_node, const void* parent_p10, const void* light_rig, int depth) {
+  if (depth >= 64) return;
   uint8_t* bn = static_cast<uint8_t*>(root_bone_node);
   const void* par = parent_p10;
   while (bn != nullptr) { // 0x4fc193: test %esi,%esi; je 0x4fc19b
@@ -731,18 +741,24 @@ extern "C" void CL_CDECL CL_BoneTree_UpdateRenderFull(
     CL_BoneNode_ComputeRenderMatFull(bn_p10, par, light_rig);
     void* sibling = dec_ptr_field(bn, 8U);
     if (sibling != nullptr) { // 0x4fc181: test %eax,%eax; je 0x4fc190
-      CL_BoneTree_UpdateRenderFull(sibling, par, light_rig);
+      CL_BoneTree_UpdateRenderFull_Impl(sibling, par, light_rig, depth + 1);
     }
     bn = static_cast<uint8_t*>(dec_ptr_field(bn, 4U));
     par = bn_p10;
   }
 }
 
+extern "C" void CL_CDECL CL_BoneTree_UpdateRenderFull(
+    void* root_bone_node, const void* parent_p10, const void* light_rig) {
+  CL_BoneTree_UpdateRenderFull_Impl(root_bone_node, parent_p10, light_rig, 0);
+}
+
 // 0x004fc1e0 FUN_004fc1e0 (CL_BoneTree_UpdateRenderSimple)
 // @verified: emu_ab
 // @vita: yes
-extern "C" void CL_CDECL CL_BoneTree_UpdateRenderSimple(
-    void* root_bone_node, const void* parent_p10, const void* light_rig, uint32_t mode_byte) {
+static void CL_BoneTree_UpdateRenderSimple_Impl(
+    void* root_bone_node, const void* parent_p10, const void* light_rig, uint32_t mode_byte, int depth) {
+  if (!root_bone_node || depth >= 64) return;
   uint8_t* bn = static_cast<uint8_t*>(root_bone_node);
   const uint32_t buf_idx = CL_GLOBAL_VAR(uint32_t, g_GpuActiveBufIdx, 0x00ad9d30);
   uint8_t* bn_p10 = bn + 0x10U;
@@ -763,12 +779,17 @@ extern "C" void CL_CDECL CL_BoneTree_UpdateRenderSimple(
   bn[0x1de] = static_cast<uint8_t>(mode_byte);
   void* sibling = dec_ptr_field(bn, 8U);
   if (sibling != nullptr) { // 0x4fc25a: test %eax,%eax; je 0x4fc278
-    CL_BoneTree_UpdateRenderSimple(sibling, parent_p10, light_rig, mode_byte);
+    CL_BoneTree_UpdateRenderSimple_Impl(sibling, parent_p10, light_rig, mode_byte, depth + 1);
   }
   void* child = dec_ptr_field(bn, 4U);
   if (child != nullptr) { // 0x4fc27b: test %esi,%esi; je 0x4fc28b
-    CL_BoneTree_UpdateRenderSimple(child, bn_p10, light_rig, mode_byte);
+    CL_BoneTree_UpdateRenderSimple_Impl(child, bn_p10, light_rig, mode_byte, depth + 1);
   }
+}
+
+extern "C" void CL_CDECL CL_BoneTree_UpdateRenderSimple(
+    void* root_bone_node, const void* parent_p10, const void* light_rig, uint32_t mode_byte) {
+  CL_BoneTree_UpdateRenderSimple_Impl(root_bone_node, parent_p10, light_rig, mode_byte, 0);
 }
 
 // 0x004ec9d0 FUN_004ec9d0 (CL_Actor_FrustumTest)
@@ -1096,7 +1117,8 @@ extern "C" void CL_CDECL CL_BoneNode_ComputeWorldMat(void* bn_p10, const void* p
 // 0x004fc1a0 FUN_004fc1a0 (CL_BoneTree_UpdateWorld)
 // @verified: emu_ab
 // @vita: yes
-extern "C" void CL_CDECL CL_BoneTree_UpdateWorld(void* root_bone_node, const void* parent_p10) {
+static void CL_BoneTree_UpdateWorld_Impl(void* root_bone_node, const void* parent_p10, int depth) {
+  if (depth >= 64) return;
   uint8_t* bn = static_cast<uint8_t*>(root_bone_node);
   const void* par = parent_p10;
   while (bn != nullptr) { // 0x4fc1cc: test %esi,%esi; je 0x4fc1d4
@@ -1104,11 +1126,15 @@ extern "C" void CL_CDECL CL_BoneTree_UpdateWorld(void* root_bone_node, const voi
     CL_BoneNode_ComputeWorldMat(bn_p10, par);
     void* sibling = dec_ptr_field(bn, 8U);
     if (sibling != nullptr) { // 0x4fc1bb: test %eax,%eax; je 0x4fc1c9
-      CL_BoneTree_UpdateWorld(sibling, par);
+      CL_BoneTree_UpdateWorld_Impl(sibling, par, depth + 1);
     }
     bn = static_cast<uint8_t*>(dec_ptr_field(bn, 4U));
     par = bn_p10;
   }
+}
+
+extern "C" void CL_CDECL CL_BoneTree_UpdateWorld(void* root_bone_node, const void* parent_p10) {
+  CL_BoneTree_UpdateWorld_Impl(root_bone_node, parent_p10, 0);
 }
 
 // 0x004fcab0 FUN_004fcab0 (CL_Actor_UpdateBoneMatrices)
@@ -1812,7 +1838,7 @@ extern "C" int32_t CL_CDECL CL_SceneMeshObj_GatherBlendTracks(
   const uint32_t base32 = rd_u32(tmpl, 0x148U);
   const uint8_t* cpc_bytes = scene_model ? cl_ptr32_decode<uint8_t>(rd_u32(scene_model, 0x0cU)) : nullptr;
   // Determine base pointer for morph targets (tmpl+0x148 is relocated relative to cpc_bytes at 0x00555560)
-  uint8_t* targets = static_cast<uint8_t*>(cpc_reloc_ptr(cpc_bytes, base32));
+  uint8_t* targets = static_cast<uint8_t*>(CL_Cpc_RelocPtr(cpc_bytes, base32));
   int32_t n = 0;
   for (int i = 0; i < 3; ++i) {
     const int32_t track_idx = rd_i32(mesh_obj, 0xacU + static_cast<size_t>(i) * 4U);
@@ -1872,7 +1898,7 @@ extern "C" int32_t CL_CDECL CL_SceneMeshObj_BuildBonePalette(
   }
 
   const uint8_t* cpc_bytes = cl_ptr32_decode<uint8_t>(rd_u32(scene_model, 0x0cU));
-  const uint8_t* sm_arr = static_cast<const uint8_t*>(cpc_reloc_ptr(cpc_bytes, rd_u32(tmpl, 0x150U)));
+  const uint8_t* sm_arr = static_cast<const uint8_t*>(CL_Cpc_RelocPtr(cpc_bytes, rd_u32(tmpl, 0x150U)));
   for (int32_t i = 0; i < n_pal && sm_arr; ++i) {
     const uint8_t* sm = sm_arr + static_cast<size_t>(i) * 0xfcU;
     const int32_t b_idx = rd_i32(sm, 0x80U);
@@ -2088,9 +2114,9 @@ extern "C" void CL_CDECL CL_SceneMeshObj_Render(void* mesh_obj) {
     bump_en = rd_u32(parent_tmpl, 0x2cU);
   }
 
-  void* mat_arr = cpc_reloc_ptr(cpc_bytes, rd_u32(cpc_bytes, 0x30U));
-  void* tex_entries = cpc_reloc_ptr(cpc_bytes, rd_u32(cpc_bytes, 0x38U));
-  void* curves_base = cpc_reloc_ptr(cpc_bytes, rd_u32(cpc_bytes, 0x10U));
+  void* mat_arr = CL_Cpc_RelocPtr(cpc_bytes, rd_u32(cpc_bytes, 0x30U));
+  void* tex_entries = CL_Cpc_RelocPtr(cpc_bytes, rd_u32(cpc_bytes, 0x38U));
+  void* curves_base = CL_Cpc_RelocPtr(cpc_bytes, rd_u32(cpc_bytes, 0x10U));
 
   if (rd_i32(scene_model, 0x144U) == 0) {
     const uint32_t n_mats = rd_u32(cpc_bytes, 0x34U);
@@ -2137,7 +2163,7 @@ extern "C" void CL_CDECL CL_SceneMeshObj_Render(void* mesh_obj) {
   if (n_bones > 0 && pal_ptr) {
     void* dev = get_d3d_dev();
     const float* mat_anim = cl_ptr32_decode<float>(rd_u32(scene_model, 0x130U));
-    const void* tex_cache_ptrs = cpc_reloc_ptr(nullptr, rd_u32(parent_tmpl, 0x38U));
+    const void* tex_cache_ptrs = CL_Cpc_RelocPtr(nullptr, rd_u32(parent_tmpl, 0x38U));
     const float alpha = rd_f32(mo, 0x18U);
     const uint32_t vis_flags = rd_u32(scene_model, 0xe0U);
     float bone_tmp[64 * 16];
@@ -2146,7 +2172,7 @@ extern "C" void CL_CDECL CL_SceneMeshObj_Render(void* mesh_obj) {
 
     const int32_t n_split1 = rd_i32(mo, 0xfcU);
     uint8_t* split1 = cl_ptr32_decode<uint8_t>(rd_u32(mo, 0xf8U));
-    uint8_t* sm1_arr = static_cast<uint8_t*>(cpc_reloc_ptr(cpc_bytes, rd_u32(tmpl, 0x150U)));
+    uint8_t* sm1_arr = static_cast<uint8_t*>(CL_Cpc_RelocPtr(cpc_bytes, rd_u32(tmpl, 0x150U)));
     for (int32_t si = 0; si < n_split1 && split1 && sm1_arr; ++si) {
       uint8_t* pg = split1 + static_cast<size_t>(si) * 8U;
       if (rd_i32(pg, 4U) > 0) {
@@ -2164,7 +2190,7 @@ extern "C" void CL_CDECL CL_SceneMeshObj_Render(void* mesh_obj) {
 
     const int32_t n_split2 = rd_i32(mo, 0x104U);
     uint8_t* split2 = cl_ptr32_decode<uint8_t>(rd_u32(mo, 0x100U));
-    uint8_t* sm2_arr = static_cast<uint8_t*>(cpc_reloc_ptr(cpc_bytes, rd_u32(tmpl, 0x158U)));
+    uint8_t* sm2_arr = static_cast<uint8_t*>(CL_Cpc_RelocPtr(cpc_bytes, rd_u32(tmpl, 0x158U)));
     for (int32_t si = 0; si < n_split2 && split2 && sm2_arr; ++si) {
       uint8_t* pg = split2 + static_cast<size_t>(si) * 8U;
       if (rd_i32(pg, 4U) > 0) {
@@ -2246,8 +2272,14 @@ extern "C" uint32_t* CL_CDECL CL_MemTrack_FindFreeSlot(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void* CL_CDECL CL_Mem_AllocZeroTracked(uint32_t size, int32_t bucket) {
-  if (size == 0U || bucket < 0 || bucket >= 4) return nullptr;
+  if (size == 0U) return nullptr; // 0x004ef545..0x004ef54c
+  if (CL_PORT_GUARD(bucket < 0 || bucket >= 4, "tracked allocation bucket outside port storage")) return nullptr;
+  // 0x004ef564/0x004ef56b: original explicitly zeroes every allocated byte.
   void* mem = calloc(1U, size);
+#ifdef CL_HOST_TEST
+  extern void CL_CDECL CL_VfsPool_TrackHostAlloc(void* ptr, uint32_t size, int32_t bucket);
+  CL_VfsPool_TrackHostAlloc(mem, size, bucket);
+#endif
   auto* slot = reinterpret_cast<cl_globals::CLVfsPoolNode*>(CL_MemTrack_FindFreeSlot());
   if (slot) {
     uintptr_t* heads = CL_GLOBAL_PTR(uintptr_t, g_VfsListHeads, 0x00a69520);
@@ -2264,6 +2296,10 @@ extern "C" void* CL_CDECL CL_Mem_AllocZeroTracked(uint32_t size, int32_t bucket)
 extern "C" void CL_CDECL CL_Mem_FreeTracked(void* ptr, int32_t bucket) {
   if (!ptr || bucket < 0 || bucket >= 4) return; // 0x4ef5b5: test %esi,%esi; je 0x4ef628
   const uintptr_t target = reinterpret_cast<uintptr_t>(ptr);
+#ifdef CL_HOST_TEST
+  extern void CL_CDECL CL_VfsPool_TrackHostFree(void* ptr, int32_t bucket);
+  CL_VfsPool_TrackHostFree(ptr, bucket);
+#endif
   free(ptr);
   uintptr_t* heads = CL_GLOBAL_PTR(uintptr_t, g_VfsListHeads, 0x00a69520);
   auto* prev = reinterpret_cast<cl_globals::CLVfsPoolNode*>(heads[bucket]);
@@ -2730,7 +2766,7 @@ extern "C" uint32_t CL_CDECL CL_Cpc_StepMotionTime(
   }
   const uint8_t* ev = cl_ptr32_decode<uint8_t>(ev_base_h);
   const uint8_t* hb_base = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x73cU));
-  {
+  if (ev != nullptr) {
     int guard = 0;
     while (guard++ < 64 && static_cast<int32_t>(rd_u16(ev, 0U)) <= static_cast<int32_t>(iframe)) {
       const uint8_t op = ev[2];
@@ -3075,6 +3111,7 @@ extern "C" void CL_CDECL CL_Cpc_AdvanceMotionBlend(void* actor_obj) {
   for (uint8_t li = 0; li < n_layers; ++li) {
     const size_t loff = static_cast<size_t>(li) * 0x30U;
     const uint8_t* ev = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x6c8U + loff));
+    if (ev == nullptr) continue;
     const int16_t cur_frm = static_cast<int16_t>(rd_u16(act, 0x6a8U + loff));
     int guard = 0;
     while (guard++ < 64 && static_cast<int32_t>(rd_u16(ev, 0U)) == static_cast<int32_t>(cur_frm)) {

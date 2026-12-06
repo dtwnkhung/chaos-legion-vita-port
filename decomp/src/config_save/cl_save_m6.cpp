@@ -9,10 +9,9 @@
 #if !defined(CL_WIN32_HOOK)
 namespace cl_globals {
 // New globals first referenced by functions in this file (not declared elsewhere).
-uint32_t g_McSaveCheckB = 0U;   // 0x0067765a
+uint16_t g_McSaveCheckB = 0U;   // 0x0067765a (16-bit word)
 uint16_t g_McSaveCheckC = 0U;   // 0x0067765e (16-bit store in 0x00429520)
 uint32_t g_VersionStr_00ad99c0[0xd] = {}; // 0x00ad99c0..0x00ad99f3 (filled by 0x004fad30)
-uint32_t g_McMsgFlag_00ad7534 = 0U;       // 0x00ad7534 (read by 0x0042a640)
 }  // namespace cl_globals
 #endif
 
@@ -68,8 +67,9 @@ extern "C" void CL_CDECL CL_FillUnk675464(uint32_t value) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_McSaveCheck_ClearAll(void) {
-  CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656) = 0U;
-  CL_GLOBAL_VAR(uint32_t, g_McSaveCheckB, 0x0067765a) = 0U;
+  CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656) = 0U;
+  CL_GLOBAL_VAR(uint16_t, g_McSlotCursor_00677658, 0x00677658) = 0U;
+  CL_GLOBAL_VAR(uint16_t, g_McSaveCheckB, 0x0067765a) = 0U;
   CL_GLOBAL_VAR(uint16_t, g_McSaveCheckC, 0x0067765e) = 0U;
 }
 
@@ -213,7 +213,9 @@ extern "C" void CL_CDECL CL_McCheck_SetResultMsg(int32_t kind, int32_t mode) {
         return;
       }
       if (kind == 2) {
-        CL_Msg_SetId(0x53b - (CL_GLOBAL_VAR(uint32_t, g_McMsgFlag_00ad7534, 0x00ad7534) != 0U ? 1 : 0));
+        const uint16_t qc_flag = *reinterpret_cast<const uint16_t*>(
+            CL_GLOBAL_PTR(uint8_t, g_SaveSysBuf, 0x00ad7528) + 0x0cU);
+        CL_Msg_SetId(0x53b - (qc_flag != 0U ? 1 : 0));
         return;
       }
     }

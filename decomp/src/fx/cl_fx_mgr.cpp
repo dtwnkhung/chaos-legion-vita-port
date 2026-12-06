@@ -116,6 +116,13 @@ inline float rd_f32(const void* b, size_t off) {
   std::memcpy(&v, static_cast<const uint8_t*>(b) + off, 4U);
   return v;
 }
+// helper: unaligned uint16 write
+inline void wr_u16(void* b, size_t off, uint16_t v) {
+  std::memcpy(static_cast<uint8_t*>(b) + off, &v, 2U);
+}
+inline void wr_u32(void* b, size_t off, uint32_t v) {
+  std::memcpy(static_cast<uint8_t*>(b) + off, &v, 4U);
+}
 // helper: global byte slot lookup in menu/game work block
 inline uint8_t* menu_slot_u8(uint32_t va) {
   return reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_MenuSlotData, 0x00ad2a38)) +
@@ -2828,6 +2835,37 @@ extern "C" void CL_CDECL fx_guard_spark_tick_004995e0(CLFxRawTask* task) {
   }
 }
 
+// 0x004994e0 FUN_004994e0 (CL_Fx_SpawnFlawedGuardSpark004994e0)
+// @verified: emu_ab
+// @vita: yes
+extern "C" void CL_CDECL CL_Fx_SpawnFlawedGuardSpark004994e0(void* actor_obj, uint16_t tier) {
+  CLFxRawTask* t = static_cast<CLFxRawTask*>(CL_FxTask_AllocRaw(-1, 1, 3U));
+  if (!t) return;
+  t->tick_fn = fx_guard_spark_tick_004995e0;
+  t->cleanup_fn = fx_cleanup_free_work2_004938a0;
+  uint8_t* w = static_cast<uint8_t*>(CL_VfsPool_Alloc(0x20U, 2));
+  t->work = w;
+  if (!w) {
+    CL_FxTask_FreeRaw(t);
+    return;
+  }
+  const uint8_t* act = static_cast<const uint8_t*>(actor_obj);
+  std::memcpy(w + 0x02U, &tier, 2U);
+  float yaw = 0.0f;
+  std::memcpy(&yaw, act + 0x744U, 4U);
+  std::memcpy(w + 0x0cU, &yaw, 4U);
+  std::memcpy(w + 0x10U, act + 0x750U, 16U);
+  float wy = 0.0f;
+  std::memcpy(&wy, w + 0x14U, 4U);
+  wy -= 12.0f;
+  std::memcpy(w + 0x14U, &wy, 4U);
+  float ofs[4] = { std::sin(yaw) * 10.0f, 0.0f, std::cos(yaw) * 10.0f, 0.0f };
+  CL_Vec4_Sub(reinterpret_cast<float*>(w + 0x10U), reinterpret_cast<const float*>(w + 0x10U), ofs);
+  const uint32_t one_f = 0x3f800000U;
+  std::memcpy(w + 0x1cU, &one_f, 4U);
+  CL_Sound_PlayActorCatSe(0x15U, 0, reinterpret_cast<const float*>(act + 0x750U), actor_obj);
+}
+
 // 0x00499c10 FUN_00499c10 (CL_Fx_SpawnGuardSpark)
 // @verified: emu_ab
 // @vita: yes
@@ -3843,16 +3881,24 @@ static const FxHitAuraDesc kAuraDescs_005d5ce8[8] = {
 static const FxHitAuraDesc kAuraDescDisabled_0095c130 = {
   { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, 0, 0, 0, 0, 0
 };
-// Mirrors (&PTR_DAT_005d5e64)[slot] for slot 0..127: 0=null, 1..8=kAuraDescs_005d5ce8[v-1], 9=disabled(0x95c130)
-static const uint8_t kAuraSlotMap_005d5e64[128] = {
-  1,1,0,0,0,0,0,6, 9,0,9,0,0,0,0,9,
-  5,5,9,9,6,7,0,9, 6,6,0,9,7,0,9,0,
-  0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
-  0,0,0,0,5,0,0,0, 0,5,0,0,0,0,0,5,
-  0,0,0,0,5,0,4,4, 4,4,0,0,0,0,0,0,
-  4,4,4,0,0,0,0,0, 0,5,0,0,0,5,5,5,
-  0,0,0,0,0,0,0,0, 0,0,0,0,5,5,5,5,
-  0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+// 0x005d5e64: exact128 original descriptor pointer tokens; rebound below for native host/Vita addresses.
+static const uint32_t kAuraSlotMap_005d5e64[128] = {
+  0x005d5ce8U, 0x005d5ce8U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d5dd8U,
+  0x0095c130U, 0x00000000U, 0x0095c130U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x0095c130U,
+  0x005d5da8U, 0x005d5da8U, 0x0095c130U, 0x0095c130U, 0x005d5dd8U, 0x005d5e08U, 0x00000000U, 0x0095c130U,
+  0x005d5dd8U, 0x005d5dd8U, 0x00000000U, 0x0095c130U, 0x005d5e08U, 0x00000000U, 0x0095c130U, 0x00000000U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d5da8U, 0x00000000U, 0x00000000U, 0x00000000U,
+  0x00000000U, 0x005d5da8U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d5da8U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d5da8U, 0x00000000U, 0x005d5d78U, 0x005d5d78U,
+  0x005d5d78U, 0x005d5d78U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+  0x005d5d78U, 0x005d5d78U, 0x005d5d78U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+  0x00000000U, 0x005d5da8U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d5da8U, 0x005d5da8U, 0x005d5da8U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x005d5da8U, 0x005d5da8U, 0x005d5da8U, 0x005d5da8U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+  0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
 };
 
 struct FxHitAuraWork {
@@ -4078,10 +4124,11 @@ extern "C" int32_t CL_CDECL fx_spawn_hit_aura_004b8b20(
   const uint16_t slot = rd_u16(act, 0x1ceU);
   const FxHitAuraDesc* desc = nullptr;
   if (slot < 128U) {
-    const uint8_t idx = kAuraSlotMap_005d5e64[slot];
-    if (idx >= 1U && idx <= 8U) {
-      desc = &kAuraDescs_005d5ce8[idx - 1U];
-    } else if (idx == 9U) {
+    // 0x004b8b31: original selects descriptor by slot from the pointer table.
+    const uint32_t desc_va = kAuraSlotMap_005d5e64[slot];
+    if (desc_va >= 0x005d5ce8U && desc_va <= 0x005d5e38U) {
+      desc = &kAuraDescs_005d5ce8[(desc_va - 0x005d5ce8U) / 0x30U];
+    } else if (desc_va == 0x0095c130U) {
       desc = &kAuraDescDisabled_0095c130;
     }
   }
@@ -5660,13 +5707,146 @@ extern "C" uint32_t CL_CDECL CL_Fx_GetDrawCount(void) {
   return g_FxDrawCount;
 }
 
+// 0x0048e1c0 FUN_0048e1c0 (AssistCrest init helper for 0x0048dc70)
+// Disassembly: 0x0048e1c0..0x0048e2c0
+static int32_t cl_fx_assist_crest_init_0048e1c0(CLFxRawTask* task) {
+  uint8_t* w = static_cast<uint8_t*>(task->work.get());
+  if (!w) return -1;
+  wr_u16(w, 0x20U, 0U);
+  uint8_t* act = static_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(w, 0U)));
+  wr_u32(w, 0x04U, cl_ptr32_encode(act));
+  if (!act) return -1; // 0x48e1e6: je 0x48e2b7
+  const uint32_t grp = static_cast<uint32_t>(act[0x20U]);
+  const float kYOff[4] = { 10.0f, 7.0f, 10.0f, 10.0f };
+  // 0x48e21e: [4*(grp + 8*(grp + 4*(grp + 4*(grp + 8*grp)))) + 0xad2e88] = [grp * 0x4e4 + 0xad2e88]
+  wr_u32(w, 0x08U, rd_u32(menu_slot_u8(0x00ad2e88U + grp * 0x4e4U), 0U));
+  const uint8_t* bone = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2f8U));
+  if (bone) {
+    std::memcpy(w + 0x30U, bone + 0xf0U, 16U);
+  }
+  const int16_t mode = static_cast<int16_t>(rd_u16(w, 0x24U));
+  const float one = 1.0f;
+  std::memcpy(w + 0x3cU, &one, 4U);
+  const float yval = rd_f32(act, 0x754U) - kYOff[mode & 3];
+  std::memcpy(w + 0x34U, &yval, 4U);
+  wr_u32(w, 0x10U, 0U);
+  wr_u32(w, 0x14U, 0U);
+  wr_u32(w, 0x18U, 0U);
+  wr_u16(w, 0x22U, 0U);
+  w[0x1dU] = static_cast<uint8_t>(w[0x1eU] - 1U);
+  std::memcpy(w + 0x28U, &one, 4U);
+  const float k001 = 0.01f; // 0x3c23d70a
+  std::memcpy(w + 0x2cU, &k001, 4U);
+  std::memcpy(w + 0x40U, &one, 4U);
+  std::memcpy(w + 0x44U, &one, 4U);
+  std::memcpy(w + 0x48U, &one, 4U);
+  std::memcpy(w + 0x4cU, &one, 4U);
+  wr_u16(w, 0x26U, 0x80U);
+  if (mode == 3) {
+    wr_u16(w, 0x20U, 0x0cU); // 0x48e2a1
+  }
+  wr_u32(w, 0x0cU, 0U);
+  task->state = 1U; // 0x48e2ab
+  return 0;
+}
+
+// 0x0048dcc0 FUN_0048dcc0 (AssistCrest step helper for 0x0048dc70)
+// Disassembly: 0x0048dcc0..0x0048df36
+static void cl_fx_assist_crest_step_0048dcc0(CLFxRawTask* task) {
+  uint8_t* w = static_cast<uint8_t*>(task->work.get());
+  if (!w) {
+    task->state = 2U;
+    return;
+  }
+  if (CL_GLOBAL_VAR(uint32_t, g_GameUpdatePhase, 0x00acad58) != 0U) return; // 0x48dcd7
+  if (menu_slot_u8(0x00ad63ecU)[0] != 0U) return; // 0x48dcdf
+  uint8_t* act = static_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(w, 0U)));
+  wr_u32(w, 0x04U, cl_ptr32_encode(act));
+  if (act != nullptr) {
+    const uint8_t* bone = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2f8U));
+    if (bone) {
+      std::memcpy(w + 0x30U, bone + 0xf0U, 16U);
+    }
+    const int16_t mode = static_cast<int16_t>(rd_u16(w, 0x24U));
+    const float kYOff[4] = { 10.0f, 7.0f, 10.0f, 10.0f };
+    const float one = 1.0f;
+    std::memcpy(w + 0x3cU, &one, 4U);
+    const float yval = rd_f32(act, 0x754U) - kYOff[mode & 3];
+    std::memcpy(w + 0x34U, &yval, 4U);
+    if (mode == 2 || mode == 3) {
+      wr_u32(w, 0U, 0U); // 0x48dd6b
+    }
+  }
+  int16_t timer = static_cast<int16_t>(rd_u16(w, 0x20U));
+  if (timer != 0) { // 0x48dd71
+    --timer;
+    wr_u16(w, 0x20U, static_cast<uint16_t>(timer));
+    if (timer <= 0) { // 0x48dd7e: jg 0x48dd8b
+      task->state = 2U; // 0x48dd80
+      return;
+    }
+  } else {
+    float vel = rd_f32(w, 0x18U) + 0.00174532935f; // 0x5918a8
+    if (vel > 0.052359879f) vel = 0.052359879f;   // 0x591520
+    std::memcpy(w + 0x18U, &vel, 4U);
+    float ang = rd_f32(w, 0x0cU) + vel;
+    std::memcpy(w + 0x0cU, &ang, 4U);
+    if (ang >= 0.52359879f) { // 0x594484
+      float a10 = rd_f32(w, 0x10U) + 0.52359879f;
+      CL_WrapAnglePi(&a10);
+      std::memcpy(w + 0x10U, &a10, 4U);
+      const float neg_v = -0.00872664619f; // 0xbc0efa35
+      std::memcpy(w + 0x18U, &neg_v, 4U);
+      if (w[0x1dU] == 0U) {
+        float a14 = rd_f32(w, 0x14U) + 0.52359879f;
+        CL_WrapAnglePi(&a14);
+        std::memcpy(w + 0x14U, &a14, 4U);
+      }
+      wr_u32(w, 0x0cU, 0U);
+      if (w[0x1cU] != 0U) {
+        w[0x1cU] = static_cast<uint8_t>(w[0x1cU] - 1U);
+        w[0x1dU] = (w[0x1dU] != 0U) ? static_cast<uint8_t>(w[0x1dU] - 1U)
+                                    : static_cast<uint8_t>(w[0x1eU] - 1U);
+      } else {
+        wr_u16(w, 0x20U, 0x0cU); // 0x48de66
+        wr_u32(w, 0U, 0U);
+      }
+    }
+    wr_u16(w, 0x22U, static_cast<uint16_t>(rd_u16(w, 0x22U) + 1U));
+  }
+}
+
+// 0x0048dc70 FUN_0048dc70 (AssistCrest task tick)
+// Disassembly: 0x0048dc70..0x0048dcae
+static void CL_CDECL tick_assist_crest_0048dc70(CLFxRawTask* task) {
+  switch (task->state) {
+    case 0U:
+      if (cl_fx_assist_crest_init_0048e1c0(task) == 0) {
+        cl_fx_assist_crest_step_0048dcc0(task);
+      }
+      break;
+    case 1U:
+      cl_fx_assist_crest_step_0048dcc0(task);
+      break;
+    case 2U:
+      task->state = 3U; // 0x48dc9e
+      break;
+    case 3U:
+      CL_FxTask_FreeRaw(task); // 0x48dca5
+      break;
+    default:
+      break;
+  }
+}
+
 // 0x0048dbb0 FUN_0048dbb0 (CL_Fx_SpawnAssistCrest)
 // @verified: emu_ab
 // @vita: yes
 extern "C" void* CL_CDECL CL_Fx_SpawnAssistCrest(uint32_t* actor_ptr, uint32_t mode) {
   CLFxRawTask* t = static_cast<CLFxRawTask*>(CL_FxTask_AllocRaw(-1, 0, 0x23U));
   if (!t) return nullptr; // 0x48dbc2: test %edi,%edi; je 0x48dbf4
-  t->cleanup_fn = fx_cleanup_free_work2_004938a0;
+  t->tick_fn = tick_assist_crest_0048dc70;       // 0x48dbca: mov dword ptr [edi], 0x48dc70
+  t->cleanup_fn = fx_cleanup_free_work2_004938a0; // 0x48dbd0: mov dword ptr [edi+4], 0x4938a0
   uint8_t* w = static_cast<uint8_t*>(CL_VfsPool_Alloc(0x50U, 2));
   t->work = w;
   if (!w) { // 0x48dbe1: test %esi,%esi; jne 0x48dbf9
@@ -5711,6 +5891,32 @@ extern "C" void* CL_CDECL CL_Fx_SpawnAssistCrest(uint32_t* actor_ptr, uint32_t m
   return t;
 }
 
+extern "C" void CL_CDECL CL_Unk004b6990(void* obj);
+extern "C" void CL_CDECL CL_FxTask_StepRefractBeam(void* task_ptr);
+
+// 0x004b6940 FUN_004b6940 (SlashShockwave task tick)
+// Disassembly: 0x004b6940..0x004b697e
+static void CL_CDECL tick_slash_shockwave_004b6940(CLFxRawTask* task) {
+  switch (task->state) {
+    case 0U:
+      if (CL_GLOBAL_VAR(uint32_t, g_GameUpdatePhase, 0x00acad58) == 2U) { // 0x4b6955
+        CL_Unk004b6990(task); // 0x4b695f
+      }
+      break;
+    case 1U:
+      CL_FxTask_StepRefractBeam(task); // 0x4b6969
+      break;
+    case 2U:
+      task->state = 3U; // 0x4b6972
+      break;
+    case 3U:
+      CL_FxTask_FreeRaw(task); // 0x4b6978
+      break;
+    default:
+      break;
+  }
+}
+
 // 0x004b68d0 FUN_004b68d0 (CL_Fx_SpawnSlashShockwave)
 // @verified: emu_ab
 // @vita: yes
@@ -5723,7 +5929,8 @@ extern "C" uint32_t CL_CDECL CL_Fx_SpawnSlashShockwave(uint32_t* actor_ptr, uint
     CL_FxTask_FreeRaw(t);
     return 0U;
   }
-  t->cleanup_fn = fx_cleanup_free_work2_004938a0;
+  t->tick_fn = tick_slash_shockwave_004b6940;    // 0x4b690e: mov dword ptr [esi], 0x4b6940
+  t->cleanup_fn = fx_cleanup_free_work2_004938a0; // 0x4b6914: mov dword ptr [esi+4], 0x4938a0
   std::memcpy(&t->actor_id, actor_ptr, 4U);
   std::memcpy(w + 0x24U, &dur, 4U);
   return 1U;
@@ -6079,7 +6286,7 @@ extern "C" void* CL_CDECL CL_Fx_SpawnE047Portal(const float* pos4, void* owner_a
     uint32_t* work = reinterpret_cast<uint32_t*>(CL_VfsPool_Alloc(0x4c8U, 2));
     task->work = work;
     if (work != nullptr) { // 0x496ae4: cmp %edi,%eax; jne 0x496afc
-      *reinterpret_cast<uint16_t*>(work + 0x127) = 0xffffU;
+      wr_u16(work, 0x49cU, 0xffffU);  // 0x00496b01: mov word ptr [eax + 0x49c], 0xffff
       work[0x131] = 0U;
       task->pos[0] = pos4[0];
       task->pos[1] = pos4[1];

@@ -158,6 +158,18 @@ uint32_t CL_CDECL CL_Squad_AutoSelectTarget(uint8_t* unit);
 void     CL_CDECL CL_Squad_SyncMotionClipMode(uint8_t* act);
 void     CL_CDECL CL_NoOp_00405ba0(void);
 void     CL_CDECL CL_Enemy_State1_TurnWalkInit(void* actor);
+void     CL_CDECL CL_Player_TickSummonCast0044ff10(void* actor);                       // 0x0044ff10
+void     CL_CDECL CL_Player_TickForceBurstCast00450000(void* actor);                   // 0x00450000
+void     CL_CDECL CL_Player_StateAssistCastFlawedTick(void* actor, uint32_t p0_work);  // 0x004501d0
+uint32_t CL_CDECL CL_Unk0044fe90(void* actor, uint32_t param_2, int32_t force);        // 0x0044fe90
+uint32_t CL_CDECL CL_Fx_SpawnSlashShockwave(uint32_t* actor_ptr, uint32_t dur);        // 0x004b68d0
+void     CL_CDECL CL_Proj_SpawnSpear004aa2d0(void* actor);                             // 0x004aa2d0
+uint32_t CL_CDECL CL_Unk00450920(const void* actor);                                   // 0x00450920
+void     CL_CDECL CL_Boss_SteerSubPartYaw(void* actor, const void* p0_work);           // 0x00450970
+void     CL_CDECL CL_Player_ApplyVelThunk(void* actor_obj);                            // 0x0047eab0
+uint32_t CL_CDECL CL_Player_CheckFootGround(void* actor_obj);                          // 0x0047f210
+uint32_t CL_CDECL CL_Cpc_SetMotionAndEval(void* actor_obj, uint32_t motion_id);        // 0x004efb30
+void     CL_CDECL CL_Cpc_EnableLayer(void* skel_block, uint32_t layer);                // 0x004f0c20
 void     CL_CDECL CL_Enemy_State1_TurnTick(void* actor);
 void     CL_CDECL CL_Enemy_State4_JumpInit(void* actor);
 void     CL_CDECL CL_Enemy_State4_JumpTick(void* actor);
@@ -203,6 +215,33 @@ uint32_t CL_CDECL CL_Player_CheckJumpButton(void* actor_obj);
 uint32_t CL_CDECL CL_Player_CheckMoveTransition(void* actor_obj);
 void     CL_CDECL CL_Player_SwitchLegionSlotAndSummon(void* actor_obj, uint32_t mode);
 void     CL_CDECL CL_Squad_SetFormationBounds(uint32_t unused, int16_t a, int16_t b, int16_t c, int16_t d);
+void     CL_CDECL CL_Unk0045e640(void* actor);
+void     CL_CDECL CL_Unk0045fec0(void* actor);
+void     CL_CDECL CL_Unk00460310(void* actor);
+void     CL_CDECL CL_Legion_IdleInitResetBoneTex(void* actor);
+void     CL_CDECL CL_Legion_IdleInitRandomPhase(void* actor);
+void     CL_CDECL CL_Legion_IdleResetAndRandomPhase(void* actor);
+void     CL_CDECL CL_Legion_UpdateType2(void* actor);
+void     CL_CDECL CL_Legion_UpdateType3(void* actor);
+void     CL_CDECL CL_Legion_UpdateType4(void* actor);
+void     CL_CDECL CL_Legion_TickIdleState004600f0(void* actor);
+void     CL_CDECL CL_Legion_UpdateAndCheckState(void* actor);
+void     CL_CDECL CL_Legion_GuiltSpDisp004597d0(void* actor_v);
+void     CL_CDECL CL_Legion_HatredSpDisp0045dfa0(void* actor_v);
+void     CL_CDECL CL_Legion_HatredHit1_0045e0a0(void* actor_v);
+void     CL_CDECL CL_Legion_HatredHit2_0045e020(void* actor_v);
+void     CL_CDECL CL_Legion_HatredTickMain0045e3b0(void* actor_v);
+void     CL_CDECL CL_Legion_MaliceSpDisp0045fe40(void* actor_v);
+void     CL_CDECL CL_Legion_FlawedSpDisp004613c0(void* actor_v);
+void     CL_CDECL CL_Legion_FlawedHit1_004614e0(void* actor_v);
+void     CL_CDECL CL_Legion_FlawedHit2_00461440(void* actor_v);
+void     CL_CDECL CL_Legion_BlasphemySpDisp00463280(void* actor_v);
+void     CL_CDECL CL_Legion_ClawSpDisp00464420(void* actor_v);
+void     CL_CDECL CL_Legion_Than0Tick0_00464590(void* actor_v);
+void     CL_CDECL CL_Legion_Than0SpDisp00465240(void* actor_v);
+void     CL_CDECL CL_Legion_Than1Tick0_00465350(void* actor_v);
+void     CL_CDECL CL_Legion_Than2Tick0_00465da0(void* actor_v);
+void     CL_CDECL CL_Legion_Than3Tick0_00466850(void* actor_v);
 }
 
 namespace {
@@ -458,33 +497,72 @@ static const float kLegionHitSphereFloats[11][4] = {
 };
 
 // Per-descriptor static words[0..19] exact from 0x005c8968..0x005c9258
-static const uint32_t kLegionDescWords[11][20] = {
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f333333U, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x102U, 0U, 0x70001ffU, 0U }, // 0x20 Y000
-  { 0x1e0aU, 0x400U, 0x3c23d70aU, 0x3c23d70aU, 0x3fb33333U, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x102U, 0U, 0x60001ffU, 0U }, // 0x21 Y001
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x101U, 0U, 0x70001ffU, 0U }, // 0x22 Y002
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x102U, 0U, 0x90001ffU, 0U }, // 0x23 Y003
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f800000U, 0U, 0x3ecccccdU, 0U, 0x3ecccccdU, 0U, 0x3ecccccdU, 0U, 0x3ecccccdU, 0U, 0xbf800000U, 0x3c23d70aU, 0x101U, 0U, 0xa0002feU, 0U }, // 0x24 Y004
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f800000U, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0xc019999aU, 0x3e0f5c29U, 0x102U, 0U, 0x80001ffU, 0U }, // 0x25 Y005
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3fb33333U, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0x3e4ccccdU, 0U, 0xc019999aU, 0x3d75c28fU, 0x101U, 0U, 0x90001ffU, 0U }, // 0x26 Y006
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x101U, 0U, 0x70001ffU, 0U }, // 0x27 Y007
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x101U, 0U, 0x80001ffU, 0U }, // 0x28 Y008
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x101U, 0U, 0xa0001ffU, 0U }, // 0x29 Y009
-  { 0x1e0aU, 0x400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0x3f0ccccdU, 0U, 0xc019999aU, 0x3dcccccdU, 0x102U, 0U, 0xb0001ffU, 0U }, // 0x2a Y010
+// 0x005c8968: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c8968[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f333333U, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000102U, 0x0059486cU, 0x070001ffU, 0x00594850U };
+// 0x005c8ac8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c8ac8[20] = { 0x00001e0aU, 0x00000400U, 0x3c23d70aU, 0x3c23d70aU, 0x3fb33333U, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000102U, 0x00594890U, 0x060001ffU, 0x00594878U };
+// 0x005c8b78: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c8b78[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000101U, 0x005948b8U, 0x070001ffU, 0x0059489cU };
+// 0x005c8c28: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c8c28[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000102U, 0x005948e4U, 0x090001ffU, 0x005948c0U };
+// 0x005c8d88: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c8d88[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f800000U, 0x00000000U, 0x3ecccccdU, 0x00000000U, 0x3ecccccdU, 0x00000000U, 0x3ecccccdU, 0x00000000U, 0x3ecccccdU, 0x00000000U, 0xbf800000U, 0x3c23d70aU, 0x00000101U, 0x00594918U, 0x0a0002feU, 0x005948f0U };
+// 0x005c8e38: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c8e38[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f800000U, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0xc019999aU, 0x3e0f5c29U, 0x00000102U, 0x00594940U, 0x080001ffU, 0x00594920U };
+// 0x005c8f98: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c8f98[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3fb33333U, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0x3e4ccccdU, 0x00000000U, 0xc019999aU, 0x3d75c28fU, 0x00000101U, 0x00594970U, 0x090001ffU, 0x0059494cU };
+// 0x005c9048: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c9048[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000101U, 0x00594994U, 0x070001ffU, 0x00594978U };
+// 0x005c90f8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c90f8[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000101U, 0x005949bcU, 0x080001ffU, 0x0059499cU };
+// 0x005c91a8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c91a8[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000101U, 0x005949ecU, 0x0a0001ffU, 0x005949c4U };
+// 0x005c9258: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionDescWords_005c9258[20] = { 0x00001e0aU, 0x00000400U, 0x3cf5c28fU, 0x3cf5c28fU, 0x3f400000U, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0x3f0ccccdU, 0x00000000U, 0xc019999aU, 0x3dcccccdU, 0x00000102U, 0x00594a20U, 0x0b0001ffU, 0x005949f4U };
+static const uint32_t* const kLegionDescWords[11] = {
+  kLegionDescWords_005c8968, kLegionDescWords_005c8ac8, kLegionDescWords_005c8b78, kLegionDescWords_005c8c28, kLegionDescWords_005c8d88, kLegionDescWords_005c8e38, kLegionDescWords_005c8f98, kLegionDescWords_005c9048, kLegionDescWords_005c90f8, kLegionDescWords_005c91a8, kLegionDescWords_005c9258
 };
 
-// Per-descriptor wall_params (+0x90..+0xb0 = words[36..43]) exact from 0x005cc7f8[0x20..0x2a]+0x90
-static const float kLegionWallParams[11][8] = {
-  { 0.0f,  -9.0f, 0.0f,  5.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x20 Y000
-  { 0.0f, -15.0f, 0.0f,  8.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x21 Y001
-  { 0.0f, -12.0f, 0.0f,  8.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x22 Y002
-  { 0.0f,  -7.0f, 0.0f,  6.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x23 Y003
-  { 0.0f, -10.0f, 0.0f,  8.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x24 Y004
-  { 0.0f,  -8.0f, 0.0f,  5.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x25 Y005
-  { 0.0f, -10.0f, 0.0f,  5.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x26 Y006
-  { 0.0f,  -6.0f, 0.0f,  5.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x27 Y007
-  { 0.0f,  -6.0f, 0.0f,  6.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x28 Y008
-  { 0.0f, -16.0f, 0.0f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x29 Y009
-  { 0.0f, -18.0f, 0.0f, 13.0f, 0.0f, 0.0f, 0.0f, 0.0f }, // 0x2a Y010
+// Descriptor wall slices (+0x90..+0xaf = words[36..43]); pointer table slots 0x20..0x2a.
+// 0x0047dd93..0x0047dda7, 0x005091be..0x005091d3, 0x005093c4..0x005093d9,
+// 0x0046625a..0x0046626b pass descriptor+0x90 directly to wall collision.
+// 0x00504289..0x0050428d reads the WORD at wall+0x10 and ORs it into the mask;
+// preserve mode 2 here, including direct calls that do not use the host descriptor.
+// 0x005c89f8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c89f8[8] = { 0x00000000U, 0xc1100000U, 0x00000000U, 0x40a00000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c8b58: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c8b58[8] = { 0x00000000U, 0xc1700000U, 0x00000000U, 0x41000000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c8c08: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c8c08[8] = { 0x00000000U, 0xc1400000U, 0x00000000U, 0x41000000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c8cb8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c8cb8[8] = { 0x00000000U, 0xc0e00000U, 0x00000000U, 0x40c00000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c8e18: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c8e18[8] = { 0x00000000U, 0xc1200000U, 0x00000000U, 0x41000000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c8ec8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c8ec8[8] = { 0x00000000U, 0xc1000000U, 0x00000000U, 0x40a00000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c9028: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c9028[8] = { 0x00000000U, 0xc1200000U, 0x00000000U, 0x40a00000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c90d8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c90d8[8] = { 0x00000000U, 0xc0c00000U, 0x00000000U, 0x40a00000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c9188: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c9188[8] = { 0x00000000U, 0xc0c00000U, 0x00000000U, 0x40c00000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c9238: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c9238[8] = { 0x00000000U, 0xc1800000U, 0x00000000U, 0x41500000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// 0x005c92e8: descriptor scalar slice; original pointers rebound by CL_Legion_GetActorDesc.
+static const uint32_t kLegionWallParams_005c92e8[8] = { 0x00000000U, 0xc1900000U, 0x00000000U, 0x41500000U, 0x00000002U, 0x00000000U, 0x00000000U, 0x00000000U };
+// Native float views of the exact descriptor words; word40 is a mode integer.
+static const float* const kLegionWallParams[11] = {
+  reinterpret_cast<const float*>(kLegionWallParams_005c89f8),
+  reinterpret_cast<const float*>(kLegionWallParams_005c8b58),
+  reinterpret_cast<const float*>(kLegionWallParams_005c8c08),
+  reinterpret_cast<const float*>(kLegionWallParams_005c8cb8),
+  reinterpret_cast<const float*>(kLegionWallParams_005c8e18),
+  reinterpret_cast<const float*>(kLegionWallParams_005c8ec8),
+  reinterpret_cast<const float*>(kLegionWallParams_005c9028),
+  reinterpret_cast<const float*>(kLegionWallParams_005c90d8),
+  reinterpret_cast<const float*>(kLegionWallParams_005c9188),
+  reinterpret_cast<const float*>(kLegionWallParams_005c9238),
+  reinterpret_cast<const float*>(kLegionWallParams_005c92e8)
 };
 
 } // namespace
@@ -1067,8 +1145,10 @@ extern "C" uint32_t CL_CDECL CL_Squad_Summon(void* player_obj, uint32_t mode, ui
 
   if (mode == 2U) {
     uint8_t spawn_ent_00603790[16] = {
-      0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0xffU, 0U, 0x80U, 7U, 0x40U, 0U
+      0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0xffU, 0U, 0U, 7U, 0x40U, 0U
     };
+    // 0x00508fdf: original mode2 writes spawn template byte+0x0c before spawning.
+    spawn_ent_00603790[0x0c] = 0x80U;
     wr_u16(spawn_ent_00603790, 6U, static_cast<uint16_t>(cpc_slot));
     uint8_t* unit = static_cast<uint8_t*>(
         CL_Enemy_Spawn(sq, static_cast<int32_t>(p0[0x20]), spawn_ent_00603790));
@@ -1404,18 +1484,326 @@ extern "C" void CL_CDECL CL_Player_SubstateSummon(void* actor_obj) {
     return;
   }
   if (frm == 0x15) {
-    *menu_slot_u8(0x00ad2e91U) = 1U;
-    CL_Squad_Summon(act, 0U, static_cast<uint32_t>(rd_i16(act, 0x1deU)));
-    CL_Fx_CreateSoulCrest(act);
+    CL_Pad_SetVibration(0x32, 0x3c, 0xff, -2, 0);                                       // 0x0044fbef
+    *menu_slot_u8(0x00ad2e91U) = 1U;                                                    // 0x0044fbf4
+    CL_Squad_Summon(act, 0U, static_cast<uint32_t>(rd_i16(act, 0x1deU)));               // 0x0044fc06
+    CL_Fx_CreateSoulCrest(act);                                                         // 0x0044fc0c
   }
 }
 
 // ---------------------------------------------------------------------------
-// 0x00450cf0 / 0x00450dd0 (CL_Player_SubstateAssist)
+// 0x0044fca0 FUN_0044fca0 (CL_Player_AssistGuilt_0044fca0)
+// Disassembly: 0x0044fca0..0x0044fe77
 // @verified: emu_ab
 // @vita: yes
 // ---------------------------------------------------------------------------
-extern "C" void CL_CDECL CL_Player_SubstateAssist(void* actor_obj) {
+static void CL_CDECL CL_Player_AssistGuilt_0044fca0(void* actor_obj, void* /*p0_work*/) {
+  uint8_t* act = static_cast<uint8_t*>(actor_obj);
+  uint8_t* pw = pwork_u8(0x00681320U);
+  switch (act[0x1da]) { // 0x0044fcb9: jmp [4*eax + 0x44fe78]
+    case 0U:
+      CL_Fx_SpawnSlashShockwave(reinterpret_cast<uint32_t*>(act), 0x30U); // 0x0044fcc3
+      CL_Player_BeginAssistCast(act);                                     // 0x0044fcce
+      CL_Cpc_SetMotionClip(act, 0x212U);                                  // 0x0044fcd9
+      act[0x188] = 0U;                                                    // 0x0044fce1
+      act[0x1da] = 1U;                                                    // 0x0044fce7
+      break;
+    case 1U:
+      wr_u16(act, 0x1e08U, 0xffffU);                                      // 0x0044fcf8
+      if (rd_i16(act, 0x6a8U) >= 0x14) {                                  // 0x0044fd01..0x0044fd08
+        act[0x188] = 1U;
+        wr_u16(act, 0x1e08U, 0U);
+        wr_u16(act, 0x1e0U, 0x14U);
+        act[0x1da] = 4U;
+        break;
+      }
+      if (act[0x18e] != 0U) {                                             // 0x0044fd2b..0x0044fd45
+        pw[0x34] = 1U; // 0x00681354
+        act[0x1da] = 2U;
+        pw[0x00] = 4U; // 0x00681320
+      }
+      break;
+    case 2U: {
+      const int8_t d = static_cast<int8_t>(static_cast<int8_t>(pw[0x00]) - 1);
+      pw[0x00] = static_cast<uint8_t>(d);
+      if (d > 0) break;                                                   // 0x0044fd5f
+      CL_Unk0044fe90(act, 0U, 1);                                         // 0x0044fd69 (legion_id = 0 = Guilt)
+      act[0x1da] = 3U;                                                    // 0x0044fd71
+      /* fallthrough */
+    }
+    case 3U: {
+      const int16_t f = rd_i16(act, 0x6a8U);
+      if (f >= 0x14) {                                                    // 0x0044fd7f..0x0044fd8c
+        act[0x188] = 1U;
+        wr_u16(act, 0x1e08U, 0U);
+      }
+      if (f >= 0x2d) {                                                    // 0x0044fd93..0x0044fdb4
+        CL_Cpc_SetMotionClip(act, 0x222U);
+        wr_u16(act, 0x1e0U, 0x28U);
+        act[0x1da] = 4U;
+      }
+      break;
+    }
+    case 4U: {
+      const int32_t tail = static_cast<int32_t>(rd_u16(act, 0x6a6U)) - static_cast<int32_t>(rd_i16(act, 0x1e0U));
+      if (static_cast<int32_t>(rd_i16(act, 0x6a8U)) > tail) {             // 0x0044fdd6..0x0044fdd8
+        *menu_slot_u8(0x00ad2e8dU) &= 0xefU;
+        if (CL_Player_CheckAttackTrigger(act) != 0U) return;              // 0x0044fdea
+        if (CL_Player_CheckJumpButton(act) != 0U) return;                 // 0x0044fdf7
+        if (CL_Player_CheckMoveTransition(act) != 0U) return;             // 0x0044fe04
+      }
+      if (act[0x716] == 0U) break;                                        // 0x0044fe10
+      act[0x1da] = 5U;                                                    // 0x0044fe18
+      /* fallthrough */
+    }
+    case 5U:
+      *menu_slot_u8(0x00ad2e8dU) &= 0xefU;                                // 0x0044fe1f..0x0044fe28
+      CL_Actor_SetState(act, 0U);                                         // 0x0044fe2d
+      break;
+    default:
+      break;
+  }
+  if (pw[0x34] != 0U) {                                                   // 0x0044fe35..0x0044fe3d
+    act[0x189] = 0xffU;
+  }
+  if (rd_i16(act, 0x6a8U) > 0x10 && CL_Player_CheckFall(act) != 0U) {     // 0x0044fe44..0x0044fe6e
+    *menu_slot_u8(0x00ad2e8dU) &= 0xefU;
+    wr_u16(act, 0x1e08U, 0U);
+    act[0x188] = 1U;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 0x004501c0 FUN_004501c0 (CL_Player_AssistSlot3_004501c0)
+// Disassembly: 0x004501c0..0x004501cf
+// @verified: emu_ab
+// @vita: yes
+// ---------------------------------------------------------------------------
+static void CL_CDECL CL_Player_AssistSlot3_004501c0(void* actor_obj, void* /*p0_work*/) {
+  CL_Actor_SetState(actor_obj, 0U);                                       // 0x004501c7
+}
+
+// ---------------------------------------------------------------------------
+// 0x00450300 FUN_00450300 (CL_Player_AssistArrogance_00450300)
+// Disassembly: 0x00450300..0x0045053a
+// @verified: emu_ab
+// @vita: yes
+// ---------------------------------------------------------------------------
+static void CL_CDECL CL_Player_AssistArrogance_00450300(void* actor_obj, void* /*p0_work*/) {
+  uint8_t* act = static_cast<uint8_t*>(actor_obj);
+  switch (act[0x1da]) { // 0x00450318: jmp [4*eax + 0x45053c]
+    case 0U:
+      CL_Player_BeginAssistCast(act);                                     // 0x00450325
+      CL_Cpc_SetMotionClip(act, 0x218U);                                  // 0x00450330
+      act[0x1df6] = 1U;                                                   // 0x00450338
+      CL_Player_ZeroVel(act);                                             // 0x0045033e
+      wr_u32(act, 0x1f8U, 0xbfb33333U);                                   // -1.4f
+      wr_u32(act, 0x208U, 0x3db851ecU);                                   //  0.09f
+      wr_u32(act, 0x200U, 0xbf266666U);                                   // -0.65f
+      wr_u32(act, 0x210U, 0U);                                            //  0.0f
+      act[0x1da] = 1U;                                                    // 0x0045036e
+      return;
+    case 1U:
+      CL_Player_ApplyVelThunk(act);                                       // 0x00450379
+      if (rd_i16(act, 0x6a8U) == 0x0f) {                                  // 0x00450381
+        CL_Proj_SpawnSpear004aa2d0(act);                                  // 0x00450390
+        act[0x1da] = 2U;                                                  // 0x00450398
+      }
+      return;
+    case 2U:
+      CL_Player_ApplyVelThunk(act);                                       // 0x004503a4
+      if (rd_i16(act, 0x6a8U) >= 0x1e) {                                  // 0x004503ac
+        CL_Cpc_DisableLayer(act + 0x2e4U, 0U);                            // 0x004503bf
+        CL_Cpc_DisableLayer(act + 0x2e4U, 1U);                            // 0x004503c7
+        act[0x1da] = 3U;                                                  // 0x004503cf
+        return;
+      }
+      if (CL_Player_CheckFootGround(act) != 0U) {                         // 0x004503db
+        CL_Cpc_StepMotionTime(act, 0U, 30.0f, 0);                         // 0x004503f5
+        CL_Cpc_StepMotionTime(act, 1U, 30.0f, 0);                         // 0x00450403
+        wr_f32(act, 0x200U, rd_f32(act, 0x200U) * 0.1f);                  // 0x0045040e (0x591468)
+        wr_u32(act, 0x208U, 0U);
+        wr_u32(act, 0x1f8U, 0U);
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+        act[0x1df6] = 0U;
+        CL_Player_ApplyVelThunk(act);                                     // 0x00450439
+        act[0x1da] = 4U;
+      }
+      return;
+    case 3U:
+      if (CL_Player_CheckFootGround(act) != 0U) {                         // 0x0045044d
+        wr_f32(act, 0x200U, rd_f32(act, 0x200U) * 0.1f);                  // 0x0045045f (0x591468)
+        wr_u32(act, 0x208U, 0U);
+        wr_u32(act, 0x1f8U, 0U);
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+        act[0x1df6] = 0U;
+        CL_Cpc_EnableLayer(act + 0x2e4U, 0U);                             // 0x00450493
+        CL_Cpc_EnableLayer(act + 0x2e4U, 1U);                             // 0x0045049b
+        CL_Player_ApplyVelThunk(act);                                     // 0x004504a1
+        act[0x1da] = 4U;
+        return;
+      }
+      CL_Player_ApplyVelThunk(act);                                       // 0x004504b5
+      return;
+    case 4U:
+      *menu_slot_u8(0x00ad2e8dU) &= 0xefU;                                // 0x004504c1..0x004504cb
+      if (CL_Player_CheckFall(act) != 0U) return;                         // 0x004504d1
+      if (rd_i16(act, 0x6a8U) < 0x30) {                                   // 0x004504dd
+        CL_Player_ApplyVelThunk(act);                                     // 0x004504e8
+      }
+      if (rd_i16(act, 0x6a8U) >= 0x24) {                                  // 0x004504f0
+        if (CL_Player_CheckAttackTrigger(act) != 0U) return;              // 0x004504fb
+        if (CL_Player_CheckJumpButton(act) != 0U) return;                 // 0x00450508
+        if (CL_Player_CheckMoveTransition(act) != 0U) return;             // 0x00450515
+      }
+      if (act[0x716] != 0U) {                                             // 0x00450521
+        CL_Actor_SetState(act, 0U);                                       // 0x0045052f
+      }
+      return;
+    default:
+      return;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 0x00450550 FUN_00450550 (CL_Player_AssistFlawed_00450550)
+// Disassembly: 0x00450550..0x004508f1
+// @verified: emu_ab
+// @vita: yes
+// ---------------------------------------------------------------------------
+static void CL_CDECL CL_Player_AssistFlawed_00450550(void* actor_obj, void* p0_work) {
+  static const uint32_t kFlawedVel_005c3f04[3][4] = {
+    { 0xc0266666U, 0x40333333U, 0x3dcccccdU, 0xbca3d70aU },
+    { 0xbfcccccdU, 0x40200000U, 0x3d75c28fU, 0xbca3d70aU },
+    { 0xbf800000U, 0x400ccccdU, 0x3d75c28fU, 0xbca3d70aU },
+  };
+  uint8_t* act = static_cast<uint8_t*>(actor_obj);
+  uint8_t* sub_act = static_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(act, 0x1e88U))); // 0x00450560
+  switch (act[0x1da]) { // 0x0045057b: jmp [4*eax + 0x4508f4]
+    case 0U:
+      CL_Player_BeginAssistCast(act);                                     // 0x00450588
+      wr_u16(act, 0x1e08U, 0x15U);                                        // 0x00450595
+      CL_Cpc_SetMotionClipBlend(act, 0x21aU, 0x14U);                      // 0x0045059e
+      wr_u32(act, 0x1e88U, 0U);
+      wr_u16(act, 0x1e94U, 0U);
+      wr_u16(act, 0x1e96U, 0U);
+      act[0x1da] = 1U;
+      break;
+    case 1U:
+      CL_Player_SwitchLegionSlotAndSummon(act, 6U);                       // 0x004505cb (legion_id = 6 = Flawed)
+      act[0x1da] = 2U;
+      /* fallthrough */
+    case 2U: {
+      const int16_t dir = static_cast<int16_t>(CL_Unk00450920(act));      // 0x004505db
+      wr_i16(act, 0x1dcU, dir);
+      if (dir == -1) {
+        wr_i16(act, 0x1deU, 1);                                           // 0x00450627
+      } else {
+        if (dir == 3 || dir == 4 || dir == 5) {
+          wr_i16(act, 0x1deU, 0);                                         // 0x00450602
+        }
+        if (dir == 0 || dir == 1 || dir == 7) {
+          wr_i16(act, 0x1deU, 2);                                         // 0x0045061c
+        }
+      }
+      const uint8_t* p0w = static_cast<const uint8_t*>(p0_work);
+      const uint8_t* lock_tgt = static_cast<const uint8_t*>(
+          CL_Handle_Resolve(rd_u32(p0w, 0x48U)));                         // 0x00450638
+      if (lock_tgt != nullptr) {                                          // 0x00450640
+        const uint8_t* bone = cl_ptr32_decode<const uint8_t>(rd_u32(lock_tgt, 0x2ecU));
+        if (bone != nullptr) {
+          CL_TempMat_Load(reinterpret_cast<const float*>(bone + 0xc0U));  // 0x00450655
+          const float zero_w[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+          float tpos[4] = {};
+          float diff[4] = {};
+          CL_TempMat_TransformVec3Mat(tpos, zero_w);                      // 0x00450684
+          CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U), tpos); // 0x0045069a
+          const float dist = CL_Vec3_LengthProxy(diff);                   // 0x004506a4
+          if (dist <= 70.0f) {                                            // 0x004506a9 (0x592f20)
+            wr_i16(act, 0x1deU, 2);
+          } else if (dist <= 120.0f) {                                    // 0x004506c6 (0x591810)
+            wr_i16(act, 0x1deU, 1);
+          } else {
+            wr_i16(act, 0x1deU, 0);
+          }
+        }
+      }
+      const uint16_t cnt = rd_u16(act, 0x1e94U);
+      if (cnt != 0U) {                                                    // 0x004506ee
+        wr_u16(act, 0x1e94U, static_cast<uint16_t>(cnt + 1U));
+        if (sub_act != nullptr) {
+          const int32_t idx = static_cast<int32_t>(rd_i16(act, 0x1deU));
+          if (idx >= 0 && idx < 3) {
+            wr_u32(sub_act, 0x1f8U, kFlawedVel_005c3f04[idx][0]);
+            wr_u32(sub_act, 0x200U, kFlawedVel_005c3f04[idx][1]);
+            wr_u32(sub_act, 0x208U, kFlawedVel_005c3f04[idx][2]);
+            wr_u32(sub_act, 0x210U, kFlawedVel_005c3f04[idx][3]);
+          }
+        }
+        act[0x1da] = 4U;                                                  // 0x00450757
+      } else if (rd_i16(act, 0x6a8U) > 0x14) {                            // 0x00450763
+        act[0x1da] = 3U;                                                  // 0x00450771
+      }
+      break;
+    }
+    case 3U:
+      if (static_cast<int32_t>(rd_i16(act, 0x6a8U)) >
+          static_cast<int32_t>(rd_u16(act, 0x6a6U)) - 10) {               // 0x00450790
+        *menu_slot_u8(0x00ad2e8dU) &= 0xefU;
+        if (CL_Player_CheckFall(act) != 0U ||
+            CL_Player_CheckAttackTrigger(act) != 0U ||
+            CL_Player_CheckJumpButton(act) != 0U ||
+            CL_Player_CheckMoveTransition(act) != 0U) {
+          *menu_slot_u8(0x00ad2e8dU) &= 0xefU;
+          return;
+        }
+      }
+      if (act[0x716] != 0U) {                                             // 0x004507e6
+        act[0x1da] = 5U;
+      }
+      break;
+    case 4U:
+      if (static_cast<int32_t>(rd_i16(act, 0x6a8U)) >
+          static_cast<int32_t>(rd_u16(act, 0x6a6U)) - 10) {               // 0x00450813
+        *menu_slot_u8(0x00ad2e8dU) &= 0xefU;
+        if (CL_Player_CheckFall(act) != 0U ||
+            CL_Player_CheckAttackTrigger(act) != 0U ||
+            CL_Player_CheckJumpButton(act) != 0U ||
+            CL_Player_CheckMoveTransition(act) != 0U) {
+          return;
+        }
+      } else {
+        CL_Boss_SteerSubPartYaw(act, p0_work);                            // 0x0045086f
+      }
+      if (act[0x716] == 0U) break;                                        // 0x00450877
+      act[0x1da] = 5U;
+      /* fallthrough */
+    case 5U:
+      *menu_slot_u8(0x00ad2e8dU) &= 0xefU;                                // 0x00450888
+      CL_Actor_SetState(act, 0U);                                         // 0x004508bb
+      break;
+    case 6U:
+      CL_Cpc_SetMotionAndEval(act, 0x16U);                                // 0x0045089b
+      act[0x1da] = 7U;
+      break;
+    case 7U:
+      *menu_slot_u8(0x00ad2e8dU) &= 0xefU;                                // 0x004508ac
+      CL_Actor_SetState(act, 9U);                                         // 0x004508bb
+      break;
+    default:
+      break;
+  }
+  if (act[0x1da] < 5U && (rd_f32(act, 0x240U) - rd_f32(act, 0x754U)) > 3.0f) { // 0x004508c3..0x004508e5
+    act[0x1da] = 6U;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 0x00450cf0 FUN_00450cf0 (CL_Player_AssistThanatos_00450cf0)
+// @verified: emu_ab
+// @vita: yes
+// ---------------------------------------------------------------------------
+static void CL_CDECL CL_Player_AssistThanatos_00450cf0(void* actor_obj) {
   uint8_t* act = static_cast<uint8_t*>(actor_obj);
   const uint8_t sub = act[0x1da];
   if (sub == 0U) {
@@ -1446,18 +1834,307 @@ check_fall:
 }
 
 // ---------------------------------------------------------------------------
-// 0x00451010 FUN_00451010 (CL_Player_SubstateForce)
+// 0x00450dd0 FUN_00450dd0 (CL_Player_SubstateAssist)
+// Disassembly: 0x00450dd0..0x00450deb (table 0x005c3ed4[8])
+// @verified: emu_ab
+// @vita: yes
+// ---------------------------------------------------------------------------
+extern "C" void CL_CDECL CL_Player_SubstateAssist(void* actor_obj) {
+  const uint8_t leg_id = *menu_slot_u8(0x00ad2eb1U); // 0x00450dd6: mov al, [0xad2eb1]
+  void* p0_work = menu_slot_u8(0x00ad2e58U);         // 0x00450ddb: push 0xad2e58
+  switch (leg_id) {                                  // 0x00450de1: call [4*eax + 0x5c3ed4]
+    case 0U: CL_Player_AssistGuilt_0044fca0(actor_obj, p0_work); break;
+    case 1U: CL_Player_TickSummonCast0044ff10(actor_obj); break;
+    case 2U: CL_Player_TickForceBurstCast00450000(actor_obj); break;
+    case 3U: CL_Player_AssistSlot3_004501c0(actor_obj, p0_work); break;
+    case 4U: CL_Player_StateAssistCastFlawedTick(actor_obj, cl_ptr32_encode(p0_work)); break;
+    case 5U: CL_Player_AssistArrogance_00450300(actor_obj, p0_work); break;
+    case 6U: CL_Player_AssistFlawed_00450550(actor_obj, p0_work); break;
+    case 7U: CL_Player_AssistThanatos_00450cf0(actor_obj); break;
+    default: break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+extern "C" {
+void     CL_CDECL CL_ActorList_Append(uint8_t* actor);                             // 0x00502910
+void     CL_CDECL CL_Stage_BindActorSlot(uint8_t* actor, const float* pos);        // 0x004e3bd0
+void     CL_CDECL CL_Stage_SelectSlot(int32_t slot);                               // 0x004e3d80
+void     CL_CDECL CL_ActorList_DestroyGroup(int32_t grp);                          // 0x00501f60
+void     CL_CDECL CL_Stage_ClearRenderLists(int32_t mode);                         // 0x004ea080
+void     CL_CDECL CL_Unk0040f120(int32_t mode);                                    // 0x0040f120
+void     CL_CDECL CL_Actor_MoveToFreeList(void* act);                              // 0x005027f0
+uint32_t CL_CDECL CL_Rand16(void);                                                 // 0x004facd0
+void     CL_CDECL CL_Vec4_FromYawXZ(float* out, float yaw);                        // 0x004fcb60
+void     CL_CDECL CL_Vec4_ScaleProxy(float* out, const float* in, float s);        // 0x004fd000
+void     CL_CDECL CL_Vec4_AddProxy(float* out, const float* a, const float* b);    // 0x004fd020
+}
+
+// 0x00502960 (bounds 0x00502960..0x0050299d; insert actor at head of active actor list 0x00ad6160)
+static void cl_actor_list_insert_front_00502960(uint8_t* act) {
+  const uint32_t act_h = cl_ptr32_encode(act);
+  const uint32_t head_h = rd_u32(menu_slot_u8(0x00ad6160U), 0U);
+  if (head_h != 0U) {
+    uint8_t* head = cl_ptr32_decode<uint8_t>(head_h);
+    wr_u32(act, 0x0cU, head_h);
+    if (head != nullptr) wr_u32(head, 0x08U, act_h);
+    wr_u32(act, 0x08U, 0U);
+  } else {
+    wr_u32(menu_slot_u8(0x00ad6164U), 0U, act_h);
+    wr_u32(act, 0x0cU, 0U);
+    wr_u32(act, 0x08U, 0U);
+  }
+  wr_u16(menu_slot_u8(0x00ad61b4U), 0U,
+         static_cast<uint16_t>(rd_u16(menu_slot_u8(0x00ad61b4U), 0U) + 1U));
+  wr_u32(menu_slot_u8(0x00ad6160U), 0U, act_h);
+}
+
+// 0x00502850 (bounds 0x00502850..0x005028ca; unlink from suspended list 0x00ad6154 and restore to active list)
+static void cl_actor_restore_from_freelist_00502850(uint8_t* act) {
+  const uint32_t next_h = rd_u32(act, 0x0cU);
+  const uint32_t prev_h = rd_u32(act, 0x08U);
+  if (next_h != 0U) {
+    uint8_t* next = cl_ptr32_decode<uint8_t>(next_h);
+    if (prev_h != 0U) {
+      uint8_t* prev = cl_ptr32_decode<uint8_t>(prev_h);
+      if (prev != nullptr) wr_u32(prev, 0x0cU, next_h);
+      if (next != nullptr) wr_u32(next, 0x08U, prev_h);
+    } else {
+      wr_u32(menu_slot_u8(0x00ad6154U), 0U, next_h);
+      if (next != nullptr) wr_u32(next, 0x08U, 0U);
+    }
+  } else if (prev_h != 0U) {
+    uint8_t* prev = cl_ptr32_decode<uint8_t>(prev_h);
+    wr_u32(menu_slot_u8(0x00ad6158U), 0U, prev_h);
+    if (prev != nullptr) wr_u32(prev, 0x0cU, 0U);
+  } else {
+    wr_u32(menu_slot_u8(0x00ad6158U), 0U, 0U);
+    wr_u32(menu_slot_u8(0x00ad6154U), 0U, 0U);
+  }
+  wr_u16(menu_slot_u8(0x00ad61bcU), 0U,
+         static_cast<uint16_t>(rd_u16(menu_slot_u8(0x00ad61bcU), 0U) - 1U));
+  if (act == p0_u8()) {
+    cl_actor_list_insert_front_00502960(act);                             // 0x005028aa
+  } else {
+    CL_ActorList_Append(act);                                             // 0x005028b1
+  }
+  CL_Stage_BindActorSlot(act, reinterpret_cast<const float*>(act + 0x750U)); // 0x005028c1
+}
+
+// 0x005028d0 (bounds 0x005028d0..0x005028ed; restore all suspended actors from 0x00ad6154)
+static void cl_actor_restore_all_freelist_005028d0(void) {
+  uint32_t cur_h = rd_u32(menu_slot_u8(0x00ad6154U), 0U);
+  while (cur_h != 0U) {
+    uint8_t* cur = cl_ptr32_decode<uint8_t>(cur_h);
+    if (cur == nullptr) break;
+    const uint32_t next_h = rd_u32(cur, 0x0cU);
+    cl_actor_restore_from_freelist_00502850(cur);                         // 0x005028de
+    cur_h = next_h;
+  }
+}
+
+// 0x0047fdd0 (bounds 0x0047fdd0..0x0047fe28; init Force-mode capture state at 0x00ad2e58 + team*0x1d04)
+static void cl_force_init_0047fdd0(uint8_t* act) {
+  const uint32_t team = act[0x20U];
+  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x1d04U);
+  std::memcpy(base + 0x94U, act + 0x750U, 16U);                           // 0x0047fdfb..0x0047fe17
+  wr_u16(base, 0x54U, 0x3cU);                                             // 0x0047fe10
+  wr_u32(base, 0xa0U, 0U);                                                // 0x0047fe1c
+  base[0x52U] = 0U;                                                       // 0x0047fe22
+  base[0x53U] = 0U;                                                       // 0x0047fe25
+}
+
+// 0x0047fe30 (bounds 0x0047fe30..0x0047ffcc; release Force-mode captured targets & restore arena)
+static void cl_force_end_0047fe30(uint8_t* act) {
+  const uint32_t team = act[0x20U];
+  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x1d04U);
+  if (base[0x53U] == 1U) {                                                // 0x0047fe52
+    CL_Stage_SelectSlot(0);                                               // 0x0047fe69
+    CL_ActorList_DestroyGroup(1);                                         // 0x0047fe70
+    CL_Stage_ClearRenderLists(1);                                         // 0x0047fe77
+    const uint32_t cnt = base[0x52U];                                     // 0x0047fe9a
+    uint32_t dmg_base = 0xf0U;
+    for (uint32_t i = 0U; i < cnt; ++i) {
+      uint8_t* ent = base + 0xa4U + i * 0x10U;
+      uint8_t* tgt = cl_ptr32_decode<uint8_t>(rd_u32(ent, 0x0cU));
+      if (tgt != nullptr && rd_i16(tgt, 0x1e0cU) > 0) {                   // 0x0047feb5
+        std::memcpy(tgt + 0x750U, ent, 16U);
+        tgt[0x18dU] = 0U;
+        wr_f32(tgt, 0x75cU, 1.0f);
+        std::memcpy(tgt + 0x224U, tgt + 0x750U, 16U);
+        wr_u32(tgt, 0xccU, 0U);
+        wr_u32(tgt, 0xd0U, 0x00000089U);
+        wr_u32(tgt, 0x158U, rd_u32(act, 0U));
+        std::memcpy(tgt + 0xa4U, tgt + 0x750U, 16U);
+        const int32_t dmg = static_cast<int32_t>((CL_Rand16() & 3U) + dmg_base) >> 1; // 0x0047ff64..0x0047ff6b
+        wr_i16(tgt, 0x1e0aU, static_cast<int16_t>(dmg));
+        tgt[0x1dfbU] = 0U;
+        CL_Actor_SetState(tgt, 0x11U);                                    // 0x0047ff7b
+      }
+      dmg_base += 4U;
+    }
+    cl_actor_restore_all_freelist_005028d0();                             // 0x0047ffa5
+  }
+  base[0x52U] = 0U;                                                       // 0x0047ffab / 0x0047ffbe
+  wr_u32(base, 0xa0U, 0U);                                                // 0x0047ffae / 0x0047ffc1
+}
+
+// 0x0047ffd0 (bounds 0x0047ffd0..0x00480174; expand Force capture ring and warp caught enemies)
+static int32_t cl_force_tick_0047ffd0(uint8_t* act) {
+  const uint32_t team = act[0x20U];
+  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x1d04U);
+  int32_t res = 0;
+  const uint8_t phase = base[0x53U];
+  if (phase == 0U) {
+    uint16_t t = rd_u16(base, 0x54U);
+    if (t != 0U) {
+      wr_f32(base, 0xa0U, rd_f32(base, 0xa0U) + 273.0666809f);            // 0x005945a0
+      wr_u16(base, 0x54U, static_cast<uint16_t>(t - 1U));
+      res = 0;
+    } else if (base[0x52U] != 0U) {
+      base[0x53U] = 1U;
+      base[0x34U] = 2U;
+      CL_Stage_SelectSlot(1);                                             // 0x0048004d
+      CL_Squad_Summon(act, 2, 0);                                         // 0x00480057
+      const uint32_t cnt = base[0x52U];
+      const float step = 96.0f / static_cast<float>(cnt);                 // 0x005915b4
+      float dist = 0.0f;
+      for (uint32_t i = 0U; i < cnt; ++i) {
+        uint8_t* tgt = cl_ptr32_decode<uint8_t>(rd_u32(base, 0xb0U + i * 0x10U));
+        if (tgt != nullptr) {
+          float* pos = reinterpret_cast<float*>(tgt + 0x750U);
+          const int32_t r = static_cast<int8_t>(CL_Rand16() & 0xffU);
+          CL_Vec4_FromYawXZ(pos, static_cast<float>(r) * 0.02454369329f); // 0x00592dcc
+          CL_Vec4_ScaleProxy(pos, pos, dist);                             // 0x004800b3
+          dist += step;
+          const float off[4] = { 0.0f, 48.0f, 0.0f, 0.0f };
+          CL_Vec4_AddProxy(pos, pos, off);                                // 0x004800eb
+          wr_f32(tgt, 0x754U, 0.0f);
+          std::memcpy(tgt + 0x224U, tgt + 0x750U, 16U);
+          tgt[0x1d3U] = 0U;
+          wr_u16(tgt, 0x1e5cU, 0xffffU);
+          CL_Actor_SetState(tgt, 0U);                                     // 0x00480129
+        }
+      }
+      res = static_cast<int32_t>(base[0x53U]);
+    } else {
+      base[0x53U] = 2U;
+      res = 2;
+    }
+  } else if (phase <= 2U) {
+    res = static_cast<int32_t>(phase);
+  }
+  return res;
+}
+
+// 0x004f1fc0 (bounds 0x004f1fc0..0x004f1fcf; calls 0x004f1fd0 -> 0x004f1fa0 on ribbon 0x00a73df0)
+static void cl_fx_reset_trail_004f1fc0(void) {
+  // 0x004f1fc7 -> 0x004f1fd0(0x00a73df0, 0) (camera/force ribbon reset)
+}
+
+// 0x00451010 FUN_00451010 (CL_Player_SubstateForce, bounds 0x00451010..0x00451258)
 // @verified: emu_ab
 // @vita: yes
 // ---------------------------------------------------------------------------
 extern "C" void CL_CDECL CL_Player_SubstateForce(void* actor_obj) {
   uint8_t* act = static_cast<uint8_t*>(actor_obj);
-  wr_i16(act, 0x1e2U, static_cast<int16_t>(rd_i16(act, 0x1e2U) + 1));
-  if (act[0x1da] == 0U) {
-    CL_Cpc_SetMotionClip(act, 0x226U);
-    act[0x1da] = 1U;
-  } else if (act[0x716] != 0U || rd_i16(act, 0x1e2U) >= 0x18) {
-    CL_Actor_SetState(act, 0U);
+  wr_i16(act, 0x1e2U, static_cast<int16_t>(rd_i16(act, 0x1e2U) + 1));        // 0x0045101c
+  wr_i16(act, 0x1e08U, -1);                                                  // 0x00451025
+  if (act[0x1da] > 0U) {                                                     // 0x0045102e
+    std::memcpy(act + 0x750U, act + 0x254U, 16U);                            // 0x0045103e -> 0x005440c0
+  }
+  switch (act[0x1da]) {                                                      // 0x0045105b (jt 0x0045125c)
+    case 0U: {                                                               // 0x00451062
+      *menu_slot_u8(0x00ad2e8cU) = 1U;
+      act[0x1da] = 1U;
+      wr_i16(act, 0x1dcU, 0);
+      CL_Fx_SpawnAssistCrest(reinterpret_cast<uint32_t*>(act), 2U);          // 0x0045107c
+      std::memcpy(act + 0x254U, act + 0x750U, 16U);                          // 0x0045108f
+      [[fallthrough]];
+    }
+    case 1U: {                                                               // 0x00451097
+      if (rd_u16(act, 0x6a8U) != 0x8cU) return;
+      CL_Fx_SpawnSummonRing(act);                                            // 0x004510a7
+      cl_force_init_0047fdd0(act);                                           // 0x004510ad -> 0x0047fdd0
+      act[0x1da] = 2U;
+      [[fallthrough]];
+    }
+    case 2U: {                                                               // 0x004510bc
+      const int32_t st = cl_force_tick_0047ffd0(act);                        // 0x004510bd -> 0x0047ffd0
+      if (st == 1) {
+        CL_Unk0040f120(0);                                                   // 0x004510ef
+        act[0x1da] = 3U;
+        p0_u8()[0x1d1U] = 0U; // 0x00ada0f9 == g_Player0Buf + 0x1d1
+        CL_Actor_MoveToFreeList(act);                                        // 0x00451103
+        CL_Cpc_SetMotionClip(act, 0x2aU);                                    // 0x0045110b
+        CL_Sound_PlayActorCatSe(0x22, 2, reinterpret_cast<float*>(act + 0x750U), act);
+        CL_Sound_PlayActorCatSe(0x22, 3, reinterpret_cast<float*>(act + 0x750U), act);
+      } else if (st == 2) {
+        cl_force_end_0047fe30(act);                                          // 0x004510d0 -> 0x0047fe30
+        CL_Cpc_SetMotionClip(act, 0x228U);                                   // 0x004510db
+        act[0x1da] = 6U;
+      }
+      return;
+    }
+    case 3U: {                                                               // 0x00451132
+      CL_Unk0040f120(1);                                                     // 0x00451134
+      p0_u8()[0x1d1U] = 1U; // 0x00ada0f9 == g_Player0Buf + 0x1d1
+      cl_force_end_0047fe30(act);                                            // 0x00451141 -> 0x0047fe30
+      cl_fx_reset_trail_004f1fc0();                                          // 0x00451146 -> 0x004f1fc0
+      wr_i16(act, 0x1dcU, 0x28);
+      act[0x1da] = 4U;
+      CL_Sound_PlayActorCatSe(0x22, 4, reinterpret_cast<float*>(act + 0x750U), act);
+      CL_Sound_PlayActorCatSe(0x22, 5, reinterpret_cast<float*>(act + 0x750U), act);
+      [[fallthrough]];
+    }
+    case 4U: {                                                               // 0x0045117a
+      const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1dcU) - 1);
+      wr_i16(act, 0x1dcU, t);
+      if (t > 0) return;
+      CL_Cpc_SetMotionClip(act, 0x250U);                                     // 0x00451195
+      act[0x1da] = 5U;
+      [[fallthrough]];
+    }
+    case 5U: {                                                               // 0x004511a4
+      if (act[0x716] != 0U) act[0x1da] = 7U;
+      return;
+    }
+    case 6U: {                                                               // 0x004511bc
+      if (act[0x716] == 0U) return;
+      act[0x1da] = 7U;
+      [[fallthrough]];
+    }
+    case 7U: {                                                               // 0x004511d1
+      CL_Cpc_SetMotionClipBlend(act, 0x2aU, 0x14U);                          // 0x004511d6
+      wr_i16(act, 0x1dcU, 0x3c);
+      act[0x1da] = 8U;
+      return;
+    }
+    case 8U: {                                                               // 0x004511f1
+      const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1dcU) - 1);
+      wr_i16(act, 0x1dcU, t);
+      if (t > 0) return;
+      if (*menu_slot_u8(0x00ad2e91U) == 0U) {
+        CL_Cpc_SetMotionClipBlend(act, 0x2cU, 0x14U);                        // 0x00451210
+        act[0x1da] = 9U;
+      } else {
+        act[0x1da] = 0x0aU;
+      }
+      return;
+    }
+    case 9U: {                                                               // 0x0045122b
+      if (act[0x716] == 0U) return;
+      act[0x1da] = 0x0aU;
+      [[fallthrough]];
+    }
+    case 10U: {                                                              // 0x0045123b
+      wr_i16(act, 0x1e08U, 0);
+      *menu_slot_u8(0x00ad2e8cU) = 0U;
+      CL_Actor_SetState(act, 0U);                                            // 0x0045124e
+      return;
+    }
+    default:
+      return;
   }
 }
 
@@ -2426,36 +3103,8 @@ extern "C" int32_t CL_CDECL CL_Combat_ScanNeighborsInGrid(
   return found;
 }
 
-// helper: void-return state-0 adapter for CL_Legion_DispatchSub
-static void CL_CDECL legion_state0_tick(uint8_t* act) {
-  CL_Legion_DispatchSub(act);
-}
-
-// helper: void-return state-0x10 substate adapter (mirrors actor descriptor substate dispatch)
-static void CL_CDECL legion_sub10_tick(uint8_t* act) {
-  if (!act) return;
-  const uint16_t slot = rd_u16(act, 0x1ceU);
-  if (slot == 0x28U) { CL_Legion_DispatchState00465d20(act); return; }
-  if (slot == 0x29U) { CL_Legion_DispatchState004667d0(act); return; }
-  if (slot == 0x2aU) { CL_Legion_DispatchState004674f0(act); return; }
-  const uint8_t ss = act[0x1df9];
-  if (ss == 4U) {
-    if (slot == 0x27U) CL_Boss_DeathState00457800(act);
-    else CL_Legion_RecallFadeTick(act);
-  } else if (ss == 5U) {
-    CL_Squad_TeleportNextToPlayer(act); CL_Actor_SetState(act, 0U);
-  } else if (ss == 0U && slot == 0x27U) {
-    CL_Legion_Sp0_IdleWatchThunk00466860(act);
-  } else if ((ss == 2U || ss == 8U) && slot == 0x27U) {
-    CL_Thanatos_StrikeAttack(act);
-  } else if (ss == 1U) {
-    if (act[0x1da] == 0U) { CL_Cpc_SetMotionClip(act, 0x200U); wr_u16(act, 0x1e2U, 0U); act[0x1da] = 1U; }
-    else if (act[0x716] != 0U || rd_i16(act, 0x1e2U) >= 32) { act[0x1df9] = 4U; CL_Actor_SetState(act, 0x10U); }
-    else wr_i16(act, 0x1e2U, static_cast<int16_t>(rd_i16(act, 0x1e2U) + 1));
-  } else {
-    CL_Legion_FollowTick(act);
-  }
-}
+// helper: clean no-op state-0 tick for slot 0x23 (Arrogance)
+static void CL_CDECL legion_state0_noop(void* /*actor_v*/) {}
 
 // ---------------------------------------------------------------------------
 // 0x00478ca0 FUN_00478ca0 (CL_Legion_OnDamageDrainSp00478ca0)
@@ -2500,9 +3149,61 @@ extern "C" void* CL_CDECL CL_Legion_GetActorDesc(uint16_t slot_id) {
   if (!g_LegionDescsInited) {
     g_LegionDescsInited = true;
     std::memcpy(g_LegionSphereMem, kLegionSphereDwords, sizeof(g_LegionSphereMem));
-    const uint32_t cb_disp   = cl_ptr32_encode(reinterpret_cast<const void*>(legion_state0_tick));
-    const uint32_t cb_sub10  = cl_ptr32_encode(reinterpret_cast<const void*>(legion_sub10_tick));
-    const uint32_t cb_dmg    = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_OnDamageDrainSp00478ca0));
+    using FnVoidAct = void (CL_CDECL *)(void*);
+    const uint32_t cb_dmg = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_OnDamageDrainSp00478ca0));
+
+    static const FnVoidAct kTickMainFns[11] = {
+      CL_Enemy_TickMain,                // 0x20 Guilt
+      CL_Legion_HatredTickMain0045e3b0, // 0x21 Hatred
+      CL_Enemy_TickMain,                // 0x22 Malice
+      CL_Enemy_TickMain,                // 0x23 Arrogance
+      CL_Enemy_TickMain,                // 0x24 Flawed
+      CL_Enemy_TickMain,                // 0x25 Blasphemy
+      CL_Enemy_TickMain,                // 0x26 Claw
+      CL_Thanatos_TickMain,             // 0x27 Thanatos 0
+      CL_Thanatos_TickMain,             // 0x28 Thanatos 1
+      CL_Thanatos_TickMain,             // 0x29 Thanatos 2
+      CL_Thanatos_TickMain,             // 0x2a Thanatos 3
+    };
+    static const FnVoidAct kInit0Fns[11] = {
+      CL_Enemy_StartIdleMotion00458620, // 0x20 Guilt
+      CL_Legion_IdleInitResetBoneTex,   // 0x21 Hatred
+      CL_Unk0045e640,                   // 0x22 Malice
+      CL_Unk0045fec0,                   // 0x23 Arrogance
+      CL_Unk00460310,                   // 0x24 Flawed
+      CL_Legion_IdleInitRandomPhase,    // 0x25 Blasphemy
+      CL_Legion_IdleResetAndRandomPhase,// 0x26 Claw
+      CL_Thanatos_SpawnIdle,            // 0x27 Thanatos 0
+      CL_Thanatos_SpawnIdle,            // 0x28 Thanatos 1
+      CL_Thanatos_SpawnIdle,            // 0x29 Thanatos 2
+      CL_Thanatos_SpawnIdle,            // 0x2a Thanatos 3
+    };
+    static const FnVoidAct kTick0Fns[11] = {
+      CL_Legion_UpdateType1,            // 0x20 Guilt
+      CL_Legion_UpdateType4,            // 0x21 Hatred
+      CL_Legion_UpdateType2,            // 0x22 Malice
+      legion_state0_noop,               // 0x23 Arrogance
+      CL_Legion_TickIdleState004600f0,  // 0x24 Flawed
+      CL_Legion_UpdateType3,            // 0x25 Blasphemy
+      CL_Legion_UpdateAndCheckState,    // 0x26 Claw
+      CL_Legion_Than0Tick0_00464590,    // 0x27 Thanatos 0
+      CL_Legion_Than1Tick0_00465350,    // 0x28 Thanatos 1
+      CL_Legion_Than2Tick0_00465da0,    // 0x29 Thanatos 2
+      CL_Legion_Than3Tick0_00466850,    // 0x2a Thanatos 3
+    };
+    static const FnVoidAct kSpDispFns[11] = {
+      CL_Legion_GuiltSpDisp004597d0,     // 0x20 Guilt
+      CL_Legion_HatredSpDisp0045dfa0,    // 0x21 Hatred
+      CL_Legion_MaliceSpDisp0045fe40,    // 0x22 Malice
+      CL_Enemy_DispatchState0045ff10,    // 0x23 Arrogance
+      CL_Legion_FlawedSpDisp004613c0,    // 0x24 Flawed
+      CL_Legion_BlasphemySpDisp00463280, // 0x25 Blasphemy
+      CL_Legion_ClawSpDisp00464420,      // 0x26 Claw
+      CL_Legion_Than0SpDisp00465240,     // 0x27 Thanatos 0
+      CL_Legion_DispatchState00465d20,   // 0x28 Thanatos 1
+      CL_Legion_DispatchState004667d0,   // 0x29 Thanatos 2
+      CL_Legion_DispatchState004674f0,   // 0x2a Thanatos 3
+    };
 
     for (size_t i = 0; i < 11U; ++i) {
       LegionDescHost& d = g_LegionDescs[i];
@@ -2510,15 +3211,13 @@ extern "C" void* CL_CDECL CL_Legion_GetActorDesc(uint16_t slot_id) {
       std::memcpy(d.words, kLegionDescWords[i], 20U * sizeof(uint32_t));
       d.words[17] = cl_ptr32_encode(&g_LegionSphereMem[kLegionSphereDwordIdx[i][0]]);
       d.words[19] = cl_ptr32_encode(&g_LegionSphereMem[kLegionSphereDwordIdx[i][1]]);
-      d.words[20] = cl_ptr32_encode(reinterpret_cast<const void*>(
-          (i >= 7U) ? CL_Thanatos_TickMain : CL_Enemy_TickMain));
+      d.words[20] = cl_ptr32_encode(reinterpret_cast<const void*>(kTickMainFns[i]));
       d.words[21] = cb_dmg;
       for (size_t j = 0; j < 18U; ++j) {
         d.init_ptrs[j] = 0U;
         d.tick_ptrs[j] = 0U;
       }
-      d.init_ptrs[0]  = cl_ptr32_encode(reinterpret_cast<const void*>(
-          (i == 0U) ? CL_Enemy_StartIdleMotion00458620 : CL_Thanatos_SpawnIdle));
+      d.init_ptrs[0]  = cl_ptr32_encode(reinterpret_cast<const void*>(kInit0Fns[i]));
       d.init_ptrs[1]  = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State1_TurnInit_B));
       d.init_ptrs[2]  = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State2_WalkInit));
       d.init_ptrs[3]  = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State3_RunInit_B));
@@ -2534,9 +3233,7 @@ extern "C" void* CL_CDECL CL_Legion_GetActorDesc(uint16_t slot_id) {
       d.init_ptrs[17] = cl_ptr32_encode(reinterpret_cast<const void*>(
           (i == 5U) ? CL_Legion_DispatchSpecialSubstate : CL_Enemy_State17_HitInit));
 
-      d.tick_ptrs[0]  = (i == 0U)
-                            ? cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_UpdateType1))
-                            : cb_disp;
+      d.tick_ptrs[0]  = cl_ptr32_encode(reinterpret_cast<const void*>(kTick0Fns[i]));
       d.tick_ptrs[1]  = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State1_TurnTick_B));
       d.tick_ptrs[2]  = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State2_WalkTick));
       d.tick_ptrs[3]  = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State3_RunTick));
@@ -2573,23 +3270,30 @@ extern "C" void* CL_CDECL CL_Legion_GetActorDesc(uint16_t slot_id) {
       d.hit2_ptrs[8] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_Hit8_Tick));
       d.hit2_ptrs[9] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_Hit9_Tick));
 
+      if (i == 1U) {
+        const uint32_t h1 = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_HatredHit1_0045e0a0));
+        const uint32_t h2 = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_HatredHit2_0045e020));
+        for (size_t j = 0; j <= 5U; ++j) {
+          d.hit1_ptrs[j] = h1;
+          d.hit2_ptrs[j] = h2;
+        }
+      } else if (i == 4U) {
+        const uint32_t h1 = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_FlawedHit1_004614e0));
+        const uint32_t h2 = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_FlawedHit2_00461440));
+        for (size_t j = 1U; j <= 5U; ++j) {
+          d.hit1_ptrs[j] = h1;
+          d.hit2_ptrs[j] = h2;
+        }
+      }
+
       d.words[22] = cl_ptr32_encode(d.init_ptrs);
       d.words[23] = cl_ptr32_encode(d.tick_ptrs);
       d.words[24] = cl_ptr32_encode(d.hit1_ptrs);
       d.words[25] = cl_ptr32_encode(d.hit2_ptrs);
-      if (i == 3U) {
-        d.words[26] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_DispatchState0045ff10));
-      } else if (i == 8U) {
-        d.words[26] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_DispatchState00465d20));
-      } else if (i == 9U) {
-        d.words[26] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_DispatchState004667d0));
-      } else if (i == 10U) {
-        d.words[26] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Legion_DispatchState004674f0));
-      } else {
-        d.words[26] = cb_sub10;
-      }
+      d.words[26] = cl_ptr32_encode(reinterpret_cast<const void*>(kSpDispFns[i]));
+      d.words[27] = 0U;
       std::memcpy(&d.words[28], kLegionHitSphereFloats[i], sizeof(kLegionHitSphereFloats[i]));
-      std::memcpy(&d.words[36], kLegionWallParams[i], sizeof(kLegionWallParams[i]));
+      std::memcpy(&d.words[36], kLegionWallParams[i], 8U * sizeof(float));
       d.words[40] = 2U;
     }
 #if !defined(CL_WIN32_HOOK)

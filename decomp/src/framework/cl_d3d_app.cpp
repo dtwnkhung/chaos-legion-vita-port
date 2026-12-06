@@ -860,7 +860,7 @@ extern "C" void CL_THISCALL MT_MAIN_FRAMEWORK_FinalCleanup(void* self) {
     CL_SubFw_DestroySlot(self, i);
   }
   CL_D3DApp_ReleaseSubObj00401cc0(self, 0);
-  CL_Movie_Shutdown00403a30();
+  CL_Movie_Shutdown00403a30(); // 0x00401a6d calls 0x00403a60 (jmp 0x00403a30)
   CL_Sound_Shutdown00405d00();
 
   uintptr_t snd = CL_GLOBAL_VAR(uintptr_t, g_SoundManager, 0x00630bcc);
@@ -2290,6 +2290,7 @@ extern "C" intptr_t CL_THISCALL CD3DApplication_MsgProc(
         }
         if (s[0xa8e2] != 0U && s[0xa8e1] != 0U) {
 #if !defined(CL_VITA)
+          // 0053ea63/0053ea84: s is DWORD-based; byte offsets +2a4e8/+2a4d8.
           int32_t* cli = reinterpret_cast<int32_t*>(s + 0xa93a);
           const int32_t old_w = cli[2] - cli[0];
           const int32_t old_h = cli[3] - cli[1];

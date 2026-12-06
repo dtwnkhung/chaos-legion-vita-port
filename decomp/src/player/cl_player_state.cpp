@@ -9,6 +9,10 @@ namespace cl_decomp {
 
 // External engine helpers from other translation units
 extern "C" uint32_t CL_CDECL CL_Rand16(void);                                              // 0x004facd0
+extern "C" uint16_t CL_CDECL CL_Alg_Rand16(void);                                          // 0x004fd3d0
+extern "C" void CL_CDECL CL_Sound_TickActorAnimSe(void* actor); // 0x00482020
+extern "C" uint32_t CL_CDECL CL_Player_CheckSwordHit(void* actor);                          // 0x00453e80
+extern "C" uint32_t CL_CDECL CL_Cpc_SetLayerMotionClip(void*, uint32_t, uint32_t, uint16_t); // 0x004f04d0
 extern "C" int32_t  CL_CDECL CL_ClampIntRange(int32_t val, int32_t lo, int32_t hi);        // 0x004ebf90
 extern "C" float    CL_CDECL CL_WrapAnglePi(float a);                                      // 0x004eb580
 extern "C" void*    CL_CDECL CL_Cpc_GetSlot(int32_t id);                                   // 0x004edc00
@@ -48,9 +52,15 @@ extern "C" void     CL_CDECL CL_TempMat_Identity(void);                         
 extern "C" void     CL_CDECL CL_TempMat_MulRotY(float angle);                              // 0x004fcf20
 extern "C" void     CL_CDECL CL_TempMat_TransformVec4W(float* out4, const float* v4);      // 0x004fd080
 extern "C" void     CL_CDECL CL_Enemy_State7_Init(void* actor);                              // 0x00478520
+extern "C" void     CL_CDECL CL_NoOp_00405ba0(void);                                         // 0x00405ba0
+extern "C" void     CL_CDECL CL_Enemy_State10_DownTick(void* actor);                         // 0x004600c0
+extern "C" void     CL_CDECL CL_Unk0047d650(void* actor);                                    // 0x0047d650
 extern "C" void     CL_CDECL CL_Enemy_State17_HitInit(void* actor);                          // 0x00479720
 extern "C" void     CL_CDECL CL_Enemy_Hit0_Init(void* actor);                              // 0x004797f0
 extern "C" void     CL_CDECL CL_Enemy_Hit0_Tick(void* actor);                              // 0x004797c0
+extern "C" void     CL_CDECL CL_Enemy_Hit1_Init(void* actor);                              // 0x00479850
+extern "C" void     CL_CDECL CL_Enemy_Hit1_Tick(void* actor);                              // 0x00479810
+extern "C" void     CL_CDECL CL_Enemy_Hit2_Tick(void* actor);                              // 0x00479940
 extern "C" void     CL_CDECL CL_Unk00453450(void* actor);                                  // 0x00453450
 extern "C" void     CL_CDECL CL_Player_WaitAttackCooldownTick(void* actor);                // 0x004536a0
 extern "C" void     CL_CDECL CL_Enemy_Hit2_Init(void* actor);                              // 0x00479a30
@@ -191,6 +201,12 @@ static const uint32_t kHurtProbe0[8] = {
   0x13000000U, 0x16000000U, 0x0ff40000U, 0x04000000U
 };
 
+// 0x005945d8: Arcia's six frustum probes (descriptor 0x005c78e8+0x4c).
+static const uint32_t kHurtProbe1[6] = {
+  0x00000000U, 0x07fdfd00U, 0x0b000000U,
+  0x0f000000U, 0x13000000U, 0x16000000U
+};
+
 // 0x005c74f8 (idle fidget clips & thresholds)
 static const uint16_t kIdleFidgetClip[2] = { 0x0232U, 0x0234U };
 static const uint16_t kIdleFidgetFlag[2] = { 0x0001U, 0x0001U };
@@ -311,8 +327,10 @@ extern "C" void CL_CDECL CL_Player_LoadMoveParams(void) {
 extern "C" float CL_CDECL CL_Player_GetStickYawDiff(const void* actor_obj, int32_t want_abs) {
   const uint8_t* act = static_cast<const uint8_t*>(actor_obj);
   float d = wrap_pi_local(rd_f32(act, 0x1e60U) - rd_f32(act, 0x744U));
-  if (d > kPi) {
-    d = kTwoPi - CL_Math_Fabs(d);
+  // 0x0047db3b..0x0047db81 corrects either sign after the first wrap.
+  const float magnitude = CL_Math_Fabs(d);
+  if (magnitude > kPi) {
+    d = d > 0.0f ? magnitude - kTwoPi : kTwoPi - magnitude;
   }
   return want_abs ? CL_Math_Fabs(d) : d;
 }
@@ -670,7 +688,8 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckQuickTurn(void* actor_obj) {
 
   int32_t oct;
   if ((held & 0xf000U) != 0U) {
-    oct = static_cast<int32_t>(stick) >> 5;
+    // 0x0047fcc7..0x0047fcf7 stores and reloads the shifted byte.
+    oct = static_cast<uint8_t>(static_cast<int32_t>(stick) >> 5);
   } else {
     int32_t q = ((static_cast<int32_t>(stick) + 0x10) >> 5) & 0xff;
     oct = (q % 0xff) & 7;
@@ -715,7 +734,8 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckDirPad(void* actor_obj) {
   if ((trig & cfg_btn_mask(0x04U)) == 0U) return 0U;
   int32_t oct;
   if ((held & 0xf000U) != 0U) {
-    oct = static_cast<int32_t>(stick) >> 5;
+    // 0x0047fbd5..0x0047fbdd stores and reloads the shifted byte.
+    oct = static_cast<uint8_t>(static_cast<int32_t>(stick) >> 5);
   } else {
     int32_t q = ((static_cast<int32_t>(stick) + 0x10) >> 5) & 0xff;
     oct = (q % 0xff) & 7;
@@ -792,7 +812,8 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckMoveTransition(void* actor_obj) {
   CL_Actor_SetState(act, 1U);
   wr_u32(act, 0x1dd4U, rd_u32(act, 0x1e60U));
   const uint8_t n = menu_slot_u8(0x00ad53a0U)[1];
-  wr_f32(act, 0x1dd8U, da / static_cast<float>(n ? n : 1U));
+  // 0x0047f503..0x0047f515 divides by the configured byte without a fallback.
+  wr_f32(act, 0x1dd8U, da / static_cast<float>(n));
   wr_u16(act, 0x1dcU, n);
   return 1U;
 }
@@ -822,8 +843,9 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckRunSteer(void* actor_obj) {
     }
     wr_f32(act, 0x1dd4U, rd_f32(act, 0x1e60U));
     const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-    const uint8_t n = desc ? desc[0] : 10U;
-    wr_f32(act, 0x1dd8U, da / static_cast<float>(n ? n : 1U));
+    // 0x0047f5ef..0x0047f5fd reads and divides by the descriptor byte directly.
+    const uint8_t n = desc[0];
+    wr_f32(act, 0x1dd8U, da / static_cast<float>(n));
     wr_u16(act, 0x1dcU, n);
     return 1U;
   }
@@ -857,11 +879,12 @@ extern "C" void CL_CDECL CL_Actor_SetState(void* actor_obj, uint8_t new_state) {
   if (act[0x1e27] != 0U) {
     wr_u16(act, 0x1dfeU, 0U);
     const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
-    wr_u16(act, 0x1e00U, st ? rd_u16(st, 2U) : 0U);
+    wr_u16(act, 0x1e00U, rd_u16(st, 2U)); // 0x0047e88d..0x0047e897
   }
 
-  const uint32_t* tbl_enter = cl_ptr32_decode<uint32_t>(rd_u32(desc, 0x58U));
-  if (tbl_enter) {
+  // 0x0047e89e..0x0047e8ae directly calls the state-entry table.
+  const uint32_t* tbl_enter = desc ? cl_ptr32_decode<uint32_t>(rd_u32(desc, 0x58U)) : nullptr;
+  if (tbl_enter && new_state < 18U) {
     CLPlayerStateFn fn = reinterpret_cast<CLPlayerStateFn>(cl_ptr32_decode<void>(tbl_enter[new_state]));
     if (fn) fn(act);
   }
@@ -937,7 +960,8 @@ extern "C" uint32_t CL_CDECL CL_Player_UpdateDashAndCharge(void* actor_obj) {
 
   uint8_t& chg_atk = *menu_slot_u8(0x00ad2ecbU);
   if ((rd_u32(act, 0x1e6cU) & cfg_btn_mask(0x00U)) != 0U) {
-    if (chg_atk < 0x1e) ++chg_atk;
+    // 0x0047aba0..0x0047aba2 uses signed jge on the charge byte.
+    if (static_cast<int8_t>(chg_atk) < 0x1e) ++chg_atk;
   } else {
     CL_Player_CheckChargeRelease(act);
     chg_atk = 0U;
@@ -949,7 +973,8 @@ extern "C" uint32_t CL_CDECL CL_Player_UpdateDashAndCharge(void* actor_obj) {
     if (f9f == 0U) {
       const uint32_t trig = rd_u32(act, 0x1e74U);
       const uint32_t held = rd_u32(act, 0x1e6cU);
-      if ((trig & cfg_btn_mask(0x02U)) != 0U && *menu_slot_u8(0x00ad2e8eU) == 0U) {
+      // 0x0047ac12 compares the entire 16-bit gate.
+      if ((trig & cfg_btn_mask(0x02U)) != 0U && rd_u16(menu_slot_u8(0x00ad2e8eU), 0U) == 0U) {
         *menu_slot_u8(0x00ad2e97U) = 0U;
         wr_u16(menu_slot_u8(0x00ad2e8eU), 0U, 1U);
         ++(*menu_slot_u8(0x00ad2e90U));
@@ -1054,12 +1079,14 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckLockOnTurn(void* actor_obj, const vo
     wr_f32(act, 0x744U, aim);
     wr_f32(act, 0x1dd4U, aim);
     uint8_t* m0 = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
-    if (m0) wr_f32(m0, 0xa8U, aim);
+    // 0x0047b921..0x0047b935 writes through the model pointer unconditionally.
+    wr_f32(m0, 0xa8U, aim);
     return 0U;
   }
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-  const uint8_t n = desc ? desc[0] : 10U;
-  wr_f32(pwork_u8(0x0068153cU), 0U, da / static_cast<float>(n ? n : 1U));
+  // 0x0047b8c7..0x0047b8dc reads the descriptor byte and divides directly.
+  const uint8_t n = desc[0];
+  wr_f32(pwork_u8(0x0068153cU), 0U, da / static_cast<float>(n));
   wr_u16(pwork_u8(0x00681554U), 0U, n);
   CL_Actor_SetState(act, 0x0cU);
   return 1U;
@@ -1192,7 +1219,6 @@ extern "C" void CL_CDECL CL_Player_TickStateAndIframes(void* actor_obj) {
     }
   }
   if (act[0x1d3] != 0U) {
-    extern void CL_CDECL CL_Sound_TickActorAnimSe(void* actor_obj);
     act[0x1f] = f1f & 0x7fU;
     --act[0x1d3];
     act[0x189] = 0xffU;
@@ -1204,12 +1230,12 @@ extern "C" void CL_CDECL CL_Player_TickStateAndIframes(void* actor_obj) {
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
   act[0x1f] = f1f | 0x80U;
   act[0x189] = 0U;
-  if (desc) {
-    const uint32_t* tbl_tick = cl_ptr32_decode<uint32_t>(rd_u32(desc, 0x5cU));
-    if (tbl_tick) {
-      CLPlayerStateFn fn = reinterpret_cast<CLPlayerStateFn>(cl_ptr32_decode<void>(tbl_tick[act[0x1df7]]));
-      if (fn) fn(act);
-    }
+  // 0x0047b9c5..0x0047b9e3 directly dispatches the state tick.
+  const uint32_t* tbl_tick = desc ? cl_ptr32_decode<uint32_t>(rd_u32(desc, 0x5cU)) : nullptr;
+  const uint8_t st = act[0x1df7];
+  if (tbl_tick && st < 18U) {
+    CLPlayerStateFn fn = reinterpret_cast<CLPlayerStateFn>(cl_ptr32_decode<void>(tbl_tick[st]));
+    if (fn) fn(act);
   }
   if (act[0x1d4] != 0U) {
     act[0x1d3] = act[0x1d4];
@@ -1222,10 +1248,13 @@ extern "C" void CL_CDECL CL_Player_TickStateAndIframes(void* actor_obj) {
   } else {
     act[0x18a] = 0U;
   }
-  if (*menu_slot_u8(0x00ad6384U) != 0U || rd_u32(menu_slot_u8(0x00ad614cU), 0U) != 0U ||
+  // 0x0047ba25..0x0047ba36 tests AX after ORing the gate word.
+  if (*menu_slot_u8(0x00ad6384U) != 0U || rd_u16(menu_slot_u8(0x00ad614cU), 0U) != 0U ||
       (CL_GLOBAL_VAR(uint32_t, g_PadButtonsPrev, 0x00ad6418) & 0x10U) != 0U) {
     act[0x18a] = 0xffU;
   }
+  // 0x0047ba4d..0x0047ba4e updates animation sound cues every normal tick.
+  CL_Sound_TickActorAnimSe(act);
 }
 
 // ---------------------------------------------------------------------------
@@ -1233,6 +1262,8 @@ extern "C" void CL_CDECL CL_Player_TickStateAndIframes(void* actor_obj) {
 // @verified: emu_ab
 // @vita: yes
 // ---------------------------------------------------------------------------
+extern "C" void CL_CDECL CL_Player_TickInputAndLockOnCursor(void* actor);
+extern "C" void CL_CDECL CL_Player_TickCapeMotionLayer(void* actor);
 extern "C" void CL_CDECL CL_Player_Tick(void* actor_obj) {
   uint8_t* act = static_cast<uint8_t*>(actor_obj);
   const uint8_t* mc = mc_u8();
@@ -1324,8 +1355,10 @@ extern "C" void CL_CDECL CL_Player_Tick(void* actor_obj) {
   }
 
   if (rd_u16(act, 0x1ceU) == 1U) {
-    // Arcia (Step 3+ if selected); keep state machine ticking cleanly
+    // 0x0047b118..0x0047b125: Arcia's input and cape wrap state dispatch.
+    CL_Player_TickInputAndLockOnCursor(act);
     CL_Player_TickStateAndIframes(act);
+    CL_Player_TickCapeMotionLayer(act);
     return;
   }
 
@@ -1348,6 +1381,576 @@ extern "C" void CL_CDECL CL_Player_Tick(void* actor_obj) {
 // States 0..17 Enter & Tick Handlers
 // ---------------------------------------------------------------------------
 
+extern "C" void CL_CDECL CL_Player_ResetAttackSubstateAndInvokeHook(void* actor); // 0x00453d30
+extern "C" void CL_CDECL CL_Cam_AddShakeActorPos(void* actor, float amp, int32_t dur); // 0x004e7af0
+
+extern "C" void CL_CDECL CL_Sound_PlayActorBoneSe(uint32_t se_id, void* actor, int32_t bone, uint32_t flags); // 0x004822d0
+extern "C" void CL_CDECL CL_Enemy_StepTurnSpeed004552f0(void* actor); // 0x004552f0
+extern "C" uint32_t CL_CDECL CL_Player_TrySwordStrike(void* actor, void* unused, uint32_t target); // 0x00454030
+
+// 0x00455280: airborne attack input during Arcia's state 4.
+extern "C" uint32_t CL_CDECL CL_Arcia_CheckAirAttack_00455280(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  if (act[0x1df6] != 1U) return 0U;
+  const uint32_t* config = CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410);
+  if ((rd_u32(act, 0x1e74U) & config[0] & 0xffffU) == 0U) return 0U;
+  // 0x0045528d..0x004552d6 selects the attack index by form.
+  act[0x1df9] = (*menu_slot_u8(0x00ad2e91U) != 0U) ? 14U : 13U;
+  CL_Actor_SetState(act, 16U);
+  return 1U;
+}
+
+// 0x00454e30: Arcia airborne state tick.
+extern "C" void CL_CDECL CL_Arcia_State4Tick_00454e30(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  const uint8_t form = *menu_slot_u8(0x00ad2e91U);
+  // 0x00454e3c..0x00454f71 takes the short arc and wraps the resulting yaw.
+  float delta = rd_f32(act, 0x1dd0U) - rd_f32(act, 0x744U);
+  if (delta > kPi) delta -= kTwoPi;
+  else if (delta < -kPi) delta += kTwoPi;
+  float yaw = rd_f32(act, 0x744U) + delta * 0.09200000017881393f;
+  if (yaw > kPi) yaw -= kTwoPi;
+  else if (yaw < -kPi) yaw += kTwoPi;
+  wr_f32(act, 0x744U, yaw);
+  const uint32_t* config = CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410);
+  switch (act[0x1d9]) {
+    case 0:
+      if (CL_Player_CheckFall(act) != 0U || (act[0x716] & 2U) == 0U) return;
+      act[0x1ecc] = 0U;
+      CL_Cpc_SetMotionClipBlend(act, form != 0U ? 0x22cU : 0x14U, 10U);
+      wr_u32(act, 0x1f8U, rd_u32(menu_slot_u8(form ? 0x00ad5430U : 0x00ad53c8U), 0));
+      wr_u32(act, 0x1e8U, rd_u32(act, 0x1f8U));
+      wr_u32(act, 0x208U, rd_u32(menu_slot_u8(form ? 0x00ad5434U : 0x00ad53ccU), 0));
+      wr_u32(act, 0x1dccU, rd_u32(act, 0x200U));
+      wr_u32(act, 0x1ddcU, 0U);
+      act[0x1e1e] = 0U; act[0x1e1d] = 5U; act[0x1df6] = 1U; act[0x1d9] = 1U;
+      return;
+    case 1:
+      if (CL_Arcia_CheckAirAttack_00455280(act) != 0U) return;
+      if (rd_f32(act, 0x1f8U) < 0.0f) {
+        CL_Enemy_StepTurnSpeed004552f0(act);
+        CL_Player_ApplyVelFromYaw(act);
+        if ((rd_u32(act, 0x1e74U) & config[1] & 0xffffU) != 0U) act[0x1e1e] = 1U;
+        return;
+      }
+      CL_Player_StepVel(act);
+      if (rd_f32(act, 0x240U) - 5.0f > rd_f32(act, 0x754U) &&
+          (act[0x1e1e] != 0U || (rd_u32(act, 0x1e74U) & config[1] & 0xffffU) != 0U)) {
+        act[0x1d9] = 2U;
+        return;
+      }
+      if (CL_Player_CheckFootGround(act) != 0U) CL_Actor_SetState(act, 5U);
+      return;
+    case 2:
+      wr_u16(act, 0x1deU, 0U);
+      CL_Cpc_SetMotionClipBlend(act, form != 0U ? 0x214U : 0x228U, 25U);
+      CL_Player_ZeroVel(act);
+      wr_u32(act, 0x1f8U, rd_u32(menu_slot_u8(form ? 0x00ad5450U : 0x00ad53e8U), 0));
+      wr_u32(act, 0x1e8U, rd_u32(act, 0x1f8U));
+      wr_u32(act, 0x208U, rd_u32(menu_slot_u8(form ? 0x00ad5454U : 0x00ad53ecU), 0));
+      if (rd_i16(act, 0x1e5cU) == -1) {
+        wr_u32(act, 0x210U, 0U); wr_u32(act, 0x200U, 0U);
+        wr_u32(act, 0x1dd0U, rd_u32(act, 0x744U));
+      } else {
+        wr_u32(act, 0x200U, rd_u32(menu_slot_u8(form ? 0x00ad5458U : 0x00ad53f0U), 0));
+        wr_u32(act, 0x210U, rd_u32(menu_slot_u8(form ? 0x00ad545cU : 0x00ad53f4U), 0));
+        wr_u32(act, 0x1dd4U, rd_u32(act, 0x1e60U));
+        wr_u32(act, 0x1dd0U, rd_u32(act, 0x1e60U));
+      }
+      wr_u32(act, 0x1dccU, rd_u32(act, 0x200U)); wr_u32(act, 0x1ddcU, 0U);
+      CL_Sound_PlayActorCatSe(5U, 2, reinterpret_cast<const float*>(act + 0x750U), act);
+      act[0x1d9] = 3U;
+      if (form != 0U && (rd_u32(act, 0x1e74U) & config[0] & 0xffffU) != 0U)
+        (void)CL_Player_TrySwordStrike(act, nullptr, 0U);
+      [[fallthrough]];
+    case 3:
+      if (rd_f32(act, 0x1f8U) < 0.0f) {
+        CL_Enemy_StepTurnSpeed004552f0(act);
+        CL_Player_ApplyVelFromYaw(act);
+      } else {
+        CL_Player_StepVel(act);
+        if (CL_Player_CheckFootGround(act) != 0U) CL_Actor_SetState(act, 5U);
+      }
+      return;
+    default: return;
+  }
+}
+
+// 0x00456470: attack entry 2's cleanup hook clears its combat and cursor flags.
+extern "C" void CL_CDECL CL_Arcia_Attack2Cleanup_00456470(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  wr_u16(act, 0x1e46U, static_cast<uint16_t>(rd_u16(act, 0x1e46U) & 0xfbffU));
+  *menu_slot_u8(0x00ad2e9fU) = 0U;
+}
+
+extern "C" void CL_CDECL CL_ArciaProjectile_Spawn_004aa120(const void*, const float*, const float*);
+
+// 0x00455f80: Arcia's aimed, repeated-fire attack.
+extern "C" void CL_CDECL CL_Arcia_Attack2_00455f80(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  uint8_t* cursor = act + 0x1e88;
+  if (act[0x1d9] != 0U && CL_Player_CheckFall(act) != 0U) return;
+  switch (act[0x1d9]) {
+    case 0:
+      act[0x1e47] |= 4U;
+      act[0x1df6] = 0U;
+      act[0x1e1c] = 0U;
+      *menu_slot_u8(0x00ad2e9fU) = 1U;
+      wr_u32(act, 0x1c8U, cl_ptr32_encode(reinterpret_cast<void*>(CL_Arcia_Attack2Cleanup_00456470)));
+      cursor[0x44] = 0U;
+      CL_Cpc_SetMotionClipBlend(act, 0x236U, 15U);
+      wr_f32(cursor, 0U, 256.0f);
+      wr_f32(cursor, 4U, 140.0f);
+      memset(cursor + 8, 0, 24);
+      act[0x1d9] = 1U;
+      [[fallthrough]];
+    case 1:
+      act[0x1e11] = 1U;
+      if (act[0x716] == 0U) return;
+      CL_Cpc_SetMotionClip(act, 0x238U);
+      *menu_slot_u8(0x00ad2e9fU) = 2U;
+      act[0x1d9] = 2U;
+      [[fallthrough]];
+    case 2: {
+      // 0x00456054..0x00456066 exits aiming when either byte gates it.
+      if (*menu_slot_u8(0x00ad2eb0U) == 0U || *menu_slot_u8(0x00ad6384U) != 0U) {
+        CL_Cpc_SetMotionClip(act, *menu_slot_u8(0x00ad2e91U) ? 0x23cU : 0x23aU);
+        *menu_slot_u8(0x00ad2e9fU) = 0U;
+        cursor[0x44] = 0U;
+        act[0x1d9] = 3U;
+        return;
+      }
+      act[0x1e11] = 0U;
+      float target[4];
+      const bool screen_target = rd_u32(cursor, 0x28U) != 0xffffffffU;
+      if (screen_target) CL_Gs_ScreenCursorToWorld(target, reinterpret_cast<float*>(cursor));
+      else CL_Gs_NdcCursorToWorld(target, reinterpret_cast<float*>(cursor));
+      float origin[4];
+      memcpy(origin, act + 0x750U, sizeof(origin));
+      origin[1] -= 14.0f;
+      float delta[4];
+      CL_Vec4_SubProxy(delta, origin, target);
+      const float yaw = rd_f32(act, 0x744U);
+      wr_f32(act, 0x744U, wrap_pi_local(yaw + wrap_pi_local(CL_Vec3_Atan2XZ(delta) - yaw) * 0.56f));
+      float pitch_vec[4] = {sqrtf(delta[0] * delta[0] + delta[2] * delta[2]), -delta[1], 0.0f, 0.0f};
+      uint8_t* model = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2ecU));
+      const float pitch = rd_f32(model, 0x90cU);
+      const float next_pitch = wrap_pi_local(pitch + wrap_pi_local(CL_Vec2_Atan2YX(pitch_vec) - pitch) * 0.56f);
+      wr_f32(model, 0x10U, next_pitch);
+      wr_f32(model, 0x90cU, next_pitch);
+      if ((act[0x716] & 1U) != 0U) act[0x1e1c] = 0U;
+      const uint8_t shot = act[0x1e1c]++;
+      // x86 masks the shift count to five bits (0x004563b3..0x004563c6).
+      if (((1U << (shot & 31U)) & 0x49U) == 0U) return;
+      act[0x1e33] = 15U;
+      cursor[0x43] = 1U;
+      if (screen_target) CL_ArciaProjectile_Spawn_004aa120(act, reinterpret_cast<float*>(act + 0x750U), target);
+      CL_Player_TrySwordStrike(act, reinterpret_cast<void*>(static_cast<uintptr_t>(1U)), 0U);
+      return;
+    }
+    case 3:
+      if (act[0x716] != 0U) {
+        *menu_slot_u8(0x00ad2eb0U) = 0U;
+        CL_Actor_SetState(act, 0U);
+      }
+      return;
+    default: return;
+  }
+}
+
+// 0x00456690: attack entry 4's cleanup hook sets the high combat flag.
+extern "C" void CL_CDECL CL_Arcia_Attack4Cleanup_00456690(void* actor) {
+  static_cast<uint8_t*>(actor)[0x1e46] |= 0x80U;
+}
+
+extern "C" void CL_CDECL CL_Fx_Vec3TransformCoordMat(float*, const float*, const float*);
+extern "C" uint32_t CL_CDECL CL_Proj_SpawnBeamBolt004c2e40(const void*, const float*, const float*, int32_t);
+
+extern "C" void CL_CDECL CL_ArciaBeam_Spawn0048c3d0(void*);
+
+// 0x0045659c..0x004565ae: neg/sbb forms -1 for a nonzero counter;
+// clearing DL leaves 0xffffff00, which selects the preceding sound ID.
+extern "C" uint32_t CL_CDECL CL_Arcia_BeamChargeSound0045659c(uint16_t counter) {
+  return counter != 0U ? 0x42000U : 0x42100U;
+}
+
+// 0x00456490: beam attack.
+extern "C" void CL_CDECL CL_Arcia_Attack4_00456490(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  if (act[0x1d9] != 0U &&
+      (CL_Player_CheckFall(act) != 0U || CL_Player_CheckSwordHit(act) != 0U)) return;
+  switch (act[0x1d9]) {
+    case 0: {
+      act[0x1df6] = act[0x1d3] = act[0x1d4] = 0U;
+      CL_Cpc_SetMotionClip(act, 0x224U);
+      CL_Sound_PlayActorBoneSe(0x41000U, act, 0, 0U);
+      CL_ArciaBeam_Spawn0048c3d0(act);
+      wr_u32(act, 0x1c8U, cl_ptr32_encode(reinterpret_cast<void*>(CL_Arcia_Attack4Cleanup_00456690)));
+      uint8_t* mission = reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30));
+      --mission[0x12U];
+      wr_u16(act, 0x1deU, 0U);
+      act[0x1d9] = 1U;
+      [[fallthrough]];
+    }
+    case 1: {
+      const int16_t frame = rd_i16(act, 0x6a8U);
+      // 0x00456581..0x0045659a uses signed bounds and signed remainder.
+      if (frame >= 18 && frame <= 90 && frame % 9 == 0) {
+        CL_Sound_PlayActorBoneSe(CL_Arcia_BeamChargeSound0045659c(rd_u16(act, 0x1deU)), act, 0, 0U);
+        CL_Pad_SetVibration(3, 6, 120, 0, 0);
+        wr_u16(act, 0x1deU, static_cast<uint16_t>(rd_u16(act, 0x1deU) ^ 1U));
+      }
+      if (act[0x716] == 0U) return;
+      CL_Cpc_SetMotionClip(act, 0x226U);
+      act[0x1d9] = 2U;
+      const float local[4] = {-4.2f, 0.2f, -0.9f, 1.0f};
+      float position[4];
+      const uint8_t* bone = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x320U));
+      CL_Fx_Vec3TransformCoordMat(position, reinterpret_cast<const float*>(bone + 0xc0U), local);
+      const float yaw = rd_f32(act, 0x744U);
+      const float direction[4] = {-sinf(yaw), 0.0f, -cosf(yaw), 1.0f};
+      CL_Proj_SpawnBeamBolt004c2e40(act, position, direction, 0);
+      CL_Sound_PlayActorBoneSe(0x42b00U, act, 0, 0U);
+      CL_Pad_SetVibration(12, 16, 255, 0, 0);
+      return;
+    }
+    case 2:
+      if (rd_u16(act, 0x6a8U) == 28U) CL_Sound_PlayActorBoneSe(0x20a00U, act, 0, 0U);
+      if (act[0x716] != 0U) {
+        wr_u32(act, 0x1c8U, 0U);
+        act[0x1df9] = 16U;
+        CL_Actor_SetState(act, 16U);
+      }
+      return;
+    default: return;
+  }
+}
+
+// 0x004567b0 FUN_004567b0 (Arcia attack dispatch entry 10)
+extern "C" void CL_CDECL CL_Arcia_Attack10_004567b0(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  if (act[0x1d9] != 0U) {
+    if (CL_Player_CheckFall(act) != 0U) return;
+    if (act[0x1d9] != 2U && CL_Player_CheckSwordHit(act) != 0U) return;
+  }
+  switch (act[0x1d9]) {
+    case 0:
+      act[0x1df6] = 0U;
+      CL_Cpc_SetMotionClip(act, 0x208U);
+      act[0x1e1c] = 0U;
+      act[0x1d9] = 1U;
+      [[fallthrough]];
+    case 1: {
+      const uint16_t frame = rd_u16(act, 0x6d8U);
+      const uint32_t* cfg = CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410);
+      if (frame <= 50U && (rd_u32(act, 0x1e74U) & cfg[2] & 0xffffU) != 0U)
+        act[0x1e1c] = 1U;
+      // 0x0045682c uses unsigned <= 50; 0x0045684f uses signed < 29.
+      if (static_cast<int16_t>(frame) < 29) return;
+      if (act[0x1e1c] != 0U) {
+        CL_Cpc_SetMotionClip(act, 0x20aU);
+        CL_Sound_PlayActorBoneSe(0x42a00U, act, 0, 0U);
+        act[0x1d9] = 2U;
+      } else if (static_cast<int16_t>(frame) >= 50) {
+        act[0x1d9] = 6U;
+      }
+      return;
+    }
+    case 2:
+      if (rd_u16(act, 0x6a8U) == 30U) {
+        act[0x1df9] = 16U;
+        CL_Actor_SetState(act, 16U);
+      }
+      return;
+    case 6:
+      if (act[0x716] != 0U) {
+        act[0x1ecc] = 0U;
+        wr_u16(act, 0x1ec0U, 0x222U);
+        CL_Actor_SetState(act, 0U);
+      }
+      return;
+    default: return;
+  }
+}
+
+// 0x00456c60 FUN_00456c60 (Arcia transformed attack dispatch entry 16)
+extern "C" void CL_CDECL CL_Arcia_Attack16_00456c60(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  if (act[0x1d9] != 0U &&
+      (CL_Player_CheckFall(act) != 0U || CL_Player_CheckSwordHit(act) != 0U)) return;
+  switch (act[0x1d9]) {
+    case 0:
+      *menu_slot_u8(0x00ad2e91U) = 1U;
+      CL_Cpc_SetMotionClip(act, 0x216U);
+      act[0x1df6] = 3U;
+      act[0x1d9] = 1U;
+      return;
+    case 1: {
+      if (act[0x1ecc] == 1U) return;
+      if (rd_i16(act, 0x1e5cU) != -1) {
+        struct Direction { uint16_t clip; uint8_t attack; uint8_t pad; };
+        static constexpr Direction directions[] = {
+            {0x21cU, 0x13U, 0}, {0x218U, 0x12U, 0},
+            {0x21eU, 0x14U, 0}, {0x21aU, 0x12U, 0}};
+        // 0x00456d3a..0x00456d59 truncates, wraps to a byte, then shifts.
+        const int32_t angle = static_cast<int32_t>(
+            (rd_f32(act, 0x1e60U) - rd_f32(act, 0x744U)) * -40.7436637878418f);
+        const uint8_t index = static_cast<uint8_t>(32U - static_cast<uint8_t>(angle)) >> 6;
+        wr_u16(act, 0x1e1cU, directions[index].clip);
+        act[0x1df9] = directions[index].attack;
+        CL_Actor_SetState(act, 16U);
+        return;
+      }
+      const uint32_t* config = CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410);
+      const uint32_t pressed = rd_u32(act, 0x1e74U);
+      if ((pressed & config[2] & 0xffffU) != 0U) {
+        act[0x1df9] = 17U;
+        CL_Actor_SetState(act, 16U);
+      } else if ((pressed & ((config[0] >> 16) | (config[1] & 0xffffU) |
+                            (config[1] >> 16))) != 0U) {
+        CL_Actor_SetState(act, 10U);
+      }
+      return;
+    }
+    case 2:
+      if (act[0x716] != 0U) {
+        act[0x1ecc] = 0U;
+        CL_Actor_SetState(act, 0U);
+      }
+      return;
+    default: return;
+  }
+}
+
+extern "C" void CL_CDECL CL_Enemy_SpReturnIdle(void*);
+extern "C" void CL_CDECL CL_GameMode_DummyIdle(void);
+extern "C" void CL_CDECL CL_Enemy_TickComboSwing004566a0(void*);
+extern "C" void CL_CDECL CL_Unk00456900(void*);
+extern "C" void CL_CDECL CL_Player_StateAirSkill20eTick(void*);
+extern "C" void CL_CDECL CL_Player_StateAirDropTick(void*);
+extern "C" void CL_CDECL CL_Player_StateAirDiveTick(void*);
+extern "C" void CL_CDECL CL_Enemy_TickAirRecovery00456bb0(void*);
+extern "C" void CL_CDECL CL_Player_StateSkill20cTick(void*);
+extern "C" void CL_CDECL CL_Player_StateSkillMultiSeTick(void*);
+extern "C" void CL_CDECL CL_Player_StateCustomClipTick(void*);
+extern "C" void CL_CDECL CL_Enemy_TickLeapAttack00457010(void*);
+static void CL_CDECL arcia_attack_ret(void*) { CL_GameMode_DummyIdle(); }
+
+// 0x00457170: indirect attack dispatch through 0x005c44a0.
+// Table entries were checked against the EXE bytes at 0x005c44a0.
+extern "C" void CL_CDECL CL_Arcia_AttackDispatch_00457170(void* actor) {
+  using Fn = void (CL_CDECL *)(void*);
+  static const Fn table[] = {
+    CL_Enemy_SpReturnIdle, CL_Enemy_SpReturnIdle, CL_Arcia_Attack2_00455f80,
+    arcia_attack_ret, CL_Arcia_Attack4_00456490, CL_Enemy_SpReturnIdle,
+    CL_Enemy_TickComboSwing004566a0, CL_Enemy_TickComboSwing004566a0,
+    CL_Enemy_TickComboSwing004566a0, CL_Enemy_TickComboSwing004566a0,
+    CL_Arcia_Attack10_004567b0, CL_Unk00456900, CL_Player_StateAirSkill20eTick,
+    CL_Player_StateAirDropTick, CL_Player_StateAirDiveTick, CL_Enemy_TickAirRecovery00456bb0,
+    CL_Arcia_Attack16_00456c60, CL_Player_StateSkill20cTick,
+    CL_Player_StateSkillMultiSeTick, CL_Player_StateCustomClipTick,
+    CL_Enemy_TickLeapAttack00457010,
+  };
+  const uint8_t index = static_cast<uint8_t*>(actor)[0x1df9];
+  table[index](actor);
+}
+
+// 0x00457190: reset the prior attack hook before entering the selected attack.
+extern "C" void CL_CDECL CL_Arcia_AttackEnter_00457190(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  CL_Player_ResetAttackSubstateAndInvokeHook(act);
+  act[0x1ec7] = static_cast<uint8_t>(act[0x1df9] + 0x10U);
+  CL_Arcia_AttackDispatch_00457170(act);
+}
+
+// 0x00455390 FUN_00455390 (Arcia state 4 enter)
+extern "C" void CL_CDECL CL_Arcia_State4Enter_00455390(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  const uint8_t form = *menu_slot_u8(0x00ad2e91U);
+  CL_Player_ResetAttackSubstateAndInvokeHook(act);
+  act[0x1df6] = 1U;
+  act[0x1ecc] = 0U;
+  CL_Cpc_SetMotionClipBlend(act, 0x12U, 15U);
+  CL_Player_ZeroVel(act);
+  if (rd_i16(act, 0x1e5cU) == -1) { // 0x004553c3..0x004553e0
+    act[0x1e1c] = 0U;
+    wr_u32(act, 0x1dd0U, rd_u32(act, 0x744U));
+  } else {
+    wr_u32(act, 0x200U, rd_u32(menu_slot_u8(form ? 0x00ad5438U : 0x00ad53d0U), 0U));
+    wr_u32(act, 0x210U, rd_u32(menu_slot_u8(form ? 0x00ad543cU : 0x00ad53d4U), 0U));
+    act[0x1e1c] = 1U;
+    wr_u32(act, 0x1dd4U, rd_u32(act, 0x1e60U));
+    wr_u32(act, 0x1dd0U, rd_u32(act, 0x1e60U));
+  }
+  CL_Sound_PlayActorCatSe(5U, 0, reinterpret_cast<const float*>(act + 0x750U), act);
+}
+
+// 0x00455530 FUN_00455530 (Arcia state 8 tick)
+extern "C" void CL_CDECL CL_Arcia_State8Tick_00455530(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  const uint8_t form = *menu_slot_u8(0x00ad2e91U);
+  const uint8_t direction = act[0x1e1c];
+  const uint8_t rows[8][4] = {{2,30,32,0}, {2,30,22,0}, {2,30,32,0},
+                              {2,30,22,0}, {2,30,32,0}, {2,30,32,0},
+                              {2,30,32,0}, {2,30,32,0}};
+  const uint8_t* row = rows[direction + 4U * form];
+  if (act[0x1d9] != 0U) {
+    if (act[0x1df6] != 1U) {
+      if (CL_Player_CheckFall(act) != 0U) return;
+    } else if (rd_f32(act, 0x754U) >= rd_f32(act, 0x240U)) {
+      wr_u32(act, 0x1f8U, 0U);
+      wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+    } else {
+      CL_Player_StepVel(act);
+    }
+  }
+  if (CL_Player_CheckSwordHit(act) != 0U) return;
+  wr_u32(act, 0x1dd0U, rd_u32(act, 0x744U));
+  wr_u32(act, 0x1dd4U, rd_u32(act, 0x744U));
+  const int16_t frame = rd_i16(act, 0x6d8U);
+  const uint8_t sub = act[0x1d9];
+  if (direction == 2U) {
+    if (form != 0U && frame == 15) CL_Sound_PlayActorBoneSe(0x20900U, act, 0, 0U);
+    act[0x1d9] = 1U;
+    act[0x1df6] = 1U;
+    if ((act[0x716] & 2U) != 0U) {
+      CL_Player_ZeroVel(act);
+      CL_Actor_SetState(act, 0U);
+    }
+  } else if (direction == 0U && form != 0U) {
+    if (sub == 0U) { act[0x1df6] = 0U; act[0x1d9] = 1U; }
+    else if (sub == 1U) {
+      if (frame == 10) CL_Sound_PlayActorBoneSe(0x20900U, act, 0, 0U);
+      if (frame == 28) CL_Sound_PlayActorBoneSe(0x20a00U, act, 0, 0U);
+      if (frame > 27) act[0x1df6] = 3U;
+      if ((act[0x716] & 2U) != 0U) {
+        act[0x1df9] = 16U;
+        CL_Actor_SetState(act, 16U);
+      }
+    }
+  } else if (direction == 0U && form == 0U) {
+    if (sub == 0U) { act[0x1df6] = 0U; act[0x1d9] = 1U; }
+    else if (sub == 1U && frame > 3) { act[0x1df6] = 1U; act[0x1d9] = 2U; }
+    else if (sub == 2U && frame > 40) {
+      if (rd_f32(act, 0x240U) - rd_f32(act, 0x754U) > 3.0f) CL_Actor_SetState(act, 13U);
+      else if (CL_Player_CheckFootGround(act) != 0U) {
+        CL_Sound_PlayActorCatSe(5U, 1, reinterpret_cast<const float*>(act + 0x750U), act);
+        act[0x1df6] = 0U; act[0x1d9] = 3U;
+      }
+    } else if (sub == 3U && (act[0x716] & 2U) != 0U) CL_Actor_SetState(act, 0U);
+  } else if (direction == 1U || direction == 3U) {
+    if (sub == 0U) { act[0x1df6] = 0U; act[0x1d9] = 1U; }
+    else if (sub == 1U && frame > row[0]) {
+      if (form != 0U) CL_Sound_PlayActorBoneSe(0x20800U, act, 0, 0U);
+      act[0x1df6] = 1U; act[0x1d9] = 2U;
+    } else if (sub == 2U && frame > row[1]) {
+      if (rd_f32(act, 0x240U) - rd_f32(act, 0x754U) > 3.0f) CL_Actor_SetState(act, 13U);
+      else if (CL_Player_CheckFootGround(act) != 0U) {
+        const uint16_t clip = rd_u16(act, 0x6a4U);
+        if (clip != 30U && clip != 32U)
+          CL_Sound_PlayActorCatSe(5U, 1, reinterpret_cast<const float*>(act + 0x750U), act);
+        act[0x1df6] = 0U; act[0x1d9] = 3U;
+      }
+    } else if (sub == 3U) {
+      if (frame > row[2]) act[0x1df6] = 0U;
+      if ((act[0x716] & 2U) != 0U) {
+        if (form == 0U) wr_u16(act, 0x1ec0U, 0x222U);
+        CL_Actor_SetState(act, 0U);
+      }
+    }
+  }
+}
+
+// 0x004559a0 FUN_004559a0 (Arcia state 8 enter)
+extern "C" void CL_CDECL CL_Arcia_State8Enter_004559a0(void* actor) {
+  struct MotionRow { uint16_t clip[2]; uint8_t sub[4]; };
+  // 0x00592f70, indexed by the byte at actor +0x1e1c.
+  static constexpr MotionRow rows[] = {
+      {{28U, 576U}, {52U, 56U, 0U, 0U}},
+      {{30U, 578U}, {53U, 57U, 0U, 0U}},
+      {{26U, 574U}, {54U, 58U, 0U, 0U}},
+      {{32U, 580U}, {55U, 59U, 0U, 0U}},
+  };
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  const MotionRow& row = rows[act[0x1e1c]];
+  CL_Player_ResetAttackSubstateAndInvokeHook(act);
+  CL_Player_ZeroVel(act);
+  wr_u32(act, 0x1f8U, 0U);
+  wr_u32(act, 0x208U, 0x3dc8b439U);
+  if (act[0x1df8] == 1U) { // 0x004559cc..0x004559ed
+    wr_u32(act, 0x1dd4U, rd_u32(act, 0x1dd0U));
+    wr_u32(act, 0x744U, rd_u32(act, 0x1dd0U));
+  }
+  const uint8_t form = *menu_slot_u8(0x00ad2e91U);
+  act[0x1ecc] = 0U;
+  act[0x1ec7] = row.sub[form];
+  CL_Cpc_SetMotionClipBlend(act, row.clip[form], 10U);
+}
+
+// 0x00455a60 FUN_00455a60 (Arcia state 9 enter)
+extern "C" void CL_CDECL CL_Arcia_State9Enter_00455a60(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  CL_Player_ResetAttackSubstateAndInvokeHook(act);
+  act[0x1df6] = 1U;
+  act[0x1ecc] = 0U;
+  wr_u32(act, 0x1f8U, 0U);
+  // 0x00455a81..0x00455ac4 scales the two horizontal velocity components.
+  constexpr float kScale = 1.000499963760376f; // 0x00593048
+  wr_f32(act, 0x1f4U, rd_f32(act, 0x1e4U) * kScale);
+  wr_f32(act, 0x1fcU, rd_f32(act, 0x1ecU) * kScale);
+  wr_u32(act, 0x208U, rd_u32(menu_slot_u8(0x00ad53ccU), 0U));
+  wr_u32(act, 0x210U, 0U);
+  wr_u32(act, 0x20cU, 0U);
+  wr_u32(act, 0x204U, 0U);
+  wr_u32(act, 0x200U, 0U);
+  act[0x1ecc] = 0U;
+  CL_Cpc_SetMotionClipBlend(act, *menu_slot_u8(0x00ad2e91U) != 0U ? 0x22eU : 0x16U, 30U);
+  CL_Cam_AddShakeActorPos(act, 0.0f, 0);
+}
+
+// 0x00455bd0 FUN_00455bd0 (Arcia state 11 tick)
+extern "C" void CL_CDECL CL_Arcia_State11Tick_00455bd0(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  wr_u16(act, 0x1e08U, 0xffffU);
+  if (rd_i16(act, 0x1e0cU) != 0) {
+    wr_u16(act, 0x1e0aU, static_cast<uint16_t>(rd_u16(act, 0x1e0aU) - 1U));
+    // 0x00455bee..0x00455bf6 tests the decremented word as signed.
+    if (rd_i16(act, 0x1e0aU) <= 0) CL_Actor_SetState(act, 10U);
+  }
+}
+
+// 0x00453d80 FUN_00453d80 (Arcia idle tick)
+extern "C" void CL_CDECL CL_Arcia_IdleTick_00453d80(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  if (CL_Player_CheckFall(act) != 0U || CL_Player_CheckSwordHit(act) != 0U) return;
+  const bool transformed = *menu_slot_u8(0x00ad2e91U) != 0U;
+  switch (act[0x1d9]) {
+    case 0:
+      act[0x1d9] = 1U;
+      wr_u16(act, 0x1e0aU, static_cast<uint16_t>((CL_Alg_Rand16() & 0x3fU) + 0x12cU));
+      // 0x00453dd1 falls through into case 1.
+      [[fallthrough]];
+    case 1:
+      if (act[0x1ecc] == 1U) { act[0x1d9] = 0U; return; }
+      wr_u16(act, 0x1e0aU, static_cast<uint16_t>(rd_u16(act, 0x1e0aU) - 1U));
+      if (rd_u16(act, 0x1e0aU) != 0U) return;
+      act[0x1ecc] = 0U;
+      CL_Cpc_SetMotionClipBlend(act, transformed ? 0x246U : 2U, 20U);
+      act[0x1d9] = 2U;
+      [[fallthrough]];
+    case 2:
+      if (act[0x1ecc] != 0U) {
+        CL_Cpc_SetLayerMotionClip(act, 1U, transformed ? 43U : 1U, 20U);
+        act[0x1d9] = 0U;
+      } else if ((act[0x716] & 2U) != 0U) {
+        CL_Cpc_SetMotionClipBlend(act, transformed ? 42U : 0U, 20U);
+        act[0x1d9] = 0U;
+      }
+      return;
+    default: return;
+  }
+}
+
 // 0x0047bcd0 FUN_0047bcd0 (state_idle_enter)
 // @verified: emu_ab
 // @vita: yes
@@ -1365,7 +1968,8 @@ static void CL_CDECL state_idle_enter(uint8_t* act) {
   wr_u32(act, 0x1dd8U, 0U);
   if (rd_u16(act, 0x1ceU) == 0U) {
     if (rd_u16(act, 0x6a4U) != 0U) {
-      CL_Cpc_SetMotionClipBlend(act, (act[0x1e11] != 0U) ? 0x2aU : 0U, 0x1eU);
+      // 0x0047bd52 selects the idle clip from the global form byte.
+      CL_Cpc_SetMotionClipBlend(act, (*menu_slot_u8(0x00ad2e91U) != 0U) ? 0x2aU : 0U, 0x1eU);
     }
   } else if (rd_u16(act, 0x6a4U) != 0U) {
     CL_Cpc_SetMotionClip(act, 0U);
@@ -1401,19 +2005,20 @@ static void CL_CDECL state_idle_fidget_tick(uint8_t* act) {
 // 0x0047bbe0 FUN_0047bbe0 (state_idle_regen_tick)
 // @verified: emu_ab
 // @vita: yes
-static void CL_CDECL state_idle_regen_tick(uint8_t* act) {
+extern "C" void CL_CDECL CL_Player_IdleRegenTick_0047bbe0(uint8_t* act) {
   int32_t& tmr = *reinterpret_cast<int32_t*>(pwork_u8(0x00681558U));
   const uint8_t* boss = reinterpret_cast<const uint8_t*>(CL_Handle_Resolve(rd_u32(menu_slot_u8(0x00ad6144U), 0U)));
   if ((boss && rd_i16(boss, 0x1e0cU) < 1) || *menu_slot_u8(0x00ad6384U) != 0U || rd_i16(act, 0x1e0cU) < 1) {
     tmr = 0x3c;
     return;
   }
-  const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
-  const int16_t max_hp = st ? rd_i16(st, 0U) : 200;
   const uint8_t ph = act[0x1db];
   if (ph == 0U) {
     --tmr;
     if (tmr != 0) return;
+    // 0x0047bc42..0x0047bc4f directly reads the health descriptor here.
+    const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
+    const int16_t max_hp = rd_i16(st, 0U);
     if (max_hp <= rd_i16(act, 0x1e0cU)) {
       tmr = 0x3c;
       return;
@@ -1429,9 +2034,12 @@ static void CL_CDECL state_idle_regen_tick(uint8_t* act) {
     }
     return;
   }
-  int16_t hp = static_cast<int16_t>(rd_i16(act, 0x1e0cU) + 1);
+  // 0x0047bc76..0x0047bc87 increments and clamps before the word store.
+  const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
+  const int16_t max_hp = rd_i16(st, 0U);
+  int32_t hp = static_cast<int32_t>(rd_i16(act, 0x1e0cU)) + 1;
   if (hp > max_hp) hp = max_hp;
-  wr_i16(act, 0x1e0cU, hp);
+  wr_i16(act, 0x1e0cU, static_cast<int16_t>(hp));
   act[0x1db] = 2U;
   if (--tmr == 0) {
     tmr = 0x1e;
@@ -1445,7 +2053,7 @@ static void CL_CDECL state_idle_regen_tick(uint8_t* act) {
 static void CL_CDECL state_idle_tick(uint8_t* act) {
   if (rd_u16(act, 0x1ceU) == 0U) {
     if (CL_Player_IsButtonEnabled(7, 2) != 0U) {
-      state_idle_regen_tick(act);
+      CL_Player_IdleRegenTick_0047bbe0(act);
     }
     state_idle_fidget_tick(act);
   }
@@ -1465,7 +2073,8 @@ static void CL_CDECL state_turn_enter(uint8_t* act) {
   wr_u32(act, 0x1dd0U, rd_u32(act, 0x744U));
   CL_Player_ZeroVel(act);
   const uint16_t m = rd_u16(act, 0x6a4U);
-  const uint32_t next_clip = (act[0x1e11] != 0U) ? 0x22U : 0x0cU;
+  // 0x0047bed0 and 0x0047beee read the global form byte.
+  const uint32_t next_clip = (*menu_slot_u8(0x00ad2e91U) != 0U) ? 0x22U : 0x0cU;
   if (m != 0x20U && m != 0x1eU) {
     CL_Cpc_SetMotionClipBlend(act, next_clip, 0x1eU);
   } else {
@@ -1530,7 +2139,8 @@ extern "C" void CL_CDECL state_walk_select_clip(uint8_t* act) {
 static void CL_CDECL state_walk_enter(uint8_t* act) {
   uint8_t* act_slot = CL_Actor_GetBySlot(act[0x20]);
   act[0x1e0e] = 0xffU;
-  CL_Sound_PlayActorCatSe(6U, 5, reinterpret_cast<const float*>(act_slot + 0x750U), act_slot);
+  // 0x0047c1f2..0x0047c203 reads form from the slot and passes the actor to sound.
+  CL_Sound_PlayActorCatSe(6U, 5, reinterpret_cast<const float*>(act + 0x750U), act);
   act[0x1df6] = 0U;
   CL_Player_ZeroVel(act);
   const int16_t stick = rd_i16(act, 0x1e5cU);
@@ -1538,12 +2148,12 @@ static void CL_CDECL state_walk_enter(uint8_t* act) {
   if ((rd_u32(act, 0x1e6cU) & 0xf000U) != 0U) {
     oct = static_cast<int32_t>(stick) >> 5;
   } else {
-    oct = (((static_cast<int32_t>(stick) + 0x10) >> 5) & 0xff) % 0xff;
-    oct &= 7;
+    // 0x0047c238..0x0047c25b: both remainders retain the dividend's sign.
+    oct = (((static_cast<int32_t>(stick) + 0x10) >> 5) % 0xff) % 8;
   }
   act[0x1e0e] = static_cast<uint8_t>(oct);
   wr_u16(act, 0x1e2U, static_cast<uint16_t>(oct));
-  const uint8_t lk = act[0x1e11];
+  const uint8_t lk = act_slot[0x39];
   const float* p53 = reinterpret_cast<const float*>(menu_slot_u8(0x00ad53a0U));
   switch (oct) {
     case 0:
@@ -1593,6 +2203,8 @@ static void CL_CDECL state_walk_tick(uint8_t* act) {
   int32_t oct;
   if ((held & 0xf000U) != 0U) oct = static_cast<int32_t>(stick) >> 5;
   else oct = (((static_cast<int32_t>(stick) + 0x10) >> 5) & 0xff) % 0xff & 7;
+  // 0x0047bfad..0x0047bfd3 dispatches on the stored low byte.
+  oct = static_cast<uint8_t>(oct);
   act[0x1e0e] = static_cast<uint8_t>(oct);
   if (CL_Player_CheckQuickTurn(act) != 0U) return;
   if (oct == 0) {
@@ -1732,7 +2344,13 @@ static void CL_CDECL state_jump_tick(uint8_t* act) {
       state_run_steer(act);
       CL_Player_ApplyVelFromYaw(act);
       if (rd_f32(act, 0x1f8U) >= 0.0f) {
-        if (rd_i16(act, 0x1ceU) == 0 && rd_i16(act, 0x1e2U) == 0) {
+        if (rd_i16(act, 0x1ceU) == 0) {
+          // 0x0047c808 branches straight to attack only after upward motion ends.
+          if (rd_i16(act, 0x1e2U) != 0) {
+            act[0x1df9] = 0x14U;
+            CL_Actor_SetState(act, 0x10U);
+            return;
+          }
           act[0x1d9] = (rd_i16(act, 0x1deU) != 0) ? 4U : 2U;
         } else {
           act[0x1d9] = 2U;
@@ -1750,11 +2368,8 @@ static void CL_CDECL state_jump_tick(uint8_t* act) {
           wr_u16(act, 0x1e2U, 1U);
         }
       }
-      if (rd_i16(act, 0x1e2U) != 0) {
-        act[0x1df9] = 0x14U;
-        CL_Actor_SetState(act, 0x10U);
-        return;
-      }
+      // 0x0047c8a5..0x0047c8ad leaves a queued attack for a later tick.
+      if (rd_i16(act, 0x1e2U) != 0) return;
       CL_Player_CheckAttackTrigger(act);
       break;
     }
@@ -2002,6 +2617,19 @@ static void CL_CDECL state_dodge_tick(uint8_t* act) {
   }
 }
 
+// 0x0047d480 FUN_0047d480 (state_st10_enter / knockdown get-up enter)
+// Disassembly: 0x0047d480..0x0047d4b5
+// @verified: emu_ab
+// @vita: yes
+static void CL_CDECL state_st10_enter(uint8_t* act) {
+  act[0x1df6] = 3U;                       // 0x0047d486: mov byte ptr [esi+0x1df6], 0x3
+  CL_Player_ZeroVel(act);                 // 0x0047d48d: call 0x47ef50
+  CL_Cpc_SetMotionClip(act, 0x11aU);      // 0x0047d492..0x0047d498: push 0x11a; call 0x4efb60
+  act[0x1e1e] = 0U;                       // 0x0047d4a2
+  act[0x1e1d] = 0U;                       // 0x0047d4a8
+  act[0x1e1c] = 0U;                       // 0x0047d4ae
+}
+
 // 0x0047d440 FUN_0047d440 (state_st10_tick)
 // @verified: emu_ab
 // @vita: yes
@@ -2018,7 +2646,8 @@ static void CL_CDECL state_st10_tick(uint8_t* act) {
 static void CL_CDECL state_lock_turn_enter(uint8_t* act) {
   act[0x1df6] = 0U;
   CL_Player_ZeroVel(act);
-  CL_Cpc_SetMotionClip(act, (act[0x1e11] != 0U) ? 0x22U : 0x0cU);
+  // 0x0047d632 selects the clip from the global form byte.
+  CL_Cpc_SetMotionClip(act, (*menu_slot_u8(0x00ad2e91U) != 0U) ? 0x22U : 0x0cU);
 }
 
 // 0x0047d550 FUN_0047d550 (state_lock_turn_tick)
@@ -2116,10 +2745,33 @@ static void CL_CDECL state_hit_stagger_tick(uint8_t* act) {
     wr_f32(act, 0x200U, rd_f32(act, 0x200U) * 0.9f);
     wr_f32(act, 0x210U, rd_f32(act, 0x210U) * 0.9f);
   }
+  // 0x004796fb..0x0047970d dispatches the selected hit reaction directly.
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-  const uint32_t* hit_tbl = cl_ptr32_decode<uint32_t>(rd_u32(desc, 0x64U));
-  CLPlayerStateFn fn = reinterpret_cast<CLPlayerStateFn>(cl_ptr32_decode<void>(hit_tbl[act[0x1dfb]]));
-  fn(act);
+  const uint32_t* hit_tbl = desc ? cl_ptr32_decode<uint32_t>(rd_u32(desc, 0x64U)) : nullptr;
+  const uint8_t sub = act[0x1dfb];
+  if (hit_tbl && sub < 10U) {
+    CLPlayerStateFn fn = reinterpret_cast<CLPlayerStateFn>(cl_ptr32_decode<void>(hit_tbl[sub]));
+    if (fn) fn(act);
+  }
+}
+
+// 0x0047d690 FUN_0047d690 (state_fall_enter)
+// @verified: emu_ab
+// @vita: yes
+static void CL_CDECL state_fall_enter(uint8_t* act) {
+  act[0x1df6] = 1U;
+  wr_u32(act, 0x210U, 0U);
+  wr_u32(act, 0x20cU, 0U);
+  wr_u32(act, 0x204U, 0U);
+  wr_u32(act, 0x200U, 0U);
+  wr_f32(act, 0x1f8U, rd_f32(act, 0x1f8U) * 1.5f);
+  wr_f32(act, 0x1f4U, rd_f32(act, 0x1e4U) * 1.0007f);
+  wr_f32(act, 0x1fcU, rd_f32(act, 0x1ecU) * 1.0007f);
+  CL_Cpc_SetMotionClipBlend(act, 0x16U, 0x32U);
+  CL_Player_StepVel(act);
+  act[0x1e1e] = 0U;
+  act[0x1e1d] = 0U;
+  act[0x1e1c] = 0U;
 }
 
 // 0x0047d720 FUN_0047d720 (state_land_heavy_enter)
@@ -2163,8 +2815,8 @@ static void CL_CDECL state_knockback_enter(uint8_t* act) {
   act[0x1df6] = 0U;
   wr_u32(act, 0x1f8U, 0U);
   wr_f32(act, 0x208U, *reinterpret_cast<const float*>(menu_slot_u8(0x00ad53ccU)) * 0.6f);
-  wr_f32(act, 0x1f4U, rd_f32(act, 0x1e4U) * 0.4f);
-  wr_f32(act, 0x1fcU, rd_f32(act, 0x1ecU) * 0.4f);
+  wr_f32(act, 0x1f4U, rd_f32(act, 0x1f4U) * 0.4f); // 0x0047d816..0x0047d822
+  wr_f32(act, 0x1fcU, rd_f32(act, 0x1fcU) * 0.4f); // 0x0047d828..0x0047d834
   wr_f32(act, 0x200U, rd_f32(act, 0x200U) * 0.4f);
   wr_f32(act, 0x204U, -(rd_f32(act, 0x204U) * 0.3f));
   wr_f32(act, 0x20cU, -(rd_f32(act, 0x20cU) * 0.3f));
@@ -3345,8 +3997,52 @@ extern "C" void CL_CDECL CL_Player_SpawnAt(void* actor_obj, const float* pos4, c
 
 extern "C" void CL_CDECL CL_Cloth_Step(void* actor_obj); // 0x00433190
 extern "C" void CL_CDECL CL_Cloth_Hook_00433fd0(void* actor_v, int32_t pass_mode, int32_t stage); // 0x00433fd0
+extern "C" void CL_CDECL CL_Cloth_HookArcia_004344f0(void* actor_v, int32_t pass_mode, int32_t stage); // 0x004344f0
 
 // helper: initialize host/Vita 32-bit encoded CLActorDesc vtables
+// 0x0047b560 (bounds 0x0047b560..0x0047b5c0, Sieg desc+0x54 / words[21] damage callback)
+extern "C" uint32_t CL_CDECL CL_Player_DmgCb_0047b560(void* actor) {
+  if (CL_Pad_SetVibration(0, 0, 0, 0, 0) == 0U) {                        // 0x0047b562..0x0047b56c
+    (void)CL_Pad_SetVibration(6, 10, 0x50, -1, 0);                       // 0x0047b56e..0x0047b577
+  }
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  const int16_t hp = rd_i16(act, 0x1e0cU);                               // 0x0047b584
+  const int32_t dmg = static_cast<int32_t>(rd_u32(act, 0x1e18U));        // 0x0047b58b
+  const int32_t rem = static_cast<int32_t>(hp) - dmg;                    // 0x0047b591..0x0047b594
+  if (rem > 0) {                                                         // 0x0047b597..0x0047b599
+    act[0x23U] = 0U;                                                     // 0x0047b59b
+    return 0U;
+  }
+  if (act[0x23U] == 0U && rem >= -0x29) {                                // 0x0047b5a3..0x0047b5ae
+    act[0x23U] = 1U;                                                     // 0x0047b5b2
+    wr_i16(act, 0x1e0cU, static_cast<int16_t>(static_cast<int32_t>(hp) - rem - 1)); // 0x0047b5b0..0x0047b5b7
+  }
+  return 0U;                                                             // 0x0047b5be
+}
+
+extern "C" void CL_CDECL CL_Player_State0_IdleInit(void*);
+extern "C" void CL_CDECL CL_Player_State1_TurnInit(void*);
+extern "C" void CL_CDECL CL_Player_State2_WalkInit(void*);
+extern "C" void CL_CDECL CL_Player_State3_RunInit(void*);
+extern "C" void CL_CDECL CL_Player_State5_LandInit(void*);
+extern "C" void CL_CDECL CL_Player_StateKnockbackBlendInit(void*);
+extern "C" void CL_CDECL CL_Player_StateDeathClip11cInit(void*);
+extern "C" void CL_CDECL CL_Player_ToggleLegionAssistMode00455c90(void*);
+extern "C" void CL_CDECL CL_Player_StateFallInit(void*);
+extern "C" void CL_CDECL CL_Player_StateEmoteClip2Init(void*);
+extern "C" void CL_CDECL CL_Player_StateGuardBreakInit(void*);
+extern "C" void CL_CDECL CL_Player_State17_HitInit(void*);
+extern "C" void CL_CDECL CL_Player_TurnYawStepTick(void*);
+extern "C" void CL_CDECL CL_Player_State2_WalkTick(void*);
+extern "C" void CL_CDECL CL_Player_State3_RunTick(void*);
+extern "C" void CL_CDECL CL_Unk00455450(void*);
+extern "C" void CL_CDECL CL_Unk00455a30(void*);
+extern "C" void CL_CDECL CL_Player_StateAttackRecoveryTick(void*);
+extern "C" void CL_CDECL CL_Unk00455c50(void*);
+extern "C" void CL_CDECL CL_Unk00455d10(void*);
+extern "C" void CL_CDECL CL_Actor_SpWaitAnimEnd00455da0(void*);
+extern "C" void CL_CDECL CL_Player_StateRollOrStepTick(void*);
+
 static void ensure_descs_init(void) {
   if (g_PlayerDescsInited) return;
   g_PlayerDescsInited = true;
@@ -3363,7 +4059,7 @@ static void ensure_descs_init(void) {
   g_Desc0.words[17] = cl_ptr32_encode(kFootProbe0);
   g_Desc0.words[19] = cl_ptr32_encode(kHurtProbe0);
   g_Desc0.words[20] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_Tick));
-  g_Desc0.words[21] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Sound_PlayActorCatSe));
+  g_Desc0.words[21] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_DmgCb_0047b560));  // 0x0047b560 (0x005c7838+0x54)
   g_Desc0.words[22] = cl_ptr32_encode(g_Desc0.state_enter_ptrs);
   g_Desc0.words[23] = cl_ptr32_encode(g_Desc0.state_tick_ptrs);
   g_Desc0.words[24] = cl_ptr32_encode(g_Desc0.extra_enter_ptrs); // 0x005c3f74 hit enter table
@@ -3403,14 +4099,14 @@ static void ensure_descs_init(void) {
     cl_ptr32_encode(reinterpret_cast<const void*>(state_run_enter)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_jump_run_enter)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_land_enter)),
-    cl_ptr32_encode(reinterpret_cast<const void*>(state_idle_enter)),
-    cl_ptr32_encode(reinterpret_cast<const void*>(state_idle_enter)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State7_Init)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State7_Init)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_dodge_enter)),
-    cl_ptr32_encode(reinterpret_cast<const void*>(state_idle_enter)),
-    cl_ptr32_encode(reinterpret_cast<const void*>(state_idle_enter)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(state_ledge_fall_enter)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(state_st10_enter)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_hit_air_enter)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_lock_turn_enter)),
-    cl_ptr32_encode(reinterpret_cast<const void*>(state_idle_enter)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(state_fall_enter)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_land_heavy_enter)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_knockback_enter)),
     cl_ptr32_encode(reinterpret_cast<const void*>(state_substate_enter)),
@@ -3442,12 +4138,14 @@ static void ensure_descs_init(void) {
   };
   // Map indices accurately against 0x005c76e4:
   // 0:47ba60(idle), 1:47bda0(turn), 2:47bf20(walk), 3:47c4d0(run), 4:47c710(jump), 5:47ce70(land),
-  // 6:noop, 7:47cf20(fall), 8:47cf70(dodge), 9:47d390(ledge_fall), 10:47d440(st10), 11:47d4c0(timer),
-  // 12:47d550(lock_turn), 13:47d650(land_heavy), 14:unused, 15:47d740(land_heavy), 16:noop, 17:state_substate
+  // 6:405ba0(noop), 7:47cf20(fall), 8:47cf70(dodge), 9:47d390(ledge_fall), 10:47d440(st10), 11:47d4c0(timer),
+  // 12:47d550(lock_turn), 13:47d650(fall_tick), 14:4600c0(emote_wait), 15:47d740(land_heavy), 16:478810(substate), 17:4796a0(hit_stagger)
   g_Desc0.state_tick_ptrs[5]  = cl_ptr32_encode(reinterpret_cast<const void*>(state_jump_run_tick));
+  g_Desc0.state_tick_ptrs[6]  = cl_ptr32_encode(reinterpret_cast<const void*>(CL_NoOp_00405ba0));
   g_Desc0.state_tick_ptrs[10] = cl_ptr32_encode(reinterpret_cast<const void*>(state_st10_tick));
   g_Desc0.state_tick_ptrs[12] = cl_ptr32_encode(reinterpret_cast<const void*>(state_lock_turn_tick));
-  g_Desc0.state_tick_ptrs[13] = cl_ptr32_encode(reinterpret_cast<const void*>(state_land_heavy_tick));
+  g_Desc0.state_tick_ptrs[13] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Unk0047d650));
+  g_Desc0.state_tick_ptrs[14] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_State10_DownTick));
   g_Desc0.state_tick_ptrs[15] = cl_ptr32_encode(reinterpret_cast<const void*>(state_land_heavy_tick));
   g_Desc0.state_enter_ptrs[17] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State17_HitEnter));
   g_Desc0.state_tick_ptrs[16] = cl_ptr32_encode(reinterpret_cast<const void*>(state_substate_tick));
@@ -3488,8 +4186,69 @@ static void ensure_descs_init(void) {
   };
   memcpy(g_Desc0.substate_ptrs, s_fn, sizeof(s_fn));
 
-  g_Desc1 = g_Desc0;
+  // 0x005c78e8 shares the scalar defaults and generic hit tables with Sieg.
+  memcpy(g_Desc1.words, g_Desc0.words, sizeof(g_Desc1.words));
+  memcpy(g_Desc1.extra_enter_ptrs, g_Desc0.extra_enter_ptrs, sizeof(g_Desc1.extra_enter_ptrs));
+  memcpy(g_Desc1.extra_tick_ptrs, g_Desc0.extra_tick_ptrs, sizeof(g_Desc1.extra_tick_ptrs));
+  // 0x005c453c and 0x005c44f4: Arcia state tables, including the two null slots.
+  const uint32_t arcia_enter[18] = {
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State0_IdleInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State1_TurnInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State2_WalkInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State3_RunInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_State4Enter_00455390)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State5_LandInit)),
+    0U,
+    0U,
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_State8Enter_004559a0)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_State9Enter_00455a60)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_StateKnockbackBlendInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_StateDeathClip11cInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_ToggleLegionAssistMode00455c90)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_StateFallInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_StateEmoteClip2Init)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_StateGuardBreakInit)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_AttackEnter_00457190)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State17_HitInit)),
+  };
+  const uint32_t arcia_tick[18] = {
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_IdleTick_00453d80)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_TurnYawStepTick)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State2_WalkTick)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_State3_RunTick)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_State4Tick_00454e30)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Unk00455450)),
+    0U,
+    0U,
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_State8Tick_00455530)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Unk00455a30)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_StateAttackRecoveryTick)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_State11Tick_00455bd0)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Unk00455c50)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Unk00455d10)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Actor_SpWaitAnimEnd00455da0)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Player_StateRollOrStepTick)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(CL_Arcia_AttackDispatch_00457170)),
+    cl_ptr32_encode(reinterpret_cast<const void*>(state_hit_stagger_tick)),
+  };
+  memcpy(g_Desc1.state_enter_ptrs, arcia_enter, sizeof(arcia_enter));
+  memcpy(g_Desc1.state_tick_ptrs, arcia_tick, sizeof(arcia_tick));
+  g_Desc1.words[22] = cl_ptr32_encode(g_Desc1.state_enter_ptrs);
+  g_Desc1.words[23] = cl_ptr32_encode(g_Desc1.state_tick_ptrs);
+  // 0x005c78e8 +0x60/+0x64: Arcia uses the generic hit reactions,
+  // whereas Sieg overrides enter 1 and tick 1/2 (0x0047970a, 0x00479733).
+  g_Desc1.extra_enter_ptrs[1] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_Hit1_Init));
+  g_Desc1.extra_tick_ptrs[1] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_Hit1_Tick));
+  g_Desc1.extra_tick_ptrs[2] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_Hit2_Tick));
+  g_Desc1.words[24] = cl_ptr32_encode(g_Desc1.extra_enter_ptrs);
+  g_Desc1.words[25] = cl_ptr32_encode(g_Desc1.extra_tick_ptrs);
   g_Desc1.words[17] = cl_ptr32_encode(kFootProbe1);
+  g_Desc1.words[18] = 0x060001ffU;  // 0x005c78e8+0x48
+  g_Desc1.words[19] = cl_ptr32_encode(kHurtProbe1); // 0x005945d8
+  g_Desc1.words[21] = 0U;           // 0x005c78e8+0x54 (Arcia has no dmg_cb)
+  g_Desc1.words[26] = 0U;           // 0x005c78e8+0x68 (Arcia has no sp_disp)
+  g_Desc1.words[28] = 0x40800000U;  // 0x005c78e8+0x70
+  g_Desc1.words[30] = 0xc0e00000U;  // 0x005c78e8+0x78
   g_Desc2 = g_Desc0;
   // 0x005c7838 + 0x6c -> 0x005c1228 { 0x00433190, 0x00433fd0, 0x00433fd0, 0x00433fd0 }
   static uint32_t s_sieg_hook_005c1228[4] = {};
@@ -3498,6 +4257,11 @@ static void ensure_descs_init(void) {
   s_sieg_hook_005c1228[2] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Cloth_Hook_00433fd0));
   s_sieg_hook_005c1228[3] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Cloth_Hook_00433fd0));
   g_Desc0.words[27] = cl_ptr32_encode(s_sieg_hook_005c1228);
+  // 0x005c78e8+0x6c -> 0x005c1548 { 0x004344f0, 0, 0, 0x004344f0 }.
+  static uint32_t s_arcia_hook_005c1548[4] = {};
+  s_arcia_hook_005c1548[0] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Cloth_HookArcia_004344f0));
+  s_arcia_hook_005c1548[3] = s_arcia_hook_005c1548[0];
+  g_Desc1.words[27] = cl_ptr32_encode(s_arcia_hook_005c1548);
   (void)kIdleFidgetClip; (void)kIdleFidgetFlag; (void)kGuardRegenWait;
   (void)state_hit_air_enter; (void)state_knockback_enter;
 #if !defined(CL_WIN32_HOOK)
@@ -3803,19 +4567,19 @@ extern "C" void CL_CDECL CL_Legion_SteerYaw(uint8_t* act, int32_t mode) {
   }
   if (mode == 0) {
     const float* tgt_pos = cl_ptr32_decode<float>(rd_u32(act, 0x288U));
-    if (tgt_pos) {
-      float delta[4] = {};
-      CL_Vec4_SubProxy(delta, reinterpret_cast<const float*>(act + 0x750U), tgt_pos);
-      if (CL_Vec3_LengthProxy(delta) > 0.1f) {
-        float ang = CL_Vec3_Atan2XZ(delta) + 3.1415927f;
-        if (ang > 3.1415927f) ang -= 6.2831855f;
-        else if (ang < -3.1415927f) ang += 6.2831855f;
-        wr_f32(act, 0x278U, ang);
-      }
+    // 0x0047e64d..0x0047e660 passes actor+0x288 directly to the vector helper.
+    float delta[4] = {};
+    CL_Vec4_SubProxy(delta, reinterpret_cast<const float*>(act + 0x750U), tgt_pos);
+    if (CL_Vec3_LengthProxy(delta) > 0.1f) {
+      float ang = CL_Vec3_Atan2XZ(delta) + 3.1415927f;
+      if (ang > 3.1415927f) ang -= 6.2831855f;
+      else if (ang < -3.1415927f) ang += 6.2831855f;
+      wr_f32(act, 0x278U, ang);
     }
   } else {
     const uint8_t* tgt = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
-    if (tgt) wr_f32(act, 0x278U, rd_f32(tgt, 0xa8U));
+    // 0x0047e636..0x0047e642 reads target+0xa8 unconditionally.
+    wr_f32(act, 0x278U, rd_f32(tgt, 0xa8U));
   }
   float diff = rd_f32(act, 0x278U) - rd_f32(act, 0x744U);
   if (diff > 3.1415927f) diff -= 6.2831855f;
@@ -3848,5 +4612,13 @@ extern "C" uint32_t CL_CDECL CL_Actor_CheckBoneGroundHeight(const uint8_t* act, 
   CL_TempMat_TransformVec3Mat(out_v, in_v);
   return (ground_y - 3.0f < out_v[1]) ? 1U : 0U;
 }
+
+// 0x00450df0, 0x004513c0, 0x00451460, 0x00451b40, 0x00451f20:
+// Exported entry points for slot 0x60 (player/clone) actor descriptor table resolution.
+extern "C" void CL_CDECL CL_Player_VA_00450df0(void* actor) { substate2_tick(static_cast<uint8_t*>(actor)); }
+extern "C" void CL_CDECL CL_Player_VA_004513c0(void* actor) { substate5_tick(static_cast<uint8_t*>(actor)); }
+extern "C" void CL_CDECL CL_Player_VA_00451460(void* actor) { substate_combo_tick(static_cast<uint8_t*>(actor)); }
+extern "C" void CL_CDECL CL_Player_VA_00451b40(void* actor) { substate_burst_slash_tick(static_cast<uint8_t*>(actor)); }
+extern "C" void CL_CDECL CL_Player_VA_00451f20(void* actor) { substate_air_dive_tick(static_cast<uint8_t*>(actor)); }
 
 } // namespace cl_decomp

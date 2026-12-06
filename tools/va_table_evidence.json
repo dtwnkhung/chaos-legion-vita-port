@@ -1,0 +1,22 @@
+{
+  "0x005b9f00": "Mutable callback slot, not proven static dispatch table. 0x0041f56e writes 0x0041f910 to this address; original pre-init value alone is insufficient. Indirect consumer xref pending.",
+  "0x005c1b38": "Mixed contiguous run / dispatch unproven for missing prefix. Data pointer 0x005c7c00 references interior 0x005c1b74; no original indirect consumer of prefix 0x005c1b38 recovered.",
+  "0x005c1f48": "Proven indexed dispatch: 0x00437781 call dword ptr [4*ecx+0x005c1f48], index is actor substate +0x1df9.",
+  "0x005c3660": "Mixed contiguous run. 0x0044d09d loads handler from [4*ecx+0x005c3664] (interior base); 0x005c8700 points at interior 0x005c3688. Missing prefix entry 0x005c3660 has no recovered consumer.",
+  "0x005c3c2c": "Mixed contiguous run, not one semantic table. 0x0044f689 calls [4*eax+0x005c3d34]; descriptor fields 0x005cac20..2c point to interior 0x005c3c94/3c4c/3d04/3cdc. Missing prefix consumer unproven.",
+  "0x005c6698": "Mixed contiguous run: proven indexed dispatch at interior 0x005c66a4 via 0x00470ced call [4*ecx+0x005c66a4]. Missing prefix 0x005c6698 is not proven part of that table.",
+  "0x005c67b0": "Mixed contiguous run: proven indexed dispatch at interior 0x005c67bc via 0x004712c6 call [4*ecx+0x005c67bc]. Missing prefix consumer unproven; adjacency alone is insufficient.",
+  "0x005c695c": "Proven indexed dispatch: 0x0047233c call dword ptr [4*ecx+0x005c695c], index loaded signed from actor+0x2d2 at 0x00472335.",
+  "0x005c76e4": "State tick table: descriptor tick pointers at 0x005c7894 and 0x005c79f4 reference this run. Port directly binds state_idle_tick/state_turn_tick with annotated VAs. Original generic +0x5c state-table dispatch is shared; specific descriptor consumer xref pending.",
+  "0x00604888": "Original mutable dispatch:00517637 call[00604888]; init00517840/00517878 calls00514b40, stores both targets00517851..006d/00517889..009f then tailcalls. Both thunks initially bound; separate scalar ARGB005174eb/XRGB00517642 and MMX0051772a paths retain width&3 fallback. Qualified symbolic bindings recognized by scanner.",
+  "0x005913b8": "Original constructor00402b16 selects table; Init00402c00 calls [vtable+4] at00402c05. Portable adapters now annotated and bound; Init tests low AL per00402c11.",
+  "0x0059abbc": "Font QueryInterface005114f2 wired at constructor0051154e; original00511524 calls AddRef [vtable+4]. Four-byte object/table handles decoded on host.",
+  "0x0059abe8": "Sprite QueryInterface005116c0 wired at constructor00512002; original005116f2 calls AddRef [vtable+4].",
+  "0x0059b63c": "Buffer QueryInterface00520d66 wired at constructor00520dad; output clear00520d6c, IID compares00520d7e/8f and AddRef indirect00520d9b.",
+  "0x0059e664": "Scalar deleting destructor00558f50 wired in constructor00558410. Original00558f53 calls destructor005584a0; bit0 test00558f58 and free00558f60.",
+  "0x0059e9b8": "Scalar deleting destructor0055bcf0 wired in constructor0055b990. Original0055bcf3 calls0055b9c0, flags bit0 at0055bcf8.",
+  "0x0059eb10": "Scalar deleting destructor0055daa0 wired in constructor0055d620; normal destructor0055d650 restores base vtable. Original0055daa3 calls0055d650.",
+  "0x0059eb60": "Prefix0055da60 is the FINAL slot of preceding0059eb10 vtable (index20), not unused adjacency. Wired there. Interior0059eb64 slot0 now binds0055df30 from constructor0055dac0; original0055df33 calls0055dae0.",
+  "0x0059ed98": "Prefix0056ffe0 is LAST slot(index26) of prior0059ed30 (constructed0056febc/0056feea), not adjacency. Standalone slot0059ed98 binds its callback translation: enter+0xa0, optional error/user callback+0xb8/bc, unsigned nonzero delay01c734bc, leave. Interior0059ed9c slot0 binds005706b0 in constructor00570240.",
+  "0x0059f12c": "Two adjacent vtables: singleton0059f12c renderer deleting00571740 (constructor005711bc); stream table starts0059f130 deleting00571bb0 (constructor0057180b). Both slots bound, distinct destructors005711d0/00571830, original renderer sample release/delete and embedded source+0xc preserved."
+}

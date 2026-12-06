@@ -13,6 +13,7 @@
 #include <cstring>
 
 namespace cl_globals {
+extern uint32_t g_SndVtbl_0059e6d8[8];
 uint32_t g_Unk01c7339c = 0U;            // 0x01c7339c
 // g_SoundBaseDir_01c733ac moved to cl_globals.h/.cpp
 int32_t  g_SceneMatStackDepth = 0;      // 0x01b4eeb8
@@ -76,15 +77,21 @@ extern "C" void CL_CDECL CL_TexMgr_SetUseDirectPathThunk(uint32_t enable) {
 // 0x00541a60 FUN_00541a60 (CL_Tex_ReadU16)
 // @verified: emu_ab
 // @vita: yes
-extern "C" uint16_t CL_CDECL CL_Tex_ReadU16(const uint16_t* p) {
-  return *p;
+extern "C" uint16_t CL_CDECL CL_Tex_ReadU16(const void* p) {
+  // 00541a66..00541a6b reads two bytes, without an alignment precondition.
+  uint16_t value;
+  memcpy(&value, p, sizeof(value));
+  return value;
 }
 
 // 0x00541a70 FUN_00541a70 (CL_Tex_ReadU32)
 // @verified: emu_ab
 // @vita: yes
-extern "C" uint32_t CL_CDECL CL_Tex_ReadU32(const uint32_t* p) {
-  return *p;
+extern "C" uint32_t CL_CDECL CL_Tex_ReadU32(const void* p) {
+  // 00541a78..00541a8f assembles four bytes, including unaligned BMP fields.
+  uint32_t value;
+  memcpy(&value, p, sizeof(value));
+  return value;
 }
 
 // 0x00541460 FUN_00541460 (CL_Color_MaxRgbChannel)
@@ -7315,6 +7322,31 @@ extern "C" uint8_t CL_THISCALL CL_IKSoundMgr_Init_00558500(void* self_v, const u
   return 1U;
 }
 
+extern "C" void CL_CDECL CL_SndFade_Ctor1_0055b9c0(void*);
+
+// 0x00558f40 Original vtable+0x60 getter, mov eax,[ecx+0x84].
+extern "C" int32_t CL_THISCALL CL_IKSoundMgr_GetMode00558f40(void* self) {
+  int32_t value;
+  std::memcpy(&value, static_cast<uint8_t*>(self)+0x84,4);
+  return value;
+}
+
+// 0x005584a0 IKSoundMgr destructor (normal SEH path 005584bd..005584e1).
+extern "C" void CL_THISCALL CL_IKSoundMgr_Dtor005584a0(void* self) {
+  uint32_t* p = static_cast<uint32_t*>(self);
+  p[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uintptr_t, g_IKSoundMgrVtbl_0059e664, 0x0059e664));
+  CL_IKSoundMgr_Shutdown_005585a0(self);
+  CL_SndFade_Ctor1_0055b9c0(static_cast<uint8_t*>(self) + 4U);
+  p[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_SndVtbl_0059e6d8, 0x0059e6d8));
+}
+
+// 0x00558f50 Scalar deleting destructor, 00558f58 tests byte flags & 1.
+extern "C" void* CL_THISCALL CL_IKSoundMgr_Delete00558f50(void* self, uint32_t flags) {
+  CL_IKSoundMgr_Dtor005584a0(self);
+  if ((flags & 1U) != 0U) free(self);
+  return self;
+}
+
 // 0x00558410 FUN_00558410 (CL_IKSoundMgr_Ctor_00558410)
 // @verified: emu_ab
 // @vita: no
@@ -7325,8 +7357,10 @@ extern "C" void* CL_THISCALL CL_IKSoundMgr_Ctor_00558410(void* self_v) {
   fade_vt[1] = reinterpret_cast<uintptr_t>(&CL_SndFade_Start_0055b9f0);
   fade_vt[2] = reinterpret_cast<uintptr_t>(&CL_SndFade_Reset_0055ba20);
   uintptr_t* mgr_vt = CL_GLOBAL_PTR(uintptr_t, g_IKSoundMgrVtbl_0059e664, 0x0059e664);
+  mgr_vt[0] = reinterpret_cast<uintptr_t>(&CL_IKSoundMgr_Delete00558f50);
   mgr_vt[1] = reinterpret_cast<uintptr_t>(&CL_IKSoundMgr_Init_00558500);
   mgr_vt[2] = reinterpret_cast<uintptr_t>(&CL_IKSoundMgr_Shutdown_005585a0);
+  mgr_vt[24] = reinterpret_cast<uintptr_t>(&CL_IKSoundMgr_GetMode00558f40);
   CL_SndFade_Ctor0_0055b990(static_cast<uint8_t*>(self_v) + 4U);
   uint32_t* p = static_cast<uint32_t*>(self_v);
   for (int i = 0xd; i <= 0x17; ++i) {

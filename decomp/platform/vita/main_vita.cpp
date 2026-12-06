@@ -3,16 +3,25 @@
 #include "cl_platform.h"
 #include "d3d8_shim.h"
 #include "cl_trainer.h"
+#include "cl_vita_gfx_defaults.h"
 #include "audio/dsound_vita.h"
 #include <psp2/ctrl.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
 #include <psp2/touch.h>
+#ifdef CL_VITA3K_SOAK_TEST
+#include <vitaGL.h>
+#endif
+#include <malloc.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <vector>
 
 extern "C" void* __wrap_memcpy(void* dest, const void* src, size_t n) {
@@ -37,6 +46,15 @@ extern "C" int32_t  CL_CDECL    CL_VfsReadFile(const char* path, void* dst_buf);
 extern "C" void     CL_CDECL    CL_Sound_InitSystem(void);
 extern "C" void     CL_CDECL    CL_Movie_InitSystem(void);
 extern "C" void     CL_CDECL    CL_Title_StopMovie(void);
+extern "C" void     CL_CDECL    CL_ToggleFrameBufferIdx(void);
+extern "C" void     CL_CDECL    CL_RotateRenderSlotIndices(void);
+extern "C" uint32_t CL_CDECL    CL_ResetDrawQueuesBack(void);
+extern "C" int32_t  CL_CDECL    CL_BeginFrameD3D(void);
+extern "C" int32_t  CL_CDECL    CL_EndFrameD3D(void);
+extern "C" uint32_t CL_THISCALL CL_SceneWrapper_Init(void* self);
+extern "C" void     CL_CDECL    CL_D3D_ResetAllStates(void);
+extern "C" void     CL_CDECL    CL_D3D_ClearBackBuffer(void);
+extern "C" void     CL_CDECL    CL_ResetDrawLists(void);
 extern "C" void     CL_CDECL    CL_Player_EnsureActorDescs(void);
 extern "C" void     CL_CDECL    CL_Enemy_EnsureActorDescs(void);
 extern "C" int32_t  CL_CDECL    CL_Cpc_BuildSkeletonNodes(uint32_t* bone_ptr32_arr, const void* skel_hdr);
@@ -56,6 +74,28 @@ extern "C" void     CL_CDECL    CL_Scene_RenderModel(void* scene_model);
 extern "C" void     CL_CDECL    CL_Mat4_Identity(float* out);
 extern "C" float*   CL_STDCALL  CL_Mat4_Mul(float* out, const float* a, const float* b);
 extern "C" void     CL_CDECL    CL_Mat4_ApplyEulerYXZ(float* out, const float* in, const float* euler_xyz);
+extern "C" uint32_t CL_CDECL    CL_MainGameInit(void);
+extern "C" void     CL_CDECL    CL_MainGameShutdown(void);
+extern "C" void     CL_CDECL    CL_NewGame_InitSaveParams(uint8_t char_id);
+extern "C" void     CL_CDECL    CL_Combat_InitArenaState(void);
+extern "C" uint32_t CL_CDECL    CL_Combat_LoadPhaseStep(void);
+extern "C" void     CL_CDECL    CL_Combat_UpdateActive(void);
+extern "C" void     CL_CDECL    CL_SelectRenderCmdPtr(void);
+extern "C" void     CL_CDECL    CL_ClearDrawQueuesFront(void);
+extern "C" void     CL_CDECL    CL_Stage_ClearRenderLists(int32_t mode);
+extern "C" void     CL_CDECL    CL_ActorList_Reset(void);
+extern "C" void     CL_CDECL    CL_Actors_SyncDesc6C(void);
+extern "C" void     CL_CDECL    CL_Hud_LoadStageCockpitAndMinimap0040ee10(void);
+extern "C" void     CL_CDECL    CL_Hud_Update0040efc0(void* player0);
+extern "C" void     CL_CDECL    CL_Hud_Draw(void);
+extern "C" void     CL_CDECL    CL_Hud_Shutdown(void);
+extern "C" void     CL_CDECL    CL_GameMode_ResetWork(void);
+extern "C" void     CL_CDECL    CL_Stage_ResultStep(void);
+extern "C" void     CL_CDECL    CL_ItemIcon_Draw(int32_t item_id);
+extern "C" void     CL_CDECL    CL_ItemIcon_Unload(void);
+extern "C" void     CL_CDECL    CL_Stage_IntermissionStep(void);
+extern "C" void     CL_CDECL    CL_Stage_BonusUnlockPrompt(void);
+extern "C" void     CL_CDECL    CL_Stage_CreditsStep(void);
 }
 
 namespace {
@@ -363,7 +403,302 @@ void run_verify_3d_stage_and_sieg(void* fw) {
   sceClibPrintf("[CL-3D-VERIFY] Completed animated Idle + Cloth + GCS lighting dump!\n");
 }
 
+#ifdef CL_VITA3K_SOAK_TEST
+void soak_log_line(bool truncate, const char* fmt, ...) {
+  char buf[512]{};
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  sceClibPrintf("%s", buf);
+  const int flags = truncate
+      ? (SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC)
+      : (SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND);
+  SceUID fd = sceIoOpen("ux0:data/chaos_legion/soak_report.txt", flags, 0777);
+  if (fd >= 0) {
+    sceIoWrite(fd, buf, strlen(buf));
+    sceIoClose(fd);
+  }
+}
+
+void log_soak_mem(const char* tag, int extra = -1) {
+  const struct mallinfo mi = mallinfo();
+  SceKernelFreeMemorySizeInfo fmem{};
+  fmem.size = sizeof(fmem);
+  sceKernelGetFreeMemorySize(&fmem);
+  void* brk = sbrk(0);
+  SceKernelMemBlockInfo mbi{};
+  mbi.size = sizeof(mbi);
+  if (brk && brk != reinterpret_cast<void*>(-1)) {
+    sceKernelGetMemBlockInfoByAddr(static_cast<uint8_t*>(brk) - 16, &mbi);
+  }
+  if (extra >= 0) {
+    sceClibPrintf("[SOAK-MEM] %s step=%d heap(used=%u free=%u arena=%u) brk=%p mb(base=%p size=%u) sysfree(user=%d)\n",
+                  tag, extra, static_cast<unsigned>(mi.uordblks),
+                  static_cast<unsigned>(mi.fordblks), static_cast<unsigned>(mi.arena),
+                  brk, mbi.mappedBase, static_cast<unsigned>(mbi.mappedSize),
+                  fmem.size_user);
+  } else {
+    sceClibPrintf("[SOAK-MEM] %s heap(used=%u free=%u arena=%u) brk=%p mb(base=%p size=%u) sysfree(user=%d)\n",
+                  tag, static_cast<unsigned>(mi.uordblks),
+                  static_cast<unsigned>(mi.fordblks), static_cast<unsigned>(mi.arena),
+                  brk, mbi.mappedBase, static_cast<unsigned>(mbi.mappedSize),
+                  fmem.size_user);
+  }
+}
+
+void run_soak_all_stages(void* fw) {
+  using namespace cl_decomp;
+  soak_log_line(true, "[SOAK] Vita3K All-39-Stages Soak Test Starting...\n");
+
+  if (cl_plat_d3d_create(fw, nullptr) < 0) {
+    soak_log_line(false, "[SOAK] FAIL: cl_plat_d3d_create failed\n");
+    return;
+  }
+  CL_SceneWrapper_Init(reinterpret_cast<uint8_t*>(fw) + 0x2a5b8U);
+  CL_D3D_ResetAllStates();
+  cl_globals::g_D3DShaderCapMode = 1U;
+  cl_globals::g_D3DMaxTexStages = 2U;
+  cl_globals::g_D3DHasMultitex = 1U;
+  cl_globals::g_D3DVertexBlendEnable = 1U;
+  cl_plat_init_vita_low_gfx_state();
+  if (CL_MainGameInit() != 1U) {
+    soak_log_line(false, "[SOAK] FAIL: CL_MainGameInit failed\n");
+    return;
+  }
+  CL_D3D_InitShaders();
+  CL_Player_EnsureActorDescs();
+  CL_Enemy_EnsureActorDescs();
+  CL_NewGame_InitSaveParams(0U);
+  log_soak_mem("after_init");
+  for (int i = 0; i < 4; ++i) cl_globals::g_PadStickAngle[i] = -1;
+  for (int i = 0; i < 8; ++i) cl_globals::g_PadAxisRaw[i] = 0x80U;
+  cl_globals::g_InputEnabledA = 1U;
+  cl_globals::g_InputEnabledB = 1U;
+  cl_globals::g_InputActivePort = 0;
+
+  uint8_t* mc = reinterpret_cast<uint8_t*>(cl_globals::g_MissionConfigWork);
+  uint8_t* msd = reinterpret_cast<uint8_t*>(cl_globals::g_MenuSlotData);
+  uint8_t* p0 = reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf);
+  void* dev = reinterpret_cast<void*>(cl_globals::g_D3DDeviceGlobal);
+
+  // Optional single-stage visual verification mode via ux0:data/chaos_legion/soak_stage.txt
+  uint8_t st_first = 1U;
+  uint8_t st_last = 39U;
+  bool single_stage_visual = false;
+  {
+    SceUID sfd = sceIoOpen("ux0:data/chaos_legion/soak_stage.txt", SCE_O_RDONLY, 0);
+    if (sfd >= 0) {
+      char sbuf[32]{};
+      const int rd = sceIoRead(sfd, sbuf, sizeof(sbuf) - 1U);
+      sceIoClose(sfd);
+      if (rd > 0) {
+        const int parsed = atoi(sbuf);
+        if (parsed >= 1 && parsed <= 39) {
+          st_first = static_cast<uint8_t>(parsed);
+          st_last = static_cast<uint8_t>(parsed);
+          single_stage_visual = true;
+          cl_trainer_state().enabled = true;
+          cl_trainer_apply_qa_preset();
+          soak_log_line(false, "[SOAK] Single-stage QA visual verify: ST%02u (QA preset ON)\n", parsed);
+        }
+      }
+    }
+  }
+
+  for (uint8_t st = st_first; st <= st_last; ++st) {
+    const uint8_t char_id = (st >= 22U && st <= 24U) ? 1U : 0U;
+    cl_globals::g_FadeReqType = 0U;
+    soak_log_line(false, "[SOAK] ST%02u START char=%u\n",
+                  static_cast<unsigned>(st), static_cast<unsigned>(char_id));
+    log_soak_mem("stage_pre", static_cast<int>(st));
+
+    memset(mc, 0, 0x1c0U);
+    mc[0x0e] = char_id;
+    mc[0x0f] = char_id;
+    mc[0x10] = st;
+    mc[0x06] = 0U;
+    mc[0x07] = 6U;
+    mc[0x12] = 0x7fU;
+    mc[0x13] = 100U;
+    const uint16_t hp200 = 200U;
+    memcpy(mc + 0x58U, &hp200, 2U);
+    memcpy(mc + 0x5aU, &hp200, 2U);
+    memcpy(mc + 0x1aU, &hp200, 2U);
+
+    *reinterpret_cast<uint16_t*>(msd + 0x3e0U) = 0U;
+    *reinterpret_cast<uint16_t*>(msd + 0x3e2U) = 0U;
+    for (int init_i = 0; init_i < 3; ++init_i) {
+      CL_Combat_InitArenaState();
+    }
+    *reinterpret_cast<uint16_t*>(msd + 0x3e4U) = 0U;
+    *reinterpret_cast<uint16_t*>(msd + 0x3e6U) = 0U;
+
+    int load_steps = 0;
+    for (; load_steps < 64; ++load_steps) {
+      const uint16_t sub = *reinterpret_cast<uint16_t*>(msd + 0x3e2U);
+      const uint16_t st_state = *reinterpret_cast<uint16_t*>(msd + 0x3e4U);
+      if (sub >= 1U) break;
+      if (st_state == 10U) break;
+      const uint16_t phase_step = *reinterpret_cast<uint16_t*>(msd + 0x3e6U);
+      CL_SelectRenderCmdPtr();
+      CL_ClearDrawQueuesFront();
+      CL_Combat_UpdateActive();
+      if (st == 1U) {
+        log_soak_mem("st01_load_step", static_cast<int>(phase_step));
+      }
+    }
+    const uint16_t final_sub = *reinterpret_cast<uint16_t*>(msd + 0x3e2U);
+    const uint16_t final_state = *reinterpret_cast<uint16_t*>(msd + 0x3e4U);
+    if (final_sub < 1U || final_state == 10U) {
+      soak_log_line(false, "[SOAK] ST%02u FAIL: load did not complete (sub=%u state=%u steps=%d)\n",
+                    static_cast<unsigned>(st), static_cast<unsigned>(final_sub),
+                    static_cast<unsigned>(final_state), load_steps);
+      CL_MainGameShutdown();
+      return;
+    }
+
+    // Skip intro cutscene
+    for (int f = 0; f < 2; ++f) {
+      cl_globals::g_PadBtnTrigArr[0] = 0x0800U;
+      CL_SelectRenderCmdPtr();
+      CL_ClearDrawQueuesFront();
+      CL_Combat_UpdateActive();
+    }
+    cl_globals::g_PadBtnTrigArr[0] = 0U;
+
+    // Run real render + combat ticks on Vita3K (flushing the full D3D8 draw queue)
+    const int n_frames = single_stage_visual ? 360 : 20;
+    for (int f = 0; f < n_frames; ++f) {
+      if (single_stage_visual) {
+        cl_trainer_apply_frame();
+        const uint8_t cut_flag = msd[0x00ad6384U - 0x00ad2a38U];
+        cl_globals::g_PadBtnTrigArr[0] = (cut_flag != 0U && (f % 4 == 0)) ? 0x0800U : 0U;
+      }
+      memcpy(p0 + 0x1e0cU, &hp200, 2U);
+      CL_ToggleFrameBufferIdx();
+      CL_RotateRenderSlotIndices();
+      CL_ResetDrawQueuesBack();
+      CL_SelectRenderCmdPtr();
+      CL_ClearDrawQueuesFront();
+      CL_ResetDrawLists();
+      CL_D3D_ClearBackBuffer();
+      CL_BeginFrameD3D();
+      CL_Combat_UpdateActive();
+      CL_EndFrameD3D();
+      if (single_stage_visual && (f == 40 || f == 120 || f == 240)) {
+        if (cl_vita_verify_3d_enabled()) {
+          char tga_path[128]{};
+          snprintf(tga_path, sizeof(tga_path), "ux0:data/chaos_legion/vita3k_st%02u_f%03d_cpu.tga",
+                   static_cast<unsigned>(st), f);
+          cl_vita_verify_3d_dump(tga_path);
+        }
+        const uint8_t cut_flag = msd[0x00ad6384U - 0x00ad2a38U];
+        const uint8_t fade_c6 = msd[0x00ad63c6U - 0x00ad2a38U];
+        uint32_t fade_col = 0U;
+        memcpy(&fade_col, msd + (0x00ad61a8U - 0x00ad2a38U), 4U);
+        const uint8_t* cam = cl_ptr32_decode<const uint8_t>(cl_globals::g_ActiveCameraPtr);
+        if (cam) {
+          float ce[3]{}, ca[3]{};
+          memcpy(ce, cam + 0x10U, 12U);
+          memcpy(ca, cam + 0x20U, 12U);
+          soak_log_line(false, "[SOAK-VIS] ST%02u f=%d cut=%u fade_c6=%u fade=0x%08x draws=%u cam_eye=(%.1f,%.1f,%.1f) cam_at=(%.1f,%.1f,%.1f)\n",
+                        static_cast<unsigned>(st), f, static_cast<unsigned>(cut_flag),
+                        static_cast<unsigned>(fade_c6), static_cast<unsigned>(fade_col),
+                        static_cast<unsigned>(cl_globals::g_D3DDrawCallCount),
+                        ce[0], ce[1], ce[2], ca[0], ca[1], ca[2]);
+        }
+        uint32_t ah = 0U;
+        memcpy(&ah, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+        while (ah != 0U) {
+          const uint8_t* a = cl_ptr32_decode<const uint8_t>(ah);
+          if (!a) break;
+          int16_t slot = 0;
+          memcpy(&slot, a + 0x1ceU, 2U);
+          float ap[3]{};
+          memcpy(ap, a + 0x750U, 12U);
+          float b2y = 0.0f, b3y = 0.0f;
+          if (a[0x71cU] >= 4U) {
+            const uint8_t* b2 = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(a + 0x2e4U + 8U));
+            const uint8_t* b3 = cl_ptr32_decode<const uint8_t>(*reinterpret_cast<const uint32_t*>(a + 0x2e4U + 12U));
+            if (b2) memcpy(&b2y, b2 + 0xf4U, 4U);
+            if (b3) memcpy(&b3y, b3 + 0xf4U, 4U);
+          }
+          soak_log_line(false, "[SOAK-ACT] slot=0x%02x pos=(%.1f,%.1f,%.1f) st=%u bn2y=%.1f bn3y=%.1f\n",
+                        static_cast<unsigned>(slot & 0xff), ap[0], ap[1], ap[2],
+                        static_cast<unsigned>(a[0x1df7U]), b2y, b3y);
+          memcpy(&ah, a + 0x0cU, 4U);
+        }
+      }
+      if (f == 19 && st <= 5U && cl_vita_verify_3d_enabled()) {
+        char tga_path[128]{};
+        snprintf(tga_path, sizeof(tga_path), "ux0:data/chaos_legion/r12_st%02u.tga", static_cast<unsigned>(st));
+        cl_vita_verify_3d_dump(tga_path);
+      }
+      cl_plat_d3d_present(dev);
+    }
+    cl_globals::g_PadBtnTrigArr[0] = 0U;
+
+    CL_Actors_SyncDesc6C();
+    int actor_cnt = 0;
+    uint32_t cur_h = 0U;
+    memcpy(&cur_h, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+    while (cur_h != 0U && actor_cnt < 256) {
+      uint8_t* act = cl_ptr32_decode<uint8_t>(cur_h);
+      if (!act) break;
+      CL_Actor_UpdateBoneMatrices(act);
+      ++actor_cnt;
+      memcpy(&cur_h, act + 0x0cU, 4U);
+    }
+
+    CL_Stage_ClearRenderLists(2);
+    CL_ActorList_Reset();
+    CL_Hud_Shutdown();
+
+    soak_log_line(false, "[SOAK] ST%02u OK load_steps=%d actors=%d\n",
+                  static_cast<unsigned>(st), load_steps, actor_cnt);
+    log_soak_mem("stage_done", static_cast<int>(st));
+  }
+
+  // Post-stage Result / Intermission / Bonus / Credits smoke
+  {
+    int16_t* gm16 = reinterpret_cast<int16_t*>(cl_globals::g_GameModeWork);
+    uint32_t* trig = reinterpret_cast<uint32_t*>(cl_globals::g_PadBtnTrigArr);
+    CL_GameMode_ResetWork();
+    gm16[1] = 2; gm16[2] = 6; gm16[3] = 5; gm16[4] = 0;
+    trig[0] = 0x880U;
+    CL_Stage_ResultStep();
+    mc[0] = 1U;
+    CL_Stage_IntermissionStep();
+    mc[0] = 0U;
+    CL_Stage_BonusUnlockPrompt();
+    for (int f = 0; f < 5; ++f) {
+      trig[0] = (f == 2) ? 0x0800U : 0U;
+      CL_Stage_CreditsStep();
+    }
+    trig[0] = 0U;
+  }
+
+  // Exercise all 64 stage-result item icons (TIM\item\ITM_00..ITM_63 + Rlt_000..063) + OOB guard
+  for (int32_t item_id = 0; item_id < 64; ++item_id) {
+    CL_ItemIcon_Draw(item_id);
+  }
+  CL_ItemIcon_Draw(64);
+  CL_ItemIcon_Draw(-1);
+  CL_ItemIcon_Unload();
+  soak_log_line(false, "[SOAK] ITEM_ICONS_64_OK\n");
+
+  soak_log_line(false, "[SOAK] ALL_39_STAGES_PASSED\n");
+  CL_MainGameShutdown();
+}
+#endif // CL_VITA3K_SOAK_TEST
+
 } // namespace
+
+extern "C" {
+__attribute__((used)) unsigned int sceUserMainThreadStackSize = 2U * 1024U * 1024U; // 2 MiB main thread stack on PS Vita
+__attribute__((used)) unsigned int _newlib_heap_size_user = 192U * 1024U * 1024U;   // 192 MiB Newlib heap (Extended Memory Mode ATTRIBUTE2=12)
+}
 
 int main(int argc, char* argv[]) {
   (void)argc;
@@ -391,6 +726,9 @@ int main(int argc, char* argv[]) {
   cl_globals::g_MainFrameworkBuf[0x2a5a5] = 1; // initial window active focus
   cl_globals::g_SubFrameworkMgr = reinterpret_cast<uintptr_t>(fw);
 
+#ifdef CL_VITA3K_SOAK_TEST
+  run_soak_all_stages(fw);
+#else
   if (cl_decomp::cl_vita_verify_3d_enabled()) {
     run_verify_3d_stage_and_sieg(fw);
   } else {
@@ -398,6 +736,7 @@ int main(int argc, char* argv[]) {
     char empty_cmd[] = "";
     cl_decomp::CL_WinMain(nullptr, nullptr, empty_cmd, 1);
   }
+#endif
 
   cl_decomp::CL_Title_StopMovie();
   cl_vita::audio_shutdown();

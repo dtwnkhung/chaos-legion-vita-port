@@ -1,3 +1,5 @@
+#include "cl_host_data.h"
+#include <cstdarg>
 #include "cl_types.h"
 #include "cl_globals.h"
 #include "cl_platform.h"
@@ -68,7 +70,6 @@ extern float    g_Unk0095d07c[64];
 extern uint32_t g_Unk00acaea0;
 extern uint32_t g_Unk00acaea4;
 extern int32_t  g_Unk00a5d160;
-extern uint8_t  g_Unk005c8ee8[0xc0];
 extern uint32_t g_Unk005cc7f8[0x80];
 extern uint32_t g_Unk005d6064[4];
 extern uint32_t g_Unk00630ba8;
@@ -88,7 +89,7 @@ extern uint32_t g_D3DXSavedFpuCw_00b4dad8;
 extern uint32_t g_D3DXFpuCw2_00b4dae0;
 extern uint32_t g_OleAut32Mod_01c734f0;
 extern int16_t  g_DShowPinName_0062ec28[8];
-extern uint32_t g_SoundObj_01c73330[28];
+extern uint32_t g_SoundObj_01c73330[22];
 } // namespace cl_globals
 
 namespace cl_decomp {
@@ -244,7 +245,9 @@ extern "C" void emu_get_last_msgbox(char* out_text, char* out_cap, uint32_t* out
   if (out_type) *out_type = g_emu_last_msgbox_type;
 }
 uint32_t cl_plat_get_ticks_ms(void) { return g_emu_ticks_ms; }
-void cl_plat_log(const char*, ...) {}
+void cl_plat_log(const char* fmt, ...) {
+  va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
+}
 void cl_plat_crt_srand(uint32_t seed) { g_emu_crt_rand_seed = seed; }
 int32_t cl_plat_crt_rand(void) {
   g_emu_crt_rand_seed = g_emu_crt_rand_seed * 0x343fdU + 0x269ec3U;
@@ -272,7 +275,7 @@ void* cl_plat_file_open_read(const char* path) {
   resolve_path(path, norm, sizeof(norm));
   FILE* f = fopen(norm, "rb");
   if (!f) {
-    f = fopen(path, "rb");
+    f = cl_host::open_data(path);
   }
   return f;
 }
@@ -302,7 +305,7 @@ void* cl_plat_file_open_mode(const char* path, uint32_t access, uint32_t creatio
     const char* mode = (access == 0x80000000U) ? "rb" : "r+b";
     f = fopen(norm, mode);
     if (!f && access == 0x80000000U) {
-      f = fopen(path, "rb");
+      f = cl_host::open_data(path);
     }
   }
   return f ? static_cast<void*>(f) : invalid_handle();
@@ -358,7 +361,7 @@ int32_t cl_plat_d3d_create_texture_from_file(const char* path, void** out) {
   char norm[768];
   resolve_path(path, norm, sizeof(norm));
   FILE* f = fopen(norm, "rb");
-  if (!f) f = fopen(path, "rb");
+  if (!f) f = cl_host::open_data(path);
   if (!f) return -1;
   uint8_t hdr[18] = {};
   const size_t n = fread(hdr, 1, sizeof(hdr), f);
@@ -901,8 +904,7 @@ extern "C" void* emu_resolve_global(uint32_t addr, uint32_t* out_size) {
     case 0x006732b4U: return ret(&g_MsgY, sizeof(g_MsgY));
     case 0x006732b8U: return ret(&g_MsgColor, sizeof(g_MsgColor));
     case 0x006732c0U: return ret(&g_MsgDrawActive, sizeof(g_MsgDrawActive));
-    case 0x006732c4U: return ret(g_MsgSlotIds, sizeof(g_MsgSlotIds));
-    case 0x006732c8U: return ret(g_MsgSlotLru, sizeof(g_MsgSlotLru));
+    case 0x006732c4U: return ret(g_MsgSlots, sizeof(g_MsgSlots));
     case 0x00673308U: return ret(g_MsgSlotTex, sizeof(g_MsgSlotTex));
     case 0x00673c00U: return ret(&g_DebugFlag, sizeof(g_DebugFlag));
     case 0x00673c04U: return ret(&g_GameFpsB, sizeof(g_GameFpsB));
@@ -937,7 +939,7 @@ extern "C" void* emu_resolve_global(uint32_t addr, uint32_t* out_size) {
     case 0x00674125U: return ret(&g_FadeG, sizeof(g_FadeG));
     case 0x00674126U: return ret(&g_FadeB, sizeof(g_FadeB));
     case 0x00674128U: return ret(&g_AnalogLastDirBit, sizeof(g_AnalogLastDirBit));
-    case 0x00674336U: return ret(&g_OptScreenDone, sizeof(g_OptScreenDone));
+    case 0x00674336U: return ret(reinterpret_cast<uint8_t*>(g_OptPageState_00674328) + 0x0eU, 1U);
     case 0x006754aeU: return ret(&g_UdConfGamepadFlag, sizeof(g_UdConfGamepadFlag));
     case 0x006754c0U: return ret(&g_AnalogRepeatTimer, sizeof(g_AnalogRepeatTimer));
     case 0x006754c4U: return ret(&g_AnalogRepeatState, sizeof(g_AnalogRepeatState));
@@ -1236,7 +1238,7 @@ extern "C" void* emu_resolve_global(uint32_t addr, uint32_t* out_size) {
     case 0x00673329U: return ret(&g_Unk00673329, sizeof(g_Unk00673329));
     case 0x00675460U: return ret(&g_Unk00675460, sizeof(g_Unk00675460));
     case 0x00675484U: return ret(&g_Unk00675484, sizeof(g_Unk00675484));
-    case 0x00674342U: return ret(&g_Unk00674342, sizeof(g_Unk00674342));
+    case 0x00674342U: return ret(reinterpret_cast<uint8_t*>(g_OptPageState_00674328) + 0x1aU, 2U);
     case 0x0067765aU: return ret(&g_McSaveCheckB, sizeof(g_McSaveCheckB));
     case 0x0067765eU: return ret(&g_McSaveCheckC, sizeof(g_McSaveCheckC));
     case 0x006776d4U: return ret(g_FontTexHandles, sizeof(g_FontTexHandles));
@@ -1425,7 +1427,6 @@ extern "C" void* emu_resolve_global(uint32_t addr, uint32_t* out_size) {
     case 0x00acaea0U: return ret(&g_Unk00acaea0, sizeof(g_Unk00acaea0));
     case 0x00acaea4U: return ret(&g_Unk00acaea4, sizeof(g_Unk00acaea4));
     case 0x00a5d160U: return ret(&g_Unk00a5d160, sizeof(g_Unk00a5d160));
-    case 0x005c8ee8U: return ret(g_Unk005c8ee8, sizeof(g_Unk005c8ee8));
     case 0x005cc7f8U: return ret(g_Unk005cc7f8, sizeof(g_Unk005cc7f8));
     case 0x005d6064U: return ret(g_Unk005d6064, sizeof(g_Unk005d6064));
     case 0x005d6364U: return ret(&g_D3DShadowMapCap_005d6364, sizeof(g_D3DShadowMapCap_005d6364));
@@ -1493,9 +1494,9 @@ extern "C" void* emu_resolve_global(uint32_t addr, uint32_t* out_size) {
     case 0x00674058U: return ret(g_Unk00674058, sizeof(g_Unk00674058));
     case 0x00674140U: return ret(g_Unk00674140, sizeof(g_Unk00674140));
     case 0x00674328U: return ret(g_OptPageState_00674328, sizeof(g_OptPageState_00674328));
-    case 0x00674338U: return ret(&g_OptCursor, sizeof(g_OptCursor));
-    case 0x0067433cU: return ret(&g_Unk0067433c, sizeof(g_Unk0067433c));
-    case 0x0067433eU: return ret(&g_Unk0067433e, sizeof(g_Unk0067433e));
+    case 0x00674338U: return ret(reinterpret_cast<uint8_t*>(g_OptPageState_00674328) + 0x10U, 4U);
+    case 0x0067433cU: return ret(reinterpret_cast<uint8_t*>(g_OptPageState_00674328) + 0x14U, 2U);
+    case 0x0067433eU: return ret(reinterpret_cast<uint8_t*>(g_OptPageState_00674328) + 0x16U, 2U);
     case 0x00674368U: return ret(g_SoundTestHitRects_00674368, sizeof(g_SoundTestHitRects_00674368));
     case 0x00674458U: return ret(g_OptionBgSprites_00674458, sizeof(g_OptionBgSprites_00674458));
     case 0x00674e18U: return ret(g_OptionFgSprites_00674e18, sizeof(g_OptionFgSprites_00674e18));

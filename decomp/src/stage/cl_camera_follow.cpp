@@ -965,10 +965,12 @@ extern "C" void CL_CDECL CL_Camera_UpdateFollow(void) {
       cam[0xd8U] = 0U;
     }
   } else {
-    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20U]) * 0x450U;
+    // 0x004e44fc..0x004e450d: 4 * (1 + 8 * 149) = 0x12a4 per slot.
+    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20U]) * 0x12a4U;
     float dummy[4] = {};
-    if (*menu_slot_u8(0x00ad2e9fU + slot_off) != 0U && CL_Camera_GetEffectOverride(dummy) == 0U) {
-      cam[0xd8U] = p0[0x1e11U] & 1U;
+    if (*menu_slot_u8(0x00ad2e9fU + slot_off) != 0U) {
+      // 0x004e4529..0x004e4537 clears lock while an effect overrides the camera.
+      cam[0xd8U] = (CL_Camera_GetEffectOverride(dummy) == 0U) ? (p0[0x1e11U] & 1U) : 0U;
     } else {
       const uint32_t rst_mask = CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410)[3] & 0xffffU;
       if ((rst_mask & btn_cur) != 0U) {
@@ -1043,7 +1045,8 @@ extern "C" void CL_CDECL CL_Camera_UpdateFollow(void) {
   const int32_t prev_preset = static_cast<int32_t>(cam[0xeaU]);
   int32_t cur_preset = 9;
   {
-    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20]) * 0x450U;
+    // 0x004e4821..0x004e486c computes the same 0x12a4-byte stride.
+    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20]) * 0x12a4U;
     if (rd_u16(p0, 0x1ceU) == 0U) {
       if (*menu_slot_u8(0x00ad2e91U + slot_off) != 0U) {
         const uint8_t mode = *menu_slot_u8(0x00ad2e92U + slot_off);
@@ -1418,7 +1421,8 @@ extern "C" void CL_CDECL CL_Camera_UpdateFollow(void) {
     if (cam[0x374U] != 0U) {
       cam[0xd9U] = 0U;
     }
-    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20U]) * 0x450U;
+    // 0x004e44fc..0x004e450d: 4 * (1 + 8 * 149) = 0x12a4 per slot.
+    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20U]) * 0x12a4U;
     float& damp = *reinterpret_cast<float*>(cam_work_u8() + (0x00a5eb8cU - 0x00a5e7f8U));
     if (cam[0x374U] == 0U && *menu_slot_u8(0x00ad2e91U + slot_off) == 0U) {
       damp += (damp_goal - damp) * 0.1f;
@@ -1452,7 +1456,8 @@ extern "C" void CL_CDECL CL_Camera_UpdateFollow(void) {
     CL_Vec4_Sub(look_vec, reinterpret_cast<const float*>(cam + 0x40U),
                 reinterpret_cast<const float*>(cam + 0x20U));
     const float look_yaw = CL_Vec3_NegXZAtan2(look_vec);
-    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20U]) * 0x450U;
+    // 0x004e44fc..0x004e450d: 4 * (1 + 8 * 149) = 0x12a4 per slot.
+    const uint32_t slot_off = static_cast<uint32_t>(p0[0x20U]) * 0x12a4U;
     float* cam_yaw_slot = reinterpret_cast<float*>(menu_slot_u8(0x00ad2e88U + slot_off));
     *cam_yaw_slot = look_yaw - (rd_f32(cam, 0x120U) + 3.1415927f);
     CL_WrapAnglePi(cam_yaw_slot);

@@ -1,3 +1,5 @@
+#include "cl_draw_bounds.h"
+#include "cl_port_guard.h"
 #include "d3d8_shim.h"
 #include "cl_globals.h"
 #include "cl_platform.h"
@@ -17,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cl_decomp {
@@ -57,6 +60,8 @@ float g_cpu_mat_diffuse[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 float g_cpu_mat_ambient[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 float g_cpu_mat_emissive[3] = { 0.0f, 0.0f, 0.0f };
 const VitaD3DTexture8Shim* g_cpu_tex0 = nullptr;
+const VitaD3DTexture8Shim* g_cpu_tex1 = nullptr;
+VitaD3D8FixedFuncState g_ff_state{};
 bool g_cpu_lighting = true;
 bool g_cpu_colorvertex = true;
 bool g_cpu_zenable = true;
@@ -512,11 +517,18 @@ struct ScratchBuf {
       uint32_t new_cap = (cap == 0U) ? 256U : cap;
       while (new_cap < count) new_cap *= 2U;
       T* next = reinterpret_cast<T*>(realloc(ptr, static_cast<size_t>(new_cap) * sizeof(T)));
-      if (!next) return ptr;
+      if (!next) return nullptr;
       ptr = next;
       cap = new_cap;
     }
     return ptr;
+  }
+  inline void trim_if_above(uint32_t max_keep_cap) {
+    if (cap > max_keep_cap) {
+      free(ptr);
+      ptr = nullptr;
+      cap = 0U;
+    }
   }
 };
 
@@ -529,7 +541,7 @@ uint32_t g_total_static_gpu_meshes = 0U;
 uint32_t g_static_cache_use_seq = 0U;
 uint32_t g_opt_vbo_hits = 0U;
 uint32_t g_opt_vbo_uploads = 0U;
-const cl_vita::CLTexture* g_last_hw_tex[8] = {};
+VitaD3D8TexStageCache g_tex_cache{};
 uint32_t g_rs_cache_vals[256] = {};
 bool g_rs_cache_valid[256] = {};
 bool g_frame_cleared = false;
@@ -578,6 +590,10 @@ inline void set_hw_color_scale(float scale) {
 void flush_2d_batch() {
   if (g_2d_batch_vcount == 0U) return;
   const uint32_t vc = g_2d_batch_vcount;
+  if (CL_PORT_GUARD(vc > kMax2DBatchVerts || vc % 3U != 0U, "invalid 2D triangle batch size")) {
+    g_2d_batch_vcount = 0U;
+    return;
+  }
   g_2d_batch_vcount = 0U;
   cl_vita::d3d8_draw_primitives_up(4U, g_2d_batch_verts, vc, true);
   ++g_perf_frame_up;
@@ -597,6 +613,8 @@ inline void load_2d_vert(cl_vita::CLVertex& dst, const uint8_t* s) {
   const float* uv = reinterpret_cast<const float*>(s + 0x18U);
   dst.u = uv[0];
   dst.v = uv[1];
+  dst.u1 = uv[0];
+  dst.v1 = uv[1];
 }
 
 void register_vb_cache(VitaD3DVertexBuffer8Shim* vb) {
@@ -687,6 +705,16 @@ void evict_oldest_static_gpu_mesh() {
   }
 }
 
+inline void ensure_static_mesh_vram_budget() {
+  constexpr uint32_t kMinFreeVramBytes = 8U * 1024U * 1024U;
+  uint32_t evicted = 0U;
+  while (g_total_static_gpu_meshes > 0U && evicted < 8U &&
+         (g_total_static_gpu_meshes >= 1024U || vglMemFree(VGL_MEM_VRAM) < kMinFreeVramBytes)) {
+    evict_oldest_static_gpu_mesh();
+    ++evicted;
+  }
+}
+
 struct VitaD3DDevice8Shim {
   void** vtable;
   int32_t ref_count;
@@ -715,7 +743,9 @@ uint32_t CL_STDCALL tex_Release(void* self) {
   auto* t = reinterpret_cast<VitaD3DTexture8Shim*>(self);
   if (--t->ref_count <= 0) {
     flush_2d_batch();
-    if (&t->tex == g_last_hw_tex[0]) g_last_hw_tex[0] = nullptr;
+    if (g_cpu_tex0 == t) g_cpu_tex0 = nullptr;
+    if (g_cpu_tex1 == t) g_cpu_tex1 = nullptr;
+    g_tex_cache.invalidate_released(t, &t->tex);
     cl_vita::d3d8_destroy_texture(&t->tex);
     delete t;
     return 0;
@@ -950,12 +980,12 @@ void draw_perf_hud_overlay(float fps, float avg_ms) {
   uint32_t vc = 0U;
   auto push_rect = [&](float x0, float y0, float x1, float y1, uint32_t abgr) {
     if (vc + 6U > 2048U) return;
-    hv[vc + 0] = { x0, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-    hv[vc + 1] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-    hv[vc + 2] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-    hv[vc + 3] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-    hv[vc + 4] = { x1, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-    hv[vc + 5] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
+    hv[vc + 0] = { x0, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+    hv[vc + 1] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+    hv[vc + 2] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+    hv[vc + 3] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+    hv[vc + 4] = { x1, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+    hv[vc + 5] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
     vc += 6U;
   };
 
@@ -994,6 +1024,8 @@ void draw_perf_hud_overlay(float fps, float avg_ms) {
   cl_vita::d3d8_set_vs_constant(16, ortho, 4);
   cl_vita::d3d8_set_color_scale(1.0f);
   cl_vita::d3d8_set_lighting_env(nullptr, 0.0f, false, false);
+  cl_vita::d3d8_set_material_sources(false, false, false);
+  cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
   cl_vita::d3d8_set_texture(0U, nullptr);
   cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZENABLE, 0U);
   cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZWRITEENABLE, 0U);
@@ -2211,7 +2243,7 @@ int32_t CL_STDCALL dev_Present(void*, const void*, const void*, void*, const voi
   g_vs_c_synced_dirty = true;
   g_last_hw_color_scale = -1.0f;
   memset(g_rs_cache_valid, 0, sizeof(g_rs_cache_valid));
-  memset(g_last_hw_tex, 0, sizeof(g_last_hw_tex));
+  g_tex_cache.reset_hw();
   return 0;
 }
 int32_t CL_STDCALL dev_BeginScene(void* self) {
@@ -2350,6 +2382,10 @@ int32_t CL_STDCALL dev_LightEnable(void*, uint32_t idx, int32_t enable) {
 }
 
 int32_t CL_STDCALL dev_SetRenderState(void*, uint32_t state, uint32_t value) {
+  g_ff_state.set_rs(state, value);
+  if (state == cl_vita::CL_RS_VERTEXBLEND) {
+    (void)CL_PORT_GUARD(value != 0U, "IDirect3DDevice8::SetRenderState(VERTEXBLEND != 0)");
+  }
   if (state == cl_vita::CL_RS_ZENABLE) g_cpu_zenable = (value != 0U);
   else if (state == cl_vita::CL_RS_ZWRITEENABLE) g_cpu_zwriteenable = (value != 0U);
   else if (state == cl_vita::CL_RS_ALPHATESTENABLE) g_cpu_alphatest = (value != 0U);
@@ -2375,7 +2411,8 @@ int32_t CL_STDCALL dev_SetRenderState(void*, uint32_t state, uint32_t value) {
     flush_2d_batch();
   }
   if (state == cl_vita::CL_RS_FOGENABLE || state == cl_vita::CL_RS_CULLMODE ||
-      state == 0x89U || state == 0x8bU || state == 0x8dU) {
+      state == 0x89U || state == 0x8bU || state == 0x8dU ||
+      (state >= 0x91U && state <= 0x94U) || state == cl_vita::CL_RS_ZBIAS) {
     g_2d_const_active = false;
   }
   cl_vita::d3d8_set_render_state(state, value);
@@ -2397,42 +2434,59 @@ const cl_vita::CLTexture* get_white_tex() {
 int32_t CL_STDCALL dev_SetTexture(void*, uint32_t stage, void* tex_com) {
   if (stage == 0U) {
     g_cpu_tex0 = reinterpret_cast<VitaD3DTexture8Shim*>(tex_com);
+  } else if (stage == 1U) {
+    g_cpu_tex1 = reinterpret_cast<VitaD3DTexture8Shim*>(tex_com);
   }
-  const cl_vita::CLTexture* ct = tex_com ? &reinterpret_cast<VitaD3DTexture8Shim*>(tex_com)->tex
-                                         : ((stage == 0U) ? get_white_tex() : nullptr);
-  if (stage < 8U && g_last_hw_tex[stage] == ct) {
+  g_tex_cache.set_cpu_tex(stage, tex_com);
+  const bool s0_use_tex = (stage != 0U) || g_ff_state.stage0_uses_texture_rgb();
+  const cl_vita::CLTexture* ct = (tex_com && s0_use_tex)
+      ? &reinterpret_cast<VitaD3DTexture8Shim*>(tex_com)->tex
+      : ((stage == 0U && s0_use_tex) ? get_white_tex() : nullptr);
+  if (g_tex_cache.is_hw_cached(stage, ct)) {
     return 0;
   }
   flush_2d_batch();
-  if (stage < 8U) g_last_hw_tex[stage] = ct;
+  g_tex_cache.set_hw_tex(stage, ct);
   cl_vita::d3d8_set_texture(stage, ct);
   return 0;
 }
 int32_t CL_STDCALL dev_SetTextureStageState(void*, uint32_t stage, uint32_t type, uint32_t value) {
-  if (stage == 0U && type == 1U) {
-    const float want_scale = (value == 5U) ? 2.0f : 1.0f;
-    const cl_vita::CLTexture* want_tex = (value == 1U)
-        ? nullptr
-        : ((g_cpu_tex0 != nullptr) ? &g_cpu_tex0->tex : g_last_hw_tex[0]);
-    if (g_cpu_colorop0 == value && g_last_hw_color_scale == want_scale && g_last_hw_tex[0] == want_tex) {
-      return 0;
-    }
-    flush_2d_batch();
-    g_cpu_colorop0 = value;
+  if (!g_ff_state.set_tss(stage, type, value)) {
+    return 0;
+  }
+  if (stage >= 2U) {
+    return 0;
+  }
+  flush_2d_batch();
+  if (type == 0x0bU) {
+    cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+    return 0;
+  }
+  if (type == 0x0dU || type == 0x0eU || type == 0x10U || type == 0x11U || type == 0x12U) {
+    const VitaD3D8StageState& s = g_ff_state.tss[stage];
+    cl_vita::d3d8_set_sampler_state(stage, s.address_u, s.address_v,
+                                    s.min_filter, s.mag_filter, s.mip_filter);
+    return 0;
+  }
+  if (type >= 1U && type <= 6U) {
+    g_cpu_colorop0 = g_ff_state.tss[0].color_op;
     g_2d_const_active = false;
     g_vs_c_synced_dirty = true;
-    set_hw_color_scale(want_scale);
-    if (value == 1U) {
-      // D3DTOP_DISABLE on stage 0: disable texture sampling so untextured submeshes use diffuse color only
-      g_last_hw_tex[0] = nullptr;
-      cl_vita::d3d8_set_texture(0U, nullptr);
-    } else if (g_cpu_tex0 != nullptr) {
-      const cl_vita::CLTexture* ct = &g_cpu_tex0->tex;
-      if (g_last_hw_tex[0] != ct) {
-        g_last_hw_tex[0] = ct;
-        cl_vita::d3d8_set_texture(0U, ct);
-      }
+    set_hw_color_scale(g_ff_state.stage0_color_scale());
+    cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+    const bool s0_use_tex = g_ff_state.stage0_uses_texture_rgb();
+    const cl_vita::CLTexture* want_tex0 = s0_use_tex
+        ? ((g_cpu_tex0 != nullptr) ? &g_cpu_tex0->tex : get_white_tex())
+        : nullptr;
+    if (!g_tex_cache.is_hw_cached(0U, want_tex0)) {
+      g_tex_cache.set_hw_tex(0U, want_tex0);
+      cl_vita::d3d8_set_texture(0U, want_tex0);
     }
+    uint32_t s1_op = 0U;
+    bool s1_comp = false;
+    uint32_t s1_aop = 0U;
+    g_ff_state.resolve_stage1_combiner(s1_op, s1_comp, s1_aop);
+    cl_vita::d3d8_set_tss_combiner(g_ff_state.resolve_stage0_alpha_use_tex(), s1_op, s1_comp, s1_aop);
   }
   return 0;
 }
@@ -2544,7 +2598,8 @@ int32_t CL_STDCALL dev_SetIndices(void* self, void* ib, uint32_t base_vtx) {
   dev->cur_base_vtx = base_vtx;
   return 0;
 }
-int32_t CL_STDCALL dev_SetPixelShader(void*, uint32_t) {
+int32_t CL_STDCALL dev_SetPixelShader(void*, uint32_t handle) {
+  (void)CL_PORT_GUARD(handle != 0U, "IDirect3DDevice8::SetPixelShader (non-zero handle)");
   return 0;
 }
 
@@ -2755,7 +2810,8 @@ static inline uint32_t argb_to_abgr(uint32_t argb) {
 static void convert_dip_skinned(
     cl_vita::CLVertex* __restrict dst, const uint8_t* __restrict vsrc, uint32_t avail_v,
     uint32_t stride, const cl_decomp::VitaVSDeclInfo* vs_decl,
-    bool has_norm, uint32_t norm_off, bool has_diff, uint32_t diff_off, bool has_uv, uint32_t uv_off) {
+    bool has_norm, uint32_t norm_off, bool has_diff, uint32_t diff_off, bool has_uv, uint32_t uv_off,
+    bool has_uv1, uint32_t uv1_off) {
   const uint32_t pos_off = vs_decl->pos_off;
   const uint32_t w_off = vs_decl->w_off;
   const uint32_t idx_off = vs_decl->idx_off;
@@ -2767,6 +2823,7 @@ static void convert_dip_skinned(
   const bool use_norm = (has_norm && norm_off + 12U <= stride);
   const bool use_diff = (has_diff && diff_off + 4U <= stride);
   const bool use_uv = (has_uv && uv_off + 8U <= stride);
+  const bool use_uv1 = (has_uv1 && uv1_off + 8U <= stride);
 
   for (uint32_t i = 0U; i < avail_v; ++i) {
     const uint8_t* s = vsrc + static_cast<size_t>(i) * stride;
@@ -2830,58 +2887,23 @@ static void convert_dip_skinned(
     } else {
       dst[i].u = 0.0f; dst[i].v = 0.0f;
     }
+    if (use_uv1) {
+      float uv1[2];
+      memcpy(uv1, s + uv1_off, 8U);
+      dst[i].u1 = uv1[0]; dst[i].v1 = uv1[1];
+    } else {
+      dst[i].u1 = dst[i].u; dst[i].v1 = dst[i].v;
+    }
   }
 }
 
 static void convert_dip_unskinned(
     cl_vita::CLVertex* __restrict dst, const uint8_t* __restrict vsrc, uint32_t avail_v,
-    uint32_t stride, bool has_norm, uint32_t norm_off, bool has_diff, uint32_t diff_off, bool has_uv, uint32_t uv_off) {
-  const bool use_norm = (has_norm && norm_off + 12U <= stride);
-  const bool use_diff = (has_diff && diff_off + 4U <= stride);
-  const bool use_uv = (has_uv && uv_off + 8U <= stride);
-
-  // Fast path: standard Pos(12) + Norm(12) + UV(8) = 32 bytes (most unskinned game meshes)
-  if (use_norm && !use_diff && use_uv && norm_off == 12U && uv_off == 24U) {
-    for (uint32_t i = 0U; i < avail_v; ++i) {
-      const float* fp = reinterpret_cast<const float*>(vsrc + static_cast<size_t>(i) * stride);
-      dst[i].x = fp[0]; dst[i].y = fp[1]; dst[i].z = fp[2];
-      dst[i].nx = fp[3]; dst[i].ny = fp[4]; dst[i].nz = fp[5];
-      dst[i].diffuse_abgr = 0xffffffffU;
-      dst[i].u = fp[6]; dst[i].v = fp[7];
-    }
-    return;
-  }
-  // Fast path: standard Pos(12) + Norm(12) + Diff(4) + UV(8) = 36 bytes
-  if (use_norm && use_diff && use_uv && norm_off == 12U && diff_off == 24U && uv_off == 28U) {
-    for (uint32_t i = 0U; i < avail_v; ++i) {
-      const uint8_t* s = vsrc + static_cast<size_t>(i) * stride;
-      const float* fp = reinterpret_cast<const float*>(s);
-      dst[i].x = fp[0]; dst[i].y = fp[1]; dst[i].z = fp[2];
-      dst[i].nx = fp[3]; dst[i].ny = fp[4]; dst[i].nz = fp[5];
-      dst[i].diffuse_abgr = argb_to_abgr(*reinterpret_cast<const uint32_t*>(s + 24U));
-      dst[i].u = fp[7]; dst[i].v = fp[8];
-    }
-    return;
-  }
-
-  for (uint32_t i = 0U; i < avail_v; ++i) {
-    const uint8_t* s = vsrc + static_cast<size_t>(i) * stride;
-    const float* p = reinterpret_cast<const float*>(s);
-    dst[i].x = p[0]; dst[i].y = p[1]; dst[i].z = p[2];
-    if (use_norm) {
-      const float* n = reinterpret_cast<const float*>(s + norm_off);
-      dst[i].nx = n[0]; dst[i].ny = n[1]; dst[i].nz = n[2];
-    } else {
-      dst[i].nx = 0.0f; dst[i].ny = 1.0f; dst[i].nz = 0.0f;
-    }
-    dst[i].diffuse_abgr = use_diff ? argb_to_abgr(*reinterpret_cast<const uint32_t*>(s + diff_off)) : 0xffffffffU;
-    if (use_uv) {
-      const float* uv = reinterpret_cast<const float*>(s + uv_off);
-      dst[i].u = uv[0]; dst[i].v = uv[1];
-    } else {
-      dst[i].u = 0.0f; dst[i].v = 0.0f;
-    }
-  }
+    uint32_t stride, bool has_norm, uint32_t norm_off, bool has_diff, uint32_t diff_off,
+    bool has_uv, uint32_t uv_off, bool has_uv1, uint32_t uv1_off) {
+  cl_decomp::convert_dip_unskinned_to_gpu(
+      dst, vsrc, avail_v, stride, has_norm, norm_off, has_diff, diff_off,
+      has_uv, uv_off, has_uv1, uv1_off);
 }
 
 int32_t CL_STDCALL dev_DrawIndexedPrimitive(
@@ -2904,32 +2926,32 @@ int32_t CL_STDCALL dev_DrawIndexedPrimitive(
   const cl_decomp::VitaVSDeclInfo* vs_decl = find_vs_decl(dev->cur_fvf);
   const uint32_t fvf = (dev->cur_vb->fvf != 0U)
       ? dev->cur_vb->fvf
-      : ((dev->cur_fvf != 0U && (dev->cur_fvf & 1U) == 0U && dev->cur_fvf < 0x10000U) ? dev->cur_fvf : 0x112U);
+      : ((dev->cur_fvf != 0U && (dev->cur_fvf & 1U) == 0U && !vs_decl) ? dev->cur_fvf : 0x112U);
   const uint32_t stride = (dev->cur_stride != 0U) ? dev->cur_stride : fvf_vertex_stride(fvf);
+  if (CL_PORT_GUARD(stride == 0U, "indexed draw has zero vertex stride")) return 0;
+  if (CL_PORT_GUARD(!cl_decomp::CL_DrawIndexBounds(
+          reinterpret_cast<const uint16_t*>(dev->cur_ib->data.data()), dev->cur_ib->data.size(),
+          dev->cur_vb->data.size(), stride, prim_type, prim_cnt, start_idx, dev->cur_base_vtx),
+          "indexed draw exceeds VB/IB bounds or uint16 index range")) {
+    sceClibPrintf("[CL-BOUNDS] type=%u prim=%u start=%u base=%u vb=%u ib=%u stride=%u\n",
+                  prim_type, prim_cnt, start_idx, dev->cur_base_vtx,
+                  static_cast<unsigned>(dev->cur_vb->data.size()),
+                  static_cast<unsigned>(dev->cur_ib->data.size()), stride);
+    return 0;
+  }
   const uint32_t avail_v = static_cast<uint32_t>(dev->cur_vb->data.size() / stride);
   const uint32_t avail_i = static_cast<uint32_t>(dev->cur_ib->data.size() / sizeof(uint16_t));
   if (avail_v == 0U || start_idx >= avail_i) return 0;
 
-  uint32_t off = 12U;
-  switch (fvf & 0x0eU) {
-    case 4U: off = 16U; break;
-    case 6U: off = 16U; break;
-    case 8U: off = 20U; break;
-    case 0x0aU: off = 24U; break;
-    case 0x0cU: off = 28U; break;
-    case 0x0eU: off = 44U; break;
-    default: off = 12U; break;
-  }
-  bool has_norm = (fvf & 0x10U) != 0U;
-  uint32_t norm_off = off;
-  if (has_norm) off += 12U;
-  if (fvf & 0x20U) off += 4U;
-  bool has_diff = (fvf & 0x40U) != 0U;
-  uint32_t diff_off = off;
-  if (has_diff) off += 4U;
-  if (fvf & 0x80U) off += 4U;
-  bool has_uv = (fvf & 0xf00U) != 0U;
-  uint32_t uv_off = off;
+  const cl_decomp::VitaFvfLayout fvf_l = cl_decomp::vita_parse_fvf_layout(fvf);
+  bool has_norm = fvf_l.has_norm;
+  uint32_t norm_off = fvf_l.norm_off;
+  bool has_diff = fvf_l.has_diff;
+  uint32_t diff_off = fvf_l.diff_off;
+  bool has_uv = fvf_l.has_uv;
+  uint32_t uv_off = fvf_l.uv_off;
+  bool has_uv1 = fvf_l.has_uv1;
+  uint32_t uv1_off = fvf_l.uv1_off;
 
   const uint32_t n_inf = (vs_decl && vs_decl->n_weights >= 1U && vs_decl->n_weights <= 4U)
                              ? static_cast<uint32_t>(vs_decl->n_weights) : 4U;
@@ -2944,13 +2966,27 @@ int32_t CL_STDCALL dev_DrawIndexedPrimitive(
     diff_off = vs_decl->diff_off;
     has_uv = vs_decl->has_uv;
     uv_off = vs_decl->uv_off;
+    has_uv1 = vs_decl->has_uv1;
+    uv1_off = vs_decl->uv1_off;
   }
 
   // Upload/set VS constants & lighting env first (needed for both static GPU cache and dynamic path)
   g_2d_const_active = false;
   const float emissive_avg = (g_cpu_mat_emissive[0] + g_cpu_mat_emissive[1] + g_cpu_mat_emissive[2]) / 3.0f;
   const bool cv_mat = (!is_hw_skinned && g_cpu_colorvertex && has_diff);
-  set_hw_color_scale((g_cpu_colorop0 == 5U) ? 2.0f : 1.0f);
+  bool use_vtx_diff = false;
+  bool use_vtx_amb = false;
+  bool use_vtx_emis = false;
+  if (!is_hw_skinned) {
+    g_ff_state.resolve_material_sources(has_diff, false, use_vtx_diff, use_vtx_amb, use_vtx_emis);
+  }
+  cl_vita::d3d8_set_material_sources(use_vtx_diff, use_vtx_amb, use_vtx_emis);
+  set_hw_color_scale(g_ff_state.stage0_color_scale());
+  cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+  const bool is_env_shader =
+      (dev->cur_fvf != 0U) &&
+      (dev->cur_fvf == cl_globals::g_D3DShader88b0[0] ||
+       dev->cur_fvf == cl_globals::g_D3DShader88b0[1]);
   if (vs_decl) {
     if (g_vs_c_synced_dirty) {
       for (int r = 0; r < 4; ++r) {
@@ -2968,8 +3004,13 @@ int32_t CL_STDCALL dev_DrawIndexedPrimitive(
     uint32_t c6w = 0U;
     memcpy(&c6w, &g_cpu_vs_c[6][3], 4U);
     const float* amb = (is_hw_skinned && c6w != 0U) ? g_cpu_vs_c[6] : g_cpu_ambient_rgb;
-    cl_vita::d3d8_set_lighting_env(amb, is_hw_skinned ? 0.0f : emissive_avg,
-                                   is_hw_skinned ? true : g_cpu_lighting, cv_mat);
+    if (is_env_shader) {
+      // kVS_g_D3DShader88b0 is unlit (mov oD0.xyzw, c04) and generates sphere-map UVs from c20..c22 & c12..c13.
+      cl_vita::d3d8_set_lighting_env(amb, 0.0f, false, false);
+    } else {
+      cl_vita::d3d8_set_lighting_env(amb, is_hw_skinned ? 0.0f : emissive_avg,
+                                     is_hw_skinned ? true : g_cpu_lighting, cv_mat);
+    }
   } else {
     ensure_cpu_wvp(dev);
     cl_vita::d3d8_set_vs_constant(4, g_cpu_mat_diffuse, 1);
@@ -2993,9 +3034,9 @@ int32_t CL_STDCALL dev_DrawIndexedPrimitive(
   }
 
   // Both static unskinned stage meshes AND GPU-skinned character/enemy meshes have unmodified VBs
-  // and can live permanently in VRAM VBO/IBO objects.
+  // and can live permanently in VRAM VBO/IBO objects (skip for dynamic env-map UV shaders).
   const bool is_static_unmodified =
-      ((vb->gen <= 2U && ib->gen <= 2U) || vb->stable_draws >= 4U);
+      !is_env_shader && ((vb->gen <= 1U && ib->gen <= 1U) || vb->stable_draws >= 4U);
   const bool want_cpu_rast = should_cpu_raster_frame();
   if (is_static_unmodified && !want_cpu_rast) {
     for (size_t ci = 0; ci < vb->cached_draws.size(); ++ci) {
@@ -3075,20 +3116,18 @@ int32_t CL_STDCALL dev_DrawIndexedPrimitive(
   }
 
   const uint8_t* vsrc = vb->data.data() + static_cast<size_t>(v_base) * stride;
-  if (is_hw_skinned && !want_cpu_rast) {
+  if (is_hw_skinned && !want_cpu_rast && !is_env_shader) {
     cl_vita::CLSkinnedVertex* svbuf = g_skinvbuf_scratch.ensure(used_cnt);
     if (!svbuf) return 0;
     const uint64_t skin_t0 = timing ? sceKernelGetProcessTimeWide() : 0ULL;
     const uint32_t max_bone_vec4 = cl_decomp::convert_dip_skinned_to_gpu(
         svbuf, vsrc, used_cnt, stride, vs_decl,
-        has_norm, norm_off, has_diff, diff_off, has_uv, uv_off);
+        has_norm, norm_off, has_diff, diff_off, has_uv, uv_off, has_uv1, uv1_off);
     if (timing) g_perf_frame_skin_us += (sceKernelGetProcessTimeWide() - skin_t0);
 
     bool drew_static = false;
     if (is_static_unmodified) {
-      if (g_total_static_gpu_meshes >= 1024U) {
-        evict_oldest_static_gpu_mesh();
-      }
+      ensure_static_mesh_vram_budget();
       if (g_total_static_gpu_meshes < 1024U) {
         cl_vita::CLStaticMeshGPU gpu = cl_vita::d3d8_upload_static_skinned_mesh(
             svbuf, used_cnt, ibuf, ibuf_cnt, max_bone_vec4);
@@ -3123,17 +3162,31 @@ int32_t CL_STDCALL dev_DrawIndexedPrimitive(
 
   const uint64_t skin_t0 = timing ? sceKernelGetProcessTimeWide() : 0ULL;
   if (is_hw_skinned) {
-    convert_dip_skinned(vbuf, vsrc, used_cnt, stride, vs_decl, has_norm, norm_off, has_diff, diff_off, has_uv, uv_off);
+    convert_dip_skinned(vbuf, vsrc, used_cnt, stride, vs_decl, has_norm, norm_off, has_diff, diff_off, has_uv, uv_off, has_uv1, uv1_off);
   } else {
-    convert_dip_unskinned(vbuf, vsrc, used_cnt, stride, has_norm, norm_off, has_diff, diff_off, has_uv, uv_off);
+    convert_dip_unskinned(vbuf, vsrc, used_cnt, stride, has_norm, norm_off, has_diff, diff_off, has_uv, uv_off, has_uv1, uv1_off);
+  }
+  if (is_env_shader) {
+    // kVS_g_D3DShader88b0: m3x3 r0, v1/r10, c20; mov r0.w, 1.0; m4x4 oT0.xy, r0, c12
+    const float* c12 = g_cpu_vs_c[12];
+    const float* c13 = g_cpu_vs_c[13];
+    const float* c20 = g_cpu_vs_c[20];
+    const float* c21 = g_cpu_vs_c[21];
+    const float* c22 = g_cpu_vs_c[22];
+    for (uint32_t i = 0U; i < used_cnt; ++i) {
+      cl_vita::CLVertex& v = vbuf[i];
+      const float rx = v.nx * c20[0] + v.ny * c20[1] + v.nz * c20[2];
+      const float ry = v.nx * c21[0] + v.ny * c21[1] + v.nz * c21[2];
+      const float rz = v.nx * c22[0] + v.ny * c22[1] + v.nz * c22[2];
+      v.u = rx * c12[0] + ry * c12[1] + rz * c12[2] + c12[3];
+      v.v = rx * c13[0] + ry * c13[1] + rz * c13[2] + c13[3];
+    }
   }
   if (timing) g_perf_frame_skin_us += (sceKernelGetProcessTimeWide() - skin_t0);
 
   bool drew_static = false;
   if (is_static_unmodified && !is_hw_skinned) {
-    if (g_total_static_gpu_meshes >= 1024U) {
-      evict_oldest_static_gpu_mesh();
-    }
+    ensure_static_mesh_vram_budget();
     if (g_total_static_gpu_meshes < 1024U) {
       cl_vita::CLStaticMeshGPU gpu = cl_vita::d3d8_upload_static_mesh(
           vbuf, used_cnt, ibuf, ibuf_cnt);
@@ -3293,6 +3346,8 @@ int32_t CL_STDCALL dev_DrawPrimitiveUP(
         cl_vita::d3d8_set_vs_constant(16, ortho, 4);
         set_hw_color_scale(1.0f);
         cl_vita::d3d8_set_lighting_env(nullptr, 0.0f, false, false);
+  cl_vita::d3d8_set_material_sources(false, false, false);
+  cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
         cl_vita::d3d8_set_render_state(cl_vita::CL_RS_FOGENABLE, 0U);
         cl_vita::d3d8_set_render_state(cl_vita::CL_RS_CULLMODE, 1U);
         g_rs_cache_valid[cl_vita::CL_RS_FOGENABLE] = true;
@@ -3311,6 +3366,8 @@ int32_t CL_STDCALL dev_DrawPrimitiveUP(
       if (g_2d_batch_vcount + tri_vcount > kMax2DBatchVerts) {
         flush_2d_batch();
       }
+      if (CL_PORT_GUARD(!cl_decomp::CL_Append2DBatchFits(g_2d_batch_vcount, tri_vcount, kMax2DBatchVerts),
+                        "2D batch append exceeds allocation")) return 0;
       cl_vita::CLVertex* __restrict dst = g_2d_batch_verts + g_2d_batch_vcount;
       if (prim_type == 4U) {
         for (uint32_t i = 0U; i < v_count; ++i) {
@@ -3354,6 +3411,7 @@ int32_t CL_STDCALL dev_DrawPrimitiveUP(
       vbuf[i].nx = fp[3]; vbuf[i].ny = fp[4]; vbuf[i].nz = fp[5];
       vbuf[i].diffuse_abgr = 0xffffffffU;
       vbuf[i].u = fp[6]; vbuf[i].v = fp[7];
+      vbuf[i].u1 = fp[6]; vbuf[i].v1 = fp[7];
     }
   } else if (is_3d_t1) {
     for (uint32_t i = 0U; i < v_count; ++i) {
@@ -3364,6 +3422,7 @@ int32_t CL_STDCALL dev_DrawPrimitiveUP(
       vbuf[i].diffuse_abgr = argb_to_abgr(*reinterpret_cast<const uint32_t*>(s + 0x18U));
       const float* uv = reinterpret_cast<const float*>(s + 0x20U);
       vbuf[i].u = uv[0]; vbuf[i].v = uv[1];
+      vbuf[i].u1 = uv[0]; vbuf[i].v1 = uv[1];
     }
   } else { // is_3d_t2
     for (uint32_t i = 0U; i < v_count; ++i) {
@@ -3374,6 +3433,7 @@ int32_t CL_STDCALL dev_DrawPrimitiveUP(
       vbuf[i].diffuse_abgr = argb_to_abgr(*reinterpret_cast<const uint32_t*>(s + 0x0cU));
       const float* uv = reinterpret_cast<const float*>(s + 0x14U);
       vbuf[i].u = uv[0]; vbuf[i].v = uv[1];
+      vbuf[i].u1 = uv[0]; vbuf[i].v1 = uv[1];
     }
   }
 
@@ -3423,6 +3483,8 @@ int32_t CL_STDCALL dev_DrawPrimitiveUP(
       cl_vita::d3d8_set_vs_constant(16, ortho, 4);
       set_hw_color_scale(1.0f);
       cl_vita::d3d8_set_lighting_env(nullptr, 0.0f, false, false);
+  cl_vita::d3d8_set_material_sources(false, false, false);
+  cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
       cl_vita::d3d8_set_render_state(cl_vita::CL_RS_FOGENABLE, 0U);
       cl_vita::d3d8_set_render_state(cl_vita::CL_RS_CULLMODE, 1U);
       g_rs_cache_valid[cl_vita::CL_RS_FOGENABLE] = true;
@@ -3444,7 +3506,11 @@ int32_t CL_STDCALL dev_DrawPrimitiveUP(
     cl_vita::d3d8_set_vs_constant(4, g_cpu_mat_diffuse, 1);
     sync_hw_primary_light();
     cl_vita::d3d8_set_vs_constant(16, dev->cpu_wvp, 4);
-    set_hw_color_scale((g_cpu_colorop0 == 5U) ? 2.0f : 1.0f);
+    set_hw_color_scale(g_ff_state.stage0_color_scale());
+    cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+    bool up_vd = false, up_va = false, up_ve = false;
+    g_ff_state.resolve_material_sources(has_diff, false, up_vd, up_va, up_ve);
+    cl_vita::d3d8_set_material_sources(up_vd, up_va, up_ve);
     const float em_avg = (g_cpu_mat_emissive[0] + g_cpu_mat_emissive[1] + g_cpu_mat_emissive[2]) / 3.0f;
     cl_vita::d3d8_set_lighting_env(g_cpu_ambient_rgb, em_avg, g_cpu_lighting, g_cpu_colorvertex && has_diff);
     cl_vita::d3d8_set_render_state(cl_vita::CL_RS_CULLMODE, g_cpu_cullmode);
@@ -3561,10 +3627,238 @@ int32_t CL_STDCALL dev_CreatePixelShader(void*, const void*, uint32_t* out_handl
   return 0;
 }
 int32_t CL_STDCALL dev_SetPSConst(void*, uint32_t, const void*, uint32_t) {
+  (void)CL_PORT_GUARD(true, "IDirect3DDevice8::SetPixelShaderConstant");
   return 0;
 }
-int32_t CL_STDCALL dev_StubZero(void*) {
+
+static constexpr const char* kD3D8MethodNames[16] = {
+  "IDirect3D8::QueryInterface",
+  "IDirect3D8::AddRef",
+  "IDirect3D8::Release",
+  "IDirect3D8::RegisterSoftwareDevice",
+  "IDirect3D8::GetAdapterCount",
+  "IDirect3D8::GetAdapterIdentifier",
+  "IDirect3D8::GetAdapterModeCount",
+  "IDirect3D8::EnumAdapterModes",
+  "IDirect3D8::GetAdapterDisplayMode",
+  "IDirect3D8::CheckDeviceType",
+  "IDirect3D8::CheckDeviceFormat",
+  "IDirect3D8::CheckDeviceMultiSampleType",
+  "IDirect3D8::CheckDepthStencilMatch",
+  "IDirect3D8::GetDeviceCaps",
+  "IDirect3D8::GetAdapterMonitor",
+  "IDirect3D8::CreateDevice"
+};
+
+static constexpr const char* kVB8MethodNames[16] = {
+  "IDirect3DVertexBuffer8::QueryInterface",
+  "IDirect3DVertexBuffer8::AddRef",
+  "IDirect3DVertexBuffer8::Release",
+  "IDirect3DVertexBuffer8::GetDevice",
+  "IDirect3DVertexBuffer8::SetPrivateData",
+  "IDirect3DVertexBuffer8::GetPrivateData",
+  "IDirect3DVertexBuffer8::FreePrivateData",
+  "IDirect3DVertexBuffer8::SetPriority",
+  "IDirect3DVertexBuffer8::GetPriority",
+  "IDirect3DVertexBuffer8::PreLoad",
+  "IDirect3DVertexBuffer8::GetType",
+  "IDirect3DVertexBuffer8::Lock",
+  "IDirect3DVertexBuffer8::Unlock",
+  "IDirect3DVertexBuffer8::GetDesc",
+  "IDirect3DVertexBuffer8::Slot14",
+  "IDirect3DVertexBuffer8::Slot15"
+};
+
+static constexpr const char* kIB8MethodNames[16] = {
+  "IDirect3DIndexBuffer8::QueryInterface",
+  "IDirect3DIndexBuffer8::AddRef",
+  "IDirect3DIndexBuffer8::Release",
+  "IDirect3DIndexBuffer8::GetDevice",
+  "IDirect3DIndexBuffer8::SetPrivateData",
+  "IDirect3DIndexBuffer8::GetPrivateData",
+  "IDirect3DIndexBuffer8::FreePrivateData",
+  "IDirect3DIndexBuffer8::SetPriority",
+  "IDirect3DIndexBuffer8::GetPriority",
+  "IDirect3DIndexBuffer8::PreLoad",
+  "IDirect3DIndexBuffer8::GetType",
+  "IDirect3DIndexBuffer8::Lock",
+  "IDirect3DIndexBuffer8::Unlock",
+  "IDirect3DIndexBuffer8::GetDesc",
+  "IDirect3DIndexBuffer8::Slot14",
+  "IDirect3DIndexBuffer8::Slot15"
+};
+
+static constexpr const char* kTex8MethodNames[20] = {
+  "IDirect3DTexture8::QueryInterface",
+  "IDirect3DTexture8::AddRef",
+  "IDirect3DTexture8::Release",
+  "IDirect3DTexture8::GetDevice",
+  "IDirect3DTexture8::SetPrivateData",
+  "IDirect3DTexture8::GetPrivateData",
+  "IDirect3DTexture8::FreePrivateData",
+  "IDirect3DTexture8::SetPriority",
+  "IDirect3DTexture8::GetPriority",
+  "IDirect3DTexture8::PreLoad",
+  "IDirect3DTexture8::GetType",
+  "IDirect3DTexture8::SetLOD",
+  "IDirect3DTexture8::GetLOD",
+  "IDirect3DTexture8::GetLevelCount",
+  "IDirect3DTexture8::GetLevelDesc",
+  "IDirect3DTexture8::GetSurfaceLevel",
+  "IDirect3DTexture8::LockRect",
+  "IDirect3DTexture8::UnlockRect",
+  "IDirect3DTexture8::AddDirtyRect",
+  "IDirect3DTexture8::Slot19"
+};
+
+static constexpr const char* kDev8MethodNames[100] = {
+  "IDirect3DDevice8::QueryInterface",
+  "IDirect3DDevice8::AddRef",
+  "IDirect3DDevice8::Release",
+  "IDirect3DDevice8::TestCooperativeLevel",
+  "IDirect3DDevice8::GetAvailableTextureMem",
+  "IDirect3DDevice8::ResourceManagerDiscardBytes",
+  "IDirect3DDevice8::GetDirect3D",
+  "IDirect3DDevice8::GetDeviceCaps",
+  "IDirect3DDevice8::GetDisplayMode",
+  "IDirect3DDevice8::GetCreationParameters",
+  "IDirect3DDevice8::SetCursorProperties",
+  "IDirect3DDevice8::SetCursorPosition",
+  "IDirect3DDevice8::ShowCursor",
+  "IDirect3DDevice8::CreateAdditionalSwapChain",
+  "IDirect3DDevice8::Reset",
+  "IDirect3DDevice8::Present",
+  "IDirect3DDevice8::GetBackBuffer",
+  "IDirect3DDevice8::GetRasterStatus",
+  "IDirect3DDevice8::SetGammaRamp",
+  "IDirect3DDevice8::GetGammaRamp",
+  "IDirect3DDevice8::CreateTexture",
+  "IDirect3DDevice8::CreateVolumeTexture",
+  "IDirect3DDevice8::CreateCubeTexture",
+  "IDirect3DDevice8::CreateVertexBuffer",
+  "IDirect3DDevice8::CreateIndexBuffer",
+  "IDirect3DDevice8::CreateRenderTarget",
+  "IDirect3DDevice8::CreateDepthStencilSurface",
+  "IDirect3DDevice8::CreateImageSurface",
+  "IDirect3DDevice8::CopyRects",
+  "IDirect3DDevice8::UpdateTexture",
+  "IDirect3DDevice8::GetFrontBuffer",
+  "IDirect3DDevice8::SetRenderTarget",
+  "IDirect3DDevice8::GetRenderTarget",
+  "IDirect3DDevice8::GetDepthStencilSurface",
+  "IDirect3DDevice8::BeginScene",
+  "IDirect3DDevice8::EndScene",
+  "IDirect3DDevice8::Clear",
+  "IDirect3DDevice8::SetTransform",
+  "IDirect3DDevice8::GetTransform",
+  "IDirect3DDevice8::MultiplyTransform",
+  "IDirect3DDevice8::SetViewport",
+  "IDirect3DDevice8::GetViewport",
+  "IDirect3DDevice8::SetMaterial",
+  "IDirect3DDevice8::GetMaterial",
+  "IDirect3DDevice8::SetLight",
+  "IDirect3DDevice8::GetLight",
+  "IDirect3DDevice8::LightEnable",
+  "IDirect3DDevice8::GetLightEnable",
+  "IDirect3DDevice8::SetClipPlane",
+  "IDirect3DDevice8::GetClipPlane",
+  "IDirect3DDevice8::SetRenderState",
+  "IDirect3DDevice8::GetRenderState",
+  "IDirect3DDevice8::BeginStateBlock",
+  "IDirect3DDevice8::EndStateBlock",
+  "IDirect3DDevice8::ApplyStateBlock",
+  "IDirect3DDevice8::CaptureStateBlock",
+  "IDirect3DDevice8::DeleteStateBlock",
+  "IDirect3DDevice8::CreateStateBlock",
+  "IDirect3DDevice8::SetClipStatus",
+  "IDirect3DDevice8::GetClipStatus",
+  "IDirect3DDevice8::GetTexture",
+  "IDirect3DDevice8::SetTexture",
+  "IDirect3DDevice8::GetTextureStageState",
+  "IDirect3DDevice8::SetTextureStageState",
+  "IDirect3DDevice8::ValidateDevice",
+  "IDirect3DDevice8::GetInfo",
+  "IDirect3DDevice8::SetPaletteEntries",
+  "IDirect3DDevice8::GetPaletteEntries",
+  "IDirect3DDevice8::SetCurrentTexturePalette",
+  "IDirect3DDevice8::GetCurrentTexturePalette",
+  "IDirect3DDevice8::DrawPrimitive",
+  "IDirect3DDevice8::DrawIndexedPrimitive",
+  "IDirect3DDevice8::DrawPrimitiveUP",
+  "IDirect3DDevice8::DrawIndexedPrimitiveUP",
+  "IDirect3DDevice8::ProcessVertices",
+  "IDirect3DDevice8::CreateVertexShader",
+  "IDirect3DDevice8::SetVertexShader",
+  "IDirect3DDevice8::GetVertexShader",
+  "IDirect3DDevice8::DeleteVertexShader",
+  "IDirect3DDevice8::SetVertexShaderConstant",
+  "IDirect3DDevice8::GetVertexShaderConstant",
+  "IDirect3DDevice8::GetVertexShaderDeclaration",
+  "IDirect3DDevice8::GetVertexShaderFunction",
+  "IDirect3DDevice8::SetStreamSource",
+  "IDirect3DDevice8::GetStreamSource",
+  "IDirect3DDevice8::SetIndices",
+  "IDirect3DDevice8::GetIndices",
+  "IDirect3DDevice8::CreatePixelShader",
+  "IDirect3DDevice8::SetPixelShader",
+  "IDirect3DDevice8::GetPixelShader",
+  "IDirect3DDevice8::DeletePixelShader",
+  "IDirect3DDevice8::SetPixelShaderConstant",
+  "IDirect3DDevice8::GetPixelShaderConstant",
+  "IDirect3DDevice8::GetPixelShaderFunction",
+  "IDirect3DDevice8::DrawRectPatch",
+  "IDirect3DDevice8::DrawTriPatch",
+  "IDirect3DDevice8::DeletePatch",
+  "IDirect3DDevice8::Slot97",
+  "IDirect3DDevice8::Slot98",
+  "IDirect3DDevice8::Slot99"
+};
+
+template <size_t Slot>
+int32_t CL_STDCALL d3d8_StubSlot(void*) {
+  (void)CL_PORT_GUARD(true, kD3D8MethodNames[Slot]);
   return 0;
+}
+template <size_t Slot>
+int32_t CL_STDCALL vb8_StubSlot(void*) {
+  (void)CL_PORT_GUARD(true, kVB8MethodNames[Slot]);
+  return 0;
+}
+template <size_t Slot>
+int32_t CL_STDCALL ib8_StubSlot(void*) {
+  (void)CL_PORT_GUARD(true, kIB8MethodNames[Slot]);
+  return 0;
+}
+template <size_t Slot>
+int32_t CL_STDCALL tex8_StubSlot(void*) {
+  (void)CL_PORT_GUARD(true, kTex8MethodNames[Slot]);
+  return 0;
+}
+template <size_t Slot>
+int32_t CL_STDCALL dev_StubSlot(void*) {
+  (void)CL_PORT_GUARD(true, kDev8MethodNames[Slot]);
+  return 0;
+}
+
+template <size_t... Is>
+void fill_d3d8_stubs(void** vt, std::index_sequence<Is...>) {
+  ((vt[Is] = reinterpret_cast<void*>(&d3d8_StubSlot<Is>)), ...);
+}
+template <size_t... Is>
+void fill_vb8_stubs(void** vt, std::index_sequence<Is...>) {
+  ((vt[Is] = reinterpret_cast<void*>(&vb8_StubSlot<Is>)), ...);
+}
+template <size_t... Is>
+void fill_ib8_stubs(void** vt, std::index_sequence<Is...>) {
+  ((vt[Is] = reinterpret_cast<void*>(&ib8_StubSlot<Is>)), ...);
+}
+template <size_t... Is>
+void fill_tex8_stubs(void** vt, std::index_sequence<Is...>) {
+  ((vt[Is] = reinterpret_cast<void*>(&tex8_StubSlot<Is>)), ...);
+}
+template <size_t... Is>
+void fill_dev8_stubs(void** vt, std::index_sequence<Is...>) {
+  ((vt[Is] = reinterpret_cast<void*>(&dev_StubSlot<Is>)), ...);
 }
 
 void* g_d3d8_vt[16]{};
@@ -3592,7 +3886,7 @@ VitaD3DDevice8Shim g_dev8_inst{
 void init_vtables() {
   if (g_vts_init) return;
   g_vts_init = true;
-  for (int i = 0; i < 16; ++i) g_d3d8_vt[i] = reinterpret_cast<void*>(&dev_StubZero);
+  fill_d3d8_stubs(g_d3d8_vt, std::make_index_sequence<16>{});
   g_d3d8_vt[0] = reinterpret_cast<void*>(&d3d_QueryInterface);
   g_d3d8_vt[1] = reinterpret_cast<void*>(&d3d_AddRef);
   g_d3d8_vt[2] = reinterpret_cast<void*>(&d3d_Release);
@@ -3600,10 +3894,8 @@ void init_vtables() {
   g_d3d8_vt[10] = reinterpret_cast<void*>(&d3d_CheckDeviceFormat);
   g_d3d8_inst.vtable = g_d3d8_vt;
 
-  for (int i = 0; i < 16; ++i) {
-    g_vb8_vt[i] = reinterpret_cast<void*>(&dev_StubZero);
-    g_ib8_vt[i] = reinterpret_cast<void*>(&dev_StubZero);
-  }
+  fill_vb8_stubs(g_vb8_vt, std::make_index_sequence<16>{});
+  fill_ib8_stubs(g_ib8_vt, std::make_index_sequence<16>{});
   g_vb8_vt[0] = reinterpret_cast<void*>(&d3d_QueryInterface);
   g_vb8_vt[1] = reinterpret_cast<void*>(&buf_AddRef);
   g_vb8_vt[2] = reinterpret_cast<void*>(&vb_Release);
@@ -3615,7 +3907,7 @@ void init_vtables() {
   g_ib8_vt[11] = reinterpret_cast<void*>(&ib_Lock);
   g_ib8_vt[12] = reinterpret_cast<void*>(&buf_Unlock);
 
-  for (int i = 0; i < 100; ++i) g_dev8_vt[i] = reinterpret_cast<void*>(&dev_StubZero);
+  fill_dev8_stubs(g_dev8_vt, std::make_index_sequence<100>{});
   g_dev8_vt[0] = reinterpret_cast<void*>(&d3d_QueryInterface);
   g_dev8_vt[1] = reinterpret_cast<void*>(&dev_AddRef);
   g_dev8_vt[2] = reinterpret_cast<void*>(&dev_Release);
@@ -3647,7 +3939,7 @@ void init_vtables() {
   g_dev8_vt[91] = reinterpret_cast<void*>(&dev_SetPSConst);           // +0x16c
   g_dev8_inst.vtable = g_dev8_vt;
 
-  for (int i = 0; i < 20; ++i) g_tex8_vt[i] = reinterpret_cast<void*>(&dev_StubZero);
+  fill_tex8_stubs(g_tex8_vt, std::make_index_sequence<20>{});
   g_tex8_vt[0] = reinterpret_cast<void*>(&d3d_QueryInterface);
   g_tex8_vt[1] = reinterpret_cast<void*>(&tex_AddRef);
   g_tex8_vt[2] = reinterpret_cast<void*>(&tex_Release);
@@ -3697,15 +3989,13 @@ int32_t cl_plat_d3d_create(void* fw_self, void* hInstance) {
   return 0;
 }
 
-int32_t create_texture_from_raw(const uint8_t* raw, size_t sz, const char* dbg_name, void** out_d3d_tex) {
-  uint32_t w = 0, h = 0;
-  std::vector<uint8_t> rgba;
-  if (!decode_tga_or_tm2(raw, sz, w, h, rgba)) {
-    sceClibPrintf("[CL-TEX] Decode failed: %s (%u bytes)\n", dbg_name, static_cast<unsigned>(sz));
-    return -1;
-  }
+int32_t upload_decoded_texture_rgba(uint32_t w, uint32_t h, std::vector<uint8_t>& rgba,
+                                      const char* dbg_name, void** out_d3d_tex) {
+  // Match D3DXCreateTextureFromFile[InMemory]Ex (0x00542340 / 0x00542380) D3DX_DEFAULT + D3DX_FILTER_NONE
+  // NPOT -> POT top-left padding (e.g. 1024x384 stage atlases -> 1024x512).
+  vita_d3dx_pad_pow2_rgba(w, h, rgba);
   flush_2d_batch();
-  g_last_hw_tex[0] = nullptr;
+  g_tex_cache.invalidate_stage0_hw();
   cl_vita::CLTexture ctex = cl_vita::d3d8_create_texture_rgba(w, h, rgba.data(), true);
   if (!ctex.valid) {
     return -1;
@@ -3713,7 +4003,7 @@ int32_t create_texture_from_raw(const uint8_t* raw, size_t sz, const char* dbg_n
   std::vector<uint8_t> kept_rgba;
   std::string dbg;
   if (check_dump_enabled() || check_verify_3d_enabled() || check_auto_step1_enabled()) {
-    kept_rgba = rgba;
+    kept_rgba = std::move(rgba);
     dbg = dbg_name;
   }
   auto* shim = new VitaD3DTexture8Shim{ g_tex8_vt, 1, ctex, static_cast<std::vector<uint8_t>&&>(kept_rgba), dbg };
@@ -3722,6 +4012,16 @@ int32_t create_texture_from_raw(const uint8_t* raw, size_t sz, const char* dbg_n
   sceClibPrintf("[CL-TEX] Loaded %s (%ux%u %s gl=%u)\n", dbg_name,
                 static_cast<unsigned>(w), static_cast<unsigned>(h), fmt_tag, static_cast<unsigned>(ctex.gl_id));
   return 0;
+}
+
+int32_t create_texture_from_raw(const uint8_t* raw, size_t sz, const char* dbg_name, void** out_d3d_tex) {
+  uint32_t w = 0, h = 0;
+  std::vector<uint8_t> rgba;
+  if (!decode_tga_or_tm2(raw, sz, w, h, rgba)) {
+    sceClibPrintf("[CL-TEX] Decode failed: %s (%u bytes)\n", dbg_name, static_cast<unsigned>(sz));
+    return -1;
+  }
+  return upload_decoded_texture_rgba(w, h, rgba, dbg_name, out_d3d_tex);
 }
 
 int32_t cl_plat_d3d_create_texture_from_file(const char* path, void** out_d3d_tex) {
@@ -3746,7 +4046,16 @@ int32_t cl_plat_d3d_create_texture_from_file(const char* path, void** out_d3d_te
   if (!ok_rd || rd != fsz) {
     return -1;
   }
-  return create_texture_from_raw(raw.data(), raw.size(), path, out_d3d_tex);
+  uint32_t w = 0, h = 0;
+  std::vector<uint8_t> rgba;
+  const bool decoded = decode_tga_or_tm2(raw.data(), raw.size(), w, h, rgba);
+  // Release compressed file buffer immediately before POT padding & 16-bit scratch upload to cut load RAM peak.
+  std::vector<uint8_t>().swap(raw);
+  if (!decoded) {
+    sceClibPrintf("[CL-TEX] Decode failed: %s (%u bytes)\n", path, static_cast<unsigned>(fsz));
+    return -1;
+  }
+  return upload_decoded_texture_rgba(w, h, rgba, path, out_d3d_tex);
 }
 
 int32_t cl_plat_d3d_create_texture_from_memory(const void* data, uint32_t size, void** out_d3d_tex) {
@@ -3774,17 +4083,51 @@ int32_t cl_plat_d3d_assemble_shader(void* d3d_dev, const char* src_or_file, int3
 void cl_plat_d3d_set_default_states(void* d3d_dev) {
   (void)d3d_dev;
   flush_2d_batch();
+  g_ff_state.reset();
+  g_cpu_tex0 = nullptr;
+  g_cpu_tex1 = nullptr;
+  g_cpu_colorop0 = 4U;
+  g_cpu_zenable = true;
+  g_cpu_zwriteenable = true;
+  g_cpu_alphatest = false;
+  g_cpu_alpharef = 0U;
+  g_cpu_cullmode = 3U;
+  g_cpu_alpha_blend = false;
+  g_cpu_src_blend = 2U;
+  g_cpu_dst_blend = 1U;
+  g_cpu_lighting = true;
+  g_cpu_colorvertex = true;
+  g_2d_const_active = false;
+  g_vs_c_synced_dirty = true;
+  g_hw_light_dirty = true;
+  g_last_hw_color_scale = -1.0f;
   memset(g_rs_cache_valid, 0, sizeof(g_rs_cache_valid));
-  g_last_hw_tex[0] = nullptr;
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZENABLE, 1);
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZWRITEENABLE, 1);
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZFUNC, 4);
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHATESTENABLE, 0);
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHAFUNC, 8);
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_SRCBLEND, 2);
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_DESTBLEND, 1);
-  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHABLENDENABLE, 1);
-  cl_vita::d3d8_set_texture(0, nullptr);
+  g_tex_cache.set_cpu_tex(0U, nullptr);
+  g_tex_cache.set_cpu_tex(1U, nullptr);
+  g_tex_cache.reset_hw();
+
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZENABLE, 1U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZWRITEENABLE, 1U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZFUNC, 4U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHATESTENABLE, 0U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHAREF, 0U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHAFUNC, 8U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_SRCBLEND, 2U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_DESTBLEND, 1U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHABLENDENABLE, 0U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_CULLMODE, 3U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_FOGENABLE, 0U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZBIAS, 0U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_LIGHTING, 1U);
+  cl_vita::d3d8_set_render_state(cl_vita::CL_RS_COLORVERTEX, 1U);
+  set_hw_color_scale(g_ff_state.stage0_color_scale());
+  cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+  cl_vita::d3d8_set_material_sources(false, false, false);
+  cl_vita::d3d8_set_tss_combiner(g_ff_state.resolve_stage0_alpha_use_tex(), 0U, false, 0U);
+  cl_vita::d3d8_set_sampler_state(0U, 1U, 1U, 2U, 2U, 0U);
+  cl_vita::d3d8_set_sampler_state(1U, 1U, 1U, 2U, 2U, 0U);
+  cl_vita::d3d8_set_texture(0U, nullptr);
+  cl_vita::d3d8_set_texture(1U, nullptr);
 }
 
 void cl_plat_d3d_begin_frame_clear(void* d3d_dev) {
@@ -3805,8 +4148,11 @@ void cl_plat_d3d_present(void* d3d_dev) {
   (void)dev_Present(d3d_dev, nullptr, nullptr, nullptr, nullptr);
 }
 
+void cl_plat_release_movie_texture(void);
+
 void cl_vita_d3d_shutdown(void) {
   flush_2d_batch();
+  cl_plat_release_movie_texture();
   if (g_perf_log_fd >= 0) {
     sceIoClose(g_perf_log_fd);
     g_perf_log_fd = -1;
@@ -3900,6 +4246,31 @@ void cl_vita_verify_3d_dump(const char* vita_path) {
 
 static int32_t g_last_movie_clip_id = -1;
 
+void cl_plat_on_stage_cleanup(void) {
+  g_vbuf_scratch.trim_if_above(4096U);
+  g_skinvbuf_scratch.trim_if_above(4096U);
+  g_ibuf_scratch.trim_if_above(16384U);
+  if (g_renderer_up) {
+    cl_vita::renderer_trim_scratch();
+    cl_vita::renderer_log_memory_stats("stage_cleanup");
+  }
+}
+
+void cl_plat_release_movie_texture(void) {
+  if (!g_movie_tex_shim) return;
+  flush_2d_batch();
+  if (g_renderer_up) {
+    glFinish();
+  }
+  if (g_cpu_tex0 == g_movie_tex_shim) g_cpu_tex0 = nullptr;
+  if (g_cpu_tex1 == g_movie_tex_shim) g_cpu_tex1 = nullptr;
+  g_tex_cache.invalidate_released(g_movie_tex_shim, &g_movie_tex_shim->tex);
+  cl_vita::d3d8_destroy_texture(&g_movie_tex_shim->tex);
+  delete g_movie_tex_shim;
+  g_movie_tex_shim = nullptr;
+  g_last_movie_clip_id = -1;
+}
+
 void cl_plat_draw_movie_rgba(uint32_t w, uint32_t h, const uint8_t* rgba,
                              int32_t movie_clip_id, uint32_t frame_num,
                              bool new_frame) {
@@ -3908,23 +4279,23 @@ void cl_plat_draw_movie_rgba(uint32_t w, uint32_t h, const uint8_t* rgba,
   flush_2d_batch();
 
   if (g_movie_tex_shim && (g_movie_tex_shim->tex.width != w || g_movie_tex_shim->tex.height != h)) {
-    g_last_hw_tex[0] = nullptr;
+    if (g_cpu_tex0 == g_movie_tex_shim) g_cpu_tex0 = nullptr;
+    if (g_cpu_tex1 == g_movie_tex_shim) g_cpu_tex1 = nullptr;
+    g_tex_cache.invalidate_released(g_movie_tex_shim, &g_movie_tex_shim->tex);
     cl_vita::d3d8_destroy_texture(&g_movie_tex_shim->tex);
     delete g_movie_tex_shim;
     g_movie_tex_shim = nullptr;
   }
   if (!g_movie_tex_shim) {
-    g_last_hw_tex[0] = nullptr;
+    g_tex_cache.invalidate_stage0_hw();
     cl_vita::CLTexture ctex = cl_vita::d3d8_create_texture_rgba(w, h, rgba, false);
     if (!ctex.valid) return;
     g_movie_tex_shim = new VitaD3DTexture8Shim{ g_tex8_vt, 1, ctex, {}, "MOVIE_FRAME" };
     g_last_movie_clip_id = movie_clip_id;
   } else if (new_frame || g_last_movie_clip_id != movie_clip_id) {
     g_last_movie_clip_id = movie_clip_id;
-    g_last_hw_tex[0] = nullptr;
-    dev_SetTexture(&g_dev8_inst, 0U, g_movie_tex_shim);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(w),
-                    static_cast<GLsizei>(h), GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    g_tex_cache.invalidate_stage0_hw();
+    cl_vita::d3d8_update_texture_rgba(&g_movie_tex_shim->tex, rgba);
   }
 
   // Fullscreen D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 (32 bytes/vtx; UV at +0x18)
@@ -3937,18 +4308,60 @@ void cl_plat_draw_movie_rgba(uint32_t w, uint32_t h, const uint8_t* rgba,
     { 0.0f,   sh, 0.0f, 1.0f, 0xffffffffU, 0U, 0.0f, 1.0f },
     {   sw,   sh, 0.0f, 1.0f, 0xffffffffU, 0U, 1.0f, 1.0f },
   };
+  const VitaD3D8FixedFuncState prev_ff = g_ff_state;
+  const VitaD3DTexture8Shim* prev_tex0 = g_cpu_tex0;
+  const VitaD3DTexture8Shim* prev_tex1 = g_cpu_tex1;
   const bool prev_z = g_cpu_zenable;
   const bool prev_zw = g_cpu_zwriteenable;
   const bool prev_ab = g_cpu_alpha_blend;
+  const bool prev_at = g_cpu_alphatest;
+  const uint32_t prev_cull = g_cpu_cullmode;
   const uint32_t prev_fvf = g_dev8_inst.cur_fvf;
+
+  // Force clean 2D textured fixed-function state so stale 3D shadow/bump/dual-tex passes
+  // can never blank or corrupt fullscreen video playback.
+  g_ff_state.reset();
+  g_ff_state.tss[0].address_u = 3U; // CLAMP_TO_EDGE
+  g_ff_state.tss[0].address_v = 3U;
+  g_cpu_colorop0 = 4U;
+  g_2d_const_active = false;
+  set_hw_color_scale(1.0f);
+  cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+  cl_vita::d3d8_set_material_sources(false, false, false);
+  cl_vita::d3d8_set_tss_combiner(true, 0U, false, 0U);
+  cl_vita::d3d8_set_sampler_state(0U, 3U, 3U, 2U, 2U, 0U);
+  dev_SetTexture(&g_dev8_inst, 1U, nullptr);
+  g_tex_cache.invalidate_stage0_hw();
   dev_SetTexture(&g_dev8_inst, 0U, g_movie_tex_shim);
   dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ZENABLE, 0U);
   dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ZWRITEENABLE, 0U);
   dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ALPHABLENDENABLE, 0U);
+  dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ALPHATESTENABLE, 0U);
+  dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_FOGENABLE, 0U);
+  dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_CULLMODE, 1U);
   g_dev8_inst.cur_fvf = 0x1c4U;
   dev_DrawPrimitiveUP(&g_dev8_inst, 5U, 2U, quad, sizeof(Vtx2D));
   flush_2d_batch();
+
   g_dev8_inst.cur_fvf = prev_fvf;
+  g_ff_state = prev_ff;
+  g_cpu_colorop0 = g_ff_state.tss[0].color_op;
+  g_2d_const_active = false;
+  set_hw_color_scale(g_ff_state.stage0_color_scale());
+  cl_vita::d3d8_set_s0_mode(g_ff_state.resolve_stage0_vs_mode());
+  uint32_t rs_s1_op = 0U, rs_s1_aop = 0U;
+  bool rs_s1_comp = false;
+  g_ff_state.resolve_stage1_combiner(rs_s1_op, rs_s1_comp, rs_s1_aop);
+  cl_vita::d3d8_set_tss_combiner(g_ff_state.resolve_stage0_alpha_use_tex(),
+                                 rs_s1_op, rs_s1_comp, rs_s1_aop);
+  cl_vita::d3d8_set_sampler_state(0U, g_ff_state.tss[0].address_u, g_ff_state.tss[0].address_v,
+                                  g_ff_state.tss[0].min_filter, g_ff_state.tss[0].mag_filter,
+                                  g_ff_state.tss[0].mip_filter);
+  g_tex_cache.invalidate_stage0_hw();
+  dev_SetTexture(&g_dev8_inst, 0U, const_cast<VitaD3DTexture8Shim*>(prev_tex0));
+  dev_SetTexture(&g_dev8_inst, 1U, const_cast<VitaD3DTexture8Shim*>(prev_tex1));
+  dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_CULLMODE, prev_cull);
+  dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ALPHATESTENABLE, prev_at ? 1U : 0U);
   dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ALPHABLENDENABLE, prev_ab ? 1U : 0U);
   dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ZWRITEENABLE, prev_zw ? 1U : 0U);
   dev_SetRenderState(&g_dev8_inst, cl_vita::CL_RS_ZENABLE, prev_z ? 1U : 0U);

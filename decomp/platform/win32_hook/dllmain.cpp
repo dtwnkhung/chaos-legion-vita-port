@@ -1,5 +1,58 @@
+#if defined(CL_REFERENCE_TRACE_ONLY)
+#include "cl_trace.h"
 #include "cl_types.h"
 #include "hook_engine.h"
+#include <windows.h>
+#include <cstdio>
+#include <cstdarg>
+#include <cstdlib>
+namespace cl_decomp {
+void cl_plat_log(const char* fmt, ...) {
+  char text[1024]; va_list ap; va_start(ap,fmt);
+  vsnprintf(text,sizeof(text),fmt,ap); va_end(ap);
+  cl_hook::hook_log("%s",text);
+}
+}
+namespace {
+HMODULE reference_dinput = nullptr;
+// 0x00422170 reference wrapper; only instrumentation surrounds original code.
+void CL_CDECL reference_combat() {
+  cl_decomp::CL_TraceBeginFrame();
+  cl_hook::hook_begin_orig_call(0x00422170U);
+  reinterpret_cast<void (CL_CDECL*)()>(0x00422170U)();
+  cl_hook::hook_end_orig_call(0x00422170U);
+  cl_decomp::CL_TraceEndFrame();
+}
+}
+extern "C" HRESULT WINAPI CL_DirectInput8Create(HINSTANCE h, DWORD version, const void* iid, void** out, void* outer) {
+  if (!reference_dinput) {
+    char dir[MAX_PATH], path[MAX_PATH+32];
+    GetSystemDirectoryA(dir,MAX_PATH);
+    snprintf(path,sizeof(path),"%s\\dinput8.dll",dir);
+    reference_dinput=LoadLibraryA(path);
+  }
+  if (!reference_dinput) return E_FAIL;
+  using Create = HRESULT (WINAPI*)(HINSTANCE,DWORD,const void*,void**,void*);
+  const auto fn=reinterpret_cast<Create>(GetProcAddress(reference_dinput,"DirectInput8Create"));
+  return fn ? fn(h,version,iid,out,outer) : E_FAIL;
+}
+BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID) {
+  if (reason == DLL_PROCESS_ATTACH) {
+    DisableThreadLibraryCalls(module);
+    cl_hook::hook_init(module);
+    cl_hook::hook_register(0x00422170U,"reference_combat",reinterpret_cast<void*>(&reference_combat),nullptr);
+    cl_hook::hook_apply_all();
+  } else if (reason == DLL_PROCESS_DETACH) {
+    cl_decomp::CL_TraceClose(); cl_hook::hook_shutdown();
+    if (reference_dinput) FreeLibrary(reference_dinput);
+  }
+  return TRUE;
+}
+#else
+#include "cl_types.h"
+#include "hook_engine.h"
+#include "cl_trace.h"
+#include <cstdlib>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -581,7 +634,22 @@ void CL_CDECL verify_CL_D3D_InitShaders(void) {
   }
 }
 
+// 0x00422170 original combat entry. Audit wrapper always calls original;
+// it does not substitute port logic into the reference run.
+void CL_CDECL trace_original_combat() {
+  cl_decomp::CL_TraceBeginFrame();
+  cl_hook::hook_begin_orig_call(0x00422170U);
+  reinterpret_cast<void (CL_CDECL*)()>(0x00422170U)();
+  cl_hook::hook_end_orig_call(0x00422170U);
+  cl_decomp::CL_TraceEndFrame();
+}
+
 void register_all_hooks() {
+  if (std::getenv("CL_TRACE_OUT") || std::getenv("CL_INPUT_IN") || std::getenv("CL_INPUT_OUT")) {
+    cl_hook::hook_register(0x00422170U, "trace_original_combat",
+                         reinterpret_cast<void*>(&trace_original_combat), nullptr);
+  }
+
   // M0
   cl_hook::hook_register(0x00401000, "CL_GetD3DFormatBitDepth",
                          reinterpret_cast<void*>(&cl_decomp::CL_GetD3DFormatBitDepth),
@@ -1189,6 +1257,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
   } else if (fdwReason == DLL_PROCESS_DETACH) {
     cl_hook::hook_log("[verify] Summary: calls=%d matches=%d mismatches=%d\n",
                       g_verify_calls, g_verify_matches, g_verify_mismatches);
+    cl_decomp::CL_TraceClose();
     cl_hook::hook_shutdown();
     if (g_real_dinput8) {
       FreeLibrary(g_real_dinput8);
@@ -1197,3 +1266,5 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
   }
   return TRUE;
 }
+
+#endif // CL_REFERENCE_TRACE_ONLY

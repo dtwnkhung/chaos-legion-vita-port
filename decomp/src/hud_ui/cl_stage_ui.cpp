@@ -572,12 +572,14 @@ extern "C" void CL_CDECL CL_Option_TickGraphicsPage00404d50(uint8_t* state) {
     }
     s_GfxHdr[0] = static_cast<int32_t>(cl_ptr32_encode(s_GfxEntries));
   }
+  // 0x00404e61..0x00404ea0: five 32-byte rows; this input path reads only +4/+8/+c.
+  // Keep original +0 label VAs as inert data; drawing uses separately relocated rows.
   static const uint32_t kGfxRows_005a79c0[5][8] = {
-      {0U, 2U, 4U, 2U, 0U, 0U, 0U, 0U},
-      {0U, 2U, 6U, 2U, 0U, 0U, 0U, 0U},
-      {0U, 2U, 2U, 1U, 0U, 0U, 0U, 0U},
-      {0U, 3U, 1U, 2U, 1U, 0U, 0U, 0U},
-      {0U, 2U, 3U, 1U, 0U, 0U, 0U, 0U},
+      {0x005a61ccU, 2U, 4U, 2U, 0U, 0U, 0U, 0U},
+      {0x005a61ccU, 2U, 6U, 2U, 0U, 0U, 0U, 0U},
+      {0x005a61b8U, 2U, 2U, 1U, 0U, 0U, 0U, 0U},
+      {0x005a61c0U, 3U, 1U, 2U, 1U, 0U, 0U, 0U},
+      {0x005a61b8U, 2U, 3U, 1U, 0U, 0U, 0U, 0U},
   };
   uint16_t& phase = *reinterpret_cast<uint16_t*>(state + 0x12);
   uint16_t& cur = *reinterpret_cast<uint16_t*>(state + 0x14);
@@ -774,8 +776,12 @@ extern "C" int32_t CL_CDECL CL_Option_Tick(void) {
   page_tbl[1] = cl_ptr32_encode(reinterpret_cast<const void*>(&CL_Option_TickCaptionPage0041f910)); // 0x41f56e: movl $0x41f910, 0x5b9f00
 
   uint32_t* opt_state = CL_GLOBAL_PTR(uint32_t, g_OptPageState_00674328, 0x00674328);
-  uint8_t& stage = CL_GLOBAL_VAR(uint8_t, g_OptScreenDone, 0x00674336);
-  uint32_t& cursor = CL_GLOBAL_VAR(uint32_t, g_OptCursor, 0x00674338);
+  uint8_t* opt_bytes = reinterpret_cast<uint8_t*>(opt_state);
+  // 0x00674328 is a contiguous struct in the original EXE:
+  // +0x0e (0x00674336) stage, +0x10 (0x00674338) cursor (lo16) / sub_phase (hi16),
+  // +0x14 (0x0067433c) sub_cur, +0x16 (0x0067433e) sub_16, +0x18 (0x00674340) step_state.
+  uint8_t& stage = opt_bytes[0x0e];
+  uint32_t& cursor = *reinterpret_cast<uint32_t*>(opt_bytes + 0x10);
   const uint32_t rep = CL_GLOBAL_PTR(uint32_t, g_PadBtnRepeatArr, 0x00ad9cf0)[0];
   const uint32_t trig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8)[0];
 
@@ -834,9 +840,9 @@ extern "C" int32_t CL_CDECL CL_Option_Tick(void) {
         }
 #endif
         CL_Obj_SetState2(menu_hdr);
-        cursor &= 0xffffU;
-        CL_GLOBAL_VAR(uint16_t, g_Unk0067433e, 0x0067433e) = 0U;
-        CL_GLOBAL_VAR(uint16_t, g_Unk0067433c, 0x0067433c) = 0U;
+        cursor &= 0xffffU; // clears opt_bytes+0x12 (subpage phase)
+        *reinterpret_cast<uint16_t*>(opt_bytes + 0x16) = 0U; // 0x0067433e
+        *reinterpret_cast<uint16_t*>(opt_bytes + 0x14) = 0U; // 0x0067433c (subpage cursor)
         const uint32_t* items = cl_ptr32_decode<const uint32_t>(menu_hdr[0]);
         if (items[(cursor & 0xffffU) * 2U] != 6U) {
           CL_Sound_PlaySe(0x400, -1, -1, -1);
@@ -866,7 +872,7 @@ extern "C" int32_t CL_CDECL CL_Option_Tick(void) {
       const uint32_t entry_id = items[(cursor & 0xffffU) * 2U];
       typedef void (CL_CDECL *PFN_OptPage)(uint8_t*);
       PFN_OptPage fn = reinterpret_cast<PFN_OptPage>(cl_ptr32_decode<void>(page_tbl[entry_id]));
-      fn(reinterpret_cast<uint8_t*>(opt_state));
+      if (fn) fn(reinterpret_cast<uint8_t*>(opt_state));
       CL_GsBlend_Set0x44();
       return 1;
     }
@@ -940,6 +946,10 @@ extern "C" void CL_CDECL CL_Stage_PlotStep(int32_t plot_id) {
   const uint8_t* cfg = reinterpret_cast<const uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410));
   switch (gm16[3]) {
     case 0:
+      if (plot_id < 0 || plot_id >= 8) {
+        CL_GameMode_Advance();
+        return;
+      }
       CL_Title_LoadSubSprite(kPlotPaths[plot_id]);
       CL_Bgm_PlayPlotTrack(plot_id, static_cast<int32_t>(cfg[0x17]));
       gm16[3] = 1;
@@ -1012,6 +1022,10 @@ extern "C" void CL_CDECL CL_Stage_UnlockCardStep(int32_t card_id) {
     uint32_t* trig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8);
     switch (gm16[4]) {
       case 0:
+        if (card_id < 0 || card_id >= 15) {
+          CL_GameMode_Advance();
+          return;
+        }
         gm16[7] = static_cast<int16_t>(card_id);
         CL_Title_LoadSubSprite(kSpecialPaths[gm16[7]]);
         CL_Msg_InitCache();

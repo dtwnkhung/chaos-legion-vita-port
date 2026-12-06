@@ -7,22 +7,14 @@
 
 namespace cl_vita {
 
-struct MixerVoice {
-  const AudioClip* clip;
-  size_t cursor_frames;
-  float gain;
-  bool loop;
-  bool active;
-};
-
 static int g_audio_port = -1;
 static SceUID g_audio_thread = -1;
 static SceUID g_voice_mtx = -1;
 static volatile bool g_audio_running = false;
-static MixerVoice g_voices[kAudioMaxVoices];
+static AudioMixerCore g_mixer{};
 static int16_t g_mix_buf[kAudioGrainSamples * 2];
-static volatile AudioBgmStreamCb g_bgm_cb = nullptr;
-static void* volatile g_bgm_user = nullptr;
+static AudioBgmStreamCb g_bgm_cb = nullptr;
+static void* g_bgm_user = nullptr;
 
 static inline void voice_lock() {
   if (g_voice_mtx >= 0) sceKernelLockMutex(g_voice_mtx, 1, nullptr);
@@ -51,44 +43,15 @@ static int audio_mixer_thread(SceSize args, void* argp) {
     memset(accum, 0, sizeof(accum));
 
     voice_lock();
-    for (int v = 0; v < kAudioMaxVoices; ++v) {
-      MixerVoice& voice = g_voices[v];
-      if (!voice.active || !voice.clip || !voice.clip->valid || voice.clip->samples.empty()) {
-        continue;
-      }
-      const AudioClip* clip = voice.clip;
-      const uint16_t ch = clip->channels == 2 ? 2 : 1;
-      const size_t total_frames = clip->samples.size() / ch;
-      if (total_frames == 0) {
-        voice.active = false;
-        continue;
-      }
-
-      int32_t gain_q15 = static_cast<int32_t>(voice.gain * 32768.0f + 0.5f);
-      if (gain_q15 < 0) gain_q15 = 0;
-      for (int i = 0; i < kAudioGrainSamples; ++i) {
-        if (voice.cursor_frames >= total_frames) {
-          if (voice.loop) {
-            voice.cursor_frames = 0;
-          } else {
-            voice.active = false;
-            break;
-          }
-        }
-        const int32_t l = clip->samples[voice.cursor_frames * ch];
-        const int32_t r = (ch == 2) ? clip->samples[voice.cursor_frames * 2 + 1] : l;
-        accum[i * 2 + 0] += (l * gain_q15) >> 15;
-        accum[i * 2 + 1] += (r * gain_q15) >> 15;
-        voice.cursor_frames++;
-      }
-    }
+    g_mixer.mix_into(accum, kAudioGrainSamples);
+    const AudioBgmStreamCb bgm_cb = g_bgm_cb;
+    void* const bgm_user = g_bgm_user;
     voice_unlock();
 
-    const AudioBgmStreamCb bgm_cb = g_bgm_cb;
     if (bgm_cb) {
       int16_t bgm_tmp[kAudioGrainSamples * 2];
       memset(bgm_tmp, 0, sizeof(bgm_tmp));
-      bgm_cb(bgm_tmp, kAudioGrainSamples, g_bgm_user);
+      bgm_cb(bgm_tmp, kAudioGrainSamples, bgm_user);
       for (int i = 0; i < kAudioGrainSamples * 2; ++i) {
         accum[i] += static_cast<int32_t>(bgm_tmp[i]);
       }
@@ -101,13 +64,13 @@ static int audio_mixer_thread(SceSize args, void* argp) {
       g_mix_buf[i] = static_cast<int16_t>(s);
     }
 
-    sceAudioOutOutput(g_audio_port, g_mix_buf);
+    (void)sceAudioOutOutput(g_audio_port, g_mix_buf);
   }
   return 0;
 }
 
 bool audio_init(int sample_rate) {
-  memset(g_voices, 0, sizeof(g_voices));
+  g_mixer.reset();
   if (g_voice_mtx < 0) {
     g_voice_mtx = sceKernelCreateMutex("cl_voice_mtx", 0, 0, nullptr);
   }
@@ -128,40 +91,31 @@ bool audio_init(int sample_rate) {
   return true;
 }
 
-int audio_play_clip(const AudioClip* clip, float gain, bool loop) {
-  if (!clip || !clip->valid || clip->samples.empty()) return -1;
+int audio_play_clip(const AudioClip* clip, float gain, bool loop, int32_t priority, int32_t group_id) {
+  if (!clip || !clip->has_audio()) return -1;
   voice_lock();
-  for (int i = 0; i < kAudioMaxVoices; ++i) {
-    if (!g_voices[i].active) {
-      g_voices[i].clip = clip;
-      g_voices[i].cursor_frames = 0;
-      g_voices[i].gain = gain;
-      g_voices[i].loop = loop;
-      g_voices[i].active = true;
-      voice_unlock();
-      return i;
-    }
-  }
+  const int idx = g_mixer.play_clip(clip, gain, loop, priority, group_id);
   voice_unlock();
-  return -1;
+  return idx;
 }
 
 void audio_stop_voice(int voice_idx) {
   if (voice_idx >= 0 && voice_idx < kAudioMaxVoices) {
     voice_lock();
-    g_voices[voice_idx].active = false;
-    g_voices[voice_idx].clip = nullptr;
+    g_mixer.stop_voice(voice_idx);
     voice_unlock();
   }
 }
 
+void audio_stop_group_voices(int32_t group_id) {
+  voice_lock();
+  g_mixer.stop_group_voices(group_id);
+  voice_unlock();
+}
+
 void audio_stop_all_voices() {
   voice_lock();
-  for (int i = 0; i < kAudioMaxVoices; ++i) {
-    g_voices[i].active = false;
-    g_voices[i].clip = nullptr;
-    g_voices[i].cursor_frames = 0;
-  }
+  g_mixer.stop_all_voices();
   voice_unlock();
 }
 
@@ -169,92 +123,26 @@ static inline int16_t rd_i16(const uint8_t* p) {
   return static_cast<int16_t>(rd_u16(p));
 }
 
-static const int16_t kImaStepTable[89] = {
-    7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,
-    25,    28,    31,    34,    37,    41,    45,    50,    55,    60,    66,    73,    80,
-    88,    97,    107,   118,   130,   143,   157,   173,   190,   209,   230,   253,   279,
-    307,   337,   371,   408,   449,   494,   544,   598,   658,   724,   796,   876,   963,
-    1060,  1166,  1282,  1411,  1552,  1707,  1878,  2066,  2272,  2499,  2749,  3024,  3327,
-    3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,  9493,  10442, 11487,
-    12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
-};
-
-static const int8_t kImaIndexTable[16] = {
-    -1, -1, -1, -1, 2, 4, 6, 8,
-    -1, -1, -1, -1, 2, 4, 6, 8,
-};
-
-static int16_t ima_decode_nibble(uint8_t nibble, int32_t& predictor, int32_t& step_index) {
-  const int32_t step = kImaStepTable[step_index];
-  int32_t diff = step >> 3;
-  if (nibble & 4U) diff += step;
-  if (nibble & 2U) diff += step >> 1;
-  if (nibble & 1U) diff += step >> 2;
-  if (nibble & 8U) {
-    predictor -= diff;
-  } else {
-    predictor += diff;
-  }
-  if (predictor > 32767) predictor = 32767;
-  if (predictor < -32768) predictor = -32768;
-
-  step_index += kImaIndexTable[nibble & 0x0fU];
-  if (step_index < 0) step_index = 0;
-  if (step_index > 88) step_index = 88;
-  return static_cast<int16_t>(predictor);
-}
-
-static bool decode_ima_adpcm_stream(const uint8_t* src, size_t src_len,
-                                    uint16_t channels, uint16_t block_align,
-                                    std::vector<int16_t>& out_pcm) {
+static bool store_ima_adpcm_compressed(const uint8_t* src, size_t src_len,
+                                       uint16_t channels, uint16_t block_align,
+                                       AudioClip& out_clip) {
   if ((channels != 1 && channels != 2) || block_align < channels * 4U) {
     return false;
   }
-  out_pcm.clear();
   const size_t full_blocks = src_len / block_align;
-  if (full_blocks == 0) return false;
+  if (full_blocks == 0U) return false;
+  const size_t payload_off = static_cast<size_t>(channels) * 4U;
+  const uint16_t frames_per_block = (channels == 1U)
+      ? static_cast<uint16_t>(1U + (block_align - payload_off) * 2U)
+      : static_cast<uint16_t>(1U + ((block_align - payload_off) / 8U) * 8U);
+  if (frames_per_block == 0U) return false;
 
-  for (size_t b = 0; b < full_blocks; ++b) {
-    const uint8_t* blk = src + b * block_align;
-    int32_t pred[2] = {0, 0};
-    int32_t step_idx[2] = {0, 0};
-    for (uint16_t ch = 0; ch < channels; ++ch) {
-      pred[ch] = rd_i16(blk + ch * 4U);
-      step_idx[ch] = blk[ch * 4U + 2U];
-      if (step_idx[ch] > 88) step_idx[ch] = 88;
-    }
-
-    for (uint16_t ch = 0; ch < channels; ++ch) {
-      out_pcm.push_back(static_cast<int16_t>(pred[ch]));
-    }
-
-    const size_t payload_off = static_cast<size_t>(channels) * 4U;
-    if (channels == 1) {
-      for (size_t i = payload_off; i < block_align; ++i) {
-        const uint8_t byte_val = blk[i];
-        out_pcm.push_back(ima_decode_nibble(byte_val & 0x0fU, pred[0], step_idx[0]));
-        out_pcm.push_back(ima_decode_nibble((byte_val >> 4) & 0x0fU, pred[0], step_idx[0]));
-      }
-    } else {
-      // Stereo IMA-ADPCM alternates 4-byte (8-sample) runs between Left and Right channels.
-      for (size_t i = payload_off; i + 8 <= block_align; i += 8) {
-        int16_t ch_samples[2][8]{};
-        for (int w = 0; w < 4; ++w) {
-          const uint8_t bl = blk[i + static_cast<size_t>(w)];
-          const uint8_t br = blk[i + 4U + static_cast<size_t>(w)];
-          ch_samples[0][w * 2 + 0] = ima_decode_nibble(bl & 0x0fU, pred[0], step_idx[0]);
-          ch_samples[0][w * 2 + 1] = ima_decode_nibble((bl >> 4) & 0x0fU, pred[0], step_idx[0]);
-          ch_samples[1][w * 2 + 0] = ima_decode_nibble(br & 0x0fU, pred[1], step_idx[1]);
-          ch_samples[1][w * 2 + 1] = ima_decode_nibble((br >> 4) & 0x0fU, pred[1], step_idx[1]);
-        }
-        for (int s = 0; s < 8; ++s) {
-          out_pcm.push_back(ch_samples[0][s]);
-          out_pcm.push_back(ch_samples[1][s]);
-        }
-      }
-    }
-  }
-  return !out_pcm.empty();
+  const size_t keep_bytes = full_blocks * block_align;
+  out_clip.adpcm_data.assign(src, src + keep_bytes);
+  out_clip.adpcm_block_align = block_align;
+  out_clip.adpcm_frames_per_block = frames_per_block;
+  out_clip.adpcm_total_frames = full_blocks * frames_per_block;
+  return true;
 }
 
 bool audio_decode_wav(const uint8_t* data, size_t size, AudioClip& out_clip) {
@@ -306,7 +194,8 @@ bool audio_decode_wav(const uint8_t* data, size_t size, AudioClip& out_clip) {
   }
 
   if (fmt_tag == 0x0011 && bits_per_sample == 4) {
-    if (!decode_ima_adpcm_stream(data + data_off, data_len, channels, block_align, out_clip.samples)) {
+    // Store compressed 4-bit IMA-ADPCM directly (4x RAM reduction; decoded on-the-fly in AudioMixerCore).
+    if (!store_ima_adpcm_compressed(data + data_off, data_len, channels, block_align, out_clip)) {
       return false;
     }
     out_clip.sample_rate = sample_rate;
@@ -382,12 +271,17 @@ AudioClip audio_make_ui_tone(float freq_hz, float duration_sec, float gain) {
 }
 
 void audio_set_bgm_callback(AudioBgmStreamCb cb, void* user) {
+  voice_lock();
   g_bgm_user = user;
   g_bgm_cb = cb;
+  voice_unlock();
 }
 
 void audio_shutdown() {
+  voice_lock();
   g_bgm_cb = nullptr;
+  g_bgm_user = nullptr;
+  voice_unlock();
   g_audio_running = false;
   if (g_audio_thread >= 0) {
     sceKernelWaitThreadEnd(g_audio_thread, nullptr, nullptr);

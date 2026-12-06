@@ -99,12 +99,12 @@ void push_rect(float x0, float y0, float x1, float y1, uint32_t abgr) {
   if (s_vc + 6U > kMaxBatchVerts) {
     flush_overlay_verts();
   }
-  s_verts[s_vc + 0] = { x0, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-  s_verts[s_vc + 1] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-  s_verts[s_vc + 2] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-  s_verts[s_vc + 3] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-  s_verts[s_vc + 4] = { x1, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
-  s_verts[s_vc + 5] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f };
+  s_verts[s_vc + 0] = { x0, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+  s_verts[s_vc + 1] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+  s_verts[s_vc + 2] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+  s_verts[s_vc + 3] = { x1, y0, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+  s_verts[s_vc + 4] = { x1, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
+  s_verts[s_vc + 5] = { x0, y1, 0.0f, 0.0f, 1.0f, 0.0f, abgr, 0.0f, 0.0f, 0.0f, 0.0f };
   s_vc += 6U;
 }
 
@@ -152,7 +152,11 @@ void setup_2d_overlay_state(float sw, float sh) {
   cl_vita::d3d8_set_vs_constant(16, ortho, 4);
   cl_vita::d3d8_set_color_scale(1.0f);
   cl_vita::d3d8_set_lighting_env(nullptr, 0.0f, false, false);
+  cl_vita::d3d8_set_material_sources(false, false, false);
+  cl_vita::d3d8_set_s0_mode(0U);
+  cl_vita::d3d8_set_tss_combiner(true, 0U, false, 0U);
   cl_vita::d3d8_set_texture(0U, nullptr);
+  cl_vita::d3d8_set_texture(1U, nullptr);
   cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZENABLE, 0U);
   cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ZWRITEENABLE, 0U);
   cl_vita::d3d8_set_render_state(cl_vita::CL_RS_ALPHATESTENABLE, 0U);
@@ -196,17 +200,18 @@ void draw_menu_panel(float sw, float sh, const CLTrainerState& s) {
 
   // Tab bar
   static const char* kTabNames[kTrainerTabCount] = {
-    "MAIN", "EXP", "SIEG 1", "SIEG 2", "ARCIA"
+    "MAIN", "EXP", "SIEG 1", "SIEG 2", "ARCIA", "QA"
   };
   const float tab_y = y0 + 44.0f;
-  const float tab_w = 132.0f;
-  const float tab_gap = 8.0f;
-  float tx = x0 + 14.0f;
+  const float tab_w = 110.0f;
+  const float tab_gap = 6.0f;
+  float tx = x0 + 15.0f;
   for (int t = 0; t < kTrainerTabCount; ++t) {
     const bool act = (t == s.tab);
     push_rect(tx, tab_y, tx + tab_w, tab_y + 26.0f, act ? kTabActive : kTabIdle);
     push_border(tx, tab_y, tx + tab_w, tab_y + 26.0f, 1.0f, act ? kTextGold : 0xff5a504aU);
-    draw_text(tx + 16.0f, tab_y + 6.0f, 2.0f, act ? kTextWhite : kTextDim, kTabNames[t]);
+    const float lw = static_cast<float>(strlen(kTabNames[t])) * 12.0f;
+    draw_text(tx + (tab_w - lw) * 0.5f, tab_y + 6.0f, 2.0f, act ? kTextWhite : kTextDim, kTabNames[t]);
     tx += tab_w + tab_gap;
   }
 
@@ -289,6 +294,21 @@ void draw_menu_panel(float sw, float sh, const CLTrainerState& s) {
       const uint8_t* p = cl_trainer_mc_byte(kTrainerArciaItems[r - 1].va);
       snprintf(label, sizeof(label), "%s", kTrainerArciaItems[r - 1].name);
       snprintf(val, sizeof(val), "%u", static_cast<unsigned>(p ? *p : 0U));
+    } else if (s.tab == kTrainerTabQa) {
+      if (r == 1) {
+        snprintf(label, sizeof(label), "ONE-HIT KILL (ENEMIES)");
+        snprintf(val, sizeof(val), "%s", s.one_hit_kill ? "[ON]" : "[OFF]");
+        if (s.enabled) vcol = s.one_hit_kill ? kTextGreen : kTextRed;
+      } else if (r == 2) {
+        snprintf(label, sizeof(label), "UNLOCK ALL STAGES (MAP)");
+        snprintf(val, sizeof(val), "%s", cl_trainer_are_all_stages_unlocked() ? "[UNLOCKED]" : "[PRESS X]");
+      } else if (r == 3) {
+        snprintf(label, sizeof(label), "UNLOCK ARCIA + HARD/SUPER");
+        snprintf(val, sizeof(val), "%s", cl_trainer_are_extra_modes_unlocked() ? "[UNLOCKED]" : "[PRESS X]");
+      } else if (r == 4) {
+        snprintf(label, sizeof(label), "QA FULL PRESET (1-CLICK)");
+        snprintf(val, sizeof(val), "[APPLY ALL]");
+      }
     }
 
     draw_text(x0 + 22.0f, ry + 6.0f, 2.0f, lcol, label);
@@ -325,7 +345,7 @@ void cl_trainer_render_overlay(void) {
       (cl_globals::g_FadeReqType != 0U && cl_globals::g_PauseMenuMode_00675560 == 0U) ||
       (cl_globals::g_OptScreenDone == 2U);
   const bool pause_hint = (!s.menu_open && in_pause_or_opt);
-  const bool active_pill = (!s.menu_open && s.enabled && (s.freeze_health || s.freeze_soul));
+  const bool active_pill = (!s.menu_open && s.enabled && (s.freeze_health || s.freeze_soul || s.one_hit_kill));
   const bool toast_only = (!s.menu_open && s.toast_frames > 0U && s.toast_msg[0] != '\0');
   if (!s.menu_open && !pause_hint && !active_pill && !toast_only) {
     return;
@@ -345,8 +365,11 @@ void cl_trainer_render_overlay(void) {
                       s.enabled ? "L+R+SELECT: TRAINER [ON]" : "L+R+SELECT: TRAINER [OFF]");
     }
     if (active_pill) {
-      const char* tag = (s.freeze_health && s.freeze_soul)
-          ? "TRN: HP+SP" : (s.freeze_health ? "TRN: HP" : "TRN: SP");
+      char tag[32] = "TRN: ";
+      bool first = true;
+      if (s.freeze_health) { strcat(tag, "HP"); first = false; }
+      if (s.freeze_soul)   { strcat(tag, first ? "SP" : "+SP"); first = false; }
+      if (s.one_hit_kill)  { strcat(tag, first ? "OHK" : "+OHK"); }
       draw_small_pill(10.0f, 8.0f, 0xb8102014U, 0xff60f070U, tag);
     }
     if (toast_only) {

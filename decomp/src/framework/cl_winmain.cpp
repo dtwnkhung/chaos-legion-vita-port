@@ -200,7 +200,7 @@ extern "C" int32_t CL_CDECL CL_MainFw_GetBackBufferBitDepth(void) {
 extern "C" void CL_CDECL CL_App_ShutdownIfActive00402c30(void* app);
 extern "C" uint32_t CL_CDECL CL_SubFramework0_Tick(void);
 
-// helper: portable CL_SubFramework0::Init vtable adapter
+// 0x00402c00 CL_SubFramework0::Init (portable vtable adapter)
 static int32_t CL_THISCALL subfw0_vt_init(void* self, uint32_t) {
   uint8_t* p = static_cast<uint8_t*>(self);
   uint32_t vt_h = 0U;
@@ -209,9 +209,9 @@ static int32_t CL_THISCALL subfw0_vt_init(void* self, uint32_t) {
   typedef void (CL_THISCALL *PFN_V1)(void*);
   reinterpret_cast<PFN_V1>(vt[1])(self);
   p[4] = 1U;
-  return (CL_MainGameInit() != 0U) ? 0 : static_cast<int32_t>(0x80004005U);
+  return (static_cast<uint8_t>(CL_MainGameInit()) != 0U) ? 0 : static_cast<int32_t>(0x80004005U);
 }
-// helper: portable CL_SubFramework0::Shutdown vtable adapter
+// 0x00402c30 CL_SubFramework0::Shutdown ABI adapter; body in gameplay_w2.
 static void CL_THISCALL subfw0_vt_shutdown(void* self) {
   CL_App_ShutdownIfActive00402c30(self);
 }

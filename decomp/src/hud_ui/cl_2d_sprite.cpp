@@ -435,7 +435,7 @@ extern "C" uint32_t CL_CDECL CL_2DSprite_Unload(void* spr_ptr) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_2DSprite_LoadFile(void* spr_ptr, const char* path) {
-  if (!spr_ptr) return 0U; /* 0x42d6ee: test %esi,%esi; jne 0x42d6fe */
+  if (!spr_ptr || !path || !path[0]) return 0U; /* 0x42d6ee: test %esi,%esi; jne 0x42d6fe */
   auto* spr = reinterpret_cast<CL2DSprite*>(spr_ptr);
   const uintptr_t h = CL_2DTex_LoadFile(path, 0U);
   spr->tex_handle = h;
@@ -667,6 +667,10 @@ extern "C" void CL_CDECL CL_Title_DrawFallbackBg(void) {
   CL2DSprite* bg = title_sprite_slot(0);
   if (bg && bg->tex_handle != 0) {
     CL_2DSprite_SetPosAutoSize(bg, 0, 0);
+    // Disable depth test/write while drawing the fullscreen TitleBG so subsequent
+    // Title UI sprites at the same Z index (0xff9b) can never be depth-occluded.
+    CL_D3D_SetStateFlag(10, 0);
+    CL_D3D_SetStateFlag(0xb, 0);
     CL_2DSprite_Draw(bg);
   }
 }

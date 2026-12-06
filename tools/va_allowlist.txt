@@ -1,0 +1,2 @@
+# Format: 0xVA reason. No unresolved handlers are allowlisted by default.
+# Original ret-only functions are independently verified from EXE bytes.

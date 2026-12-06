@@ -17,6 +17,19 @@ struct CL2DSprite {
   uint32_t  pad64;          // +0x64
 };
 
+// 0x006732c4..0x00673303: 8 interleaved {id, lru} message-slot entries (stride 8, 0x0040e597..0x0040e5a9)
+struct CLMsgSlot {
+  int32_t id;
+  int32_t lru;
+};
+
+namespace cl_globals {
+struct CLVfsPoolNode {
+  uintptr_t buf;
+  uintptr_t next;
+};
+}
+
 #if !defined(CL_WIN32_HOOK)
 namespace cl_globals {
 
@@ -140,7 +153,7 @@ extern uint16_t  g_PadRepeatCntB[4];
 extern uint32_t  g_PadPortReady[2];
 extern uint8_t   g_PadPollEnabled;
 extern uint8_t   g_PadPollBusy;              // 0x00677358
-extern uint16_t  g_PadPollSeq;               // 0x00afd8e4
+extern uint16_t& g_PadPollSeq;               // 0x00afd8e4 ALIAS of g_StageUnlockSlot+0x24 (0x00407b99/0x00428675)
 extern uint32_t  g_PadPollTicks;             // 0x00af6abc
 extern uint32_t  g_PadLatchMask[2];          // 0x005bc26c
 extern uint32_t  g_PadHoldTickCnt;           // 0x00675574
@@ -203,10 +216,7 @@ extern int32_t   g_PerfChecked;
 extern uint8_t   g_SubSlot1Active;
 
 // VFS heap pool & linked lists (M2.1: 0x004ef3a0..0x004ef5b0)
-struct CLVfsPoolNode {
-  uintptr_t buf;
-  uintptr_t next;
-};
+
 extern uintptr_t     g_VfsListHeads[4];
 extern CLVfsPoolNode g_VfsNodePool[5000];
 
@@ -228,7 +238,7 @@ extern uint8_t   g_2DVertBuf1[0x38 * 1024]; // 0x00a99d58..0x00aa7d57
 extern uint8_t   g_2DVertBuf2[0x2c * 1024]; // 0x00a8ed58..0x00a99d57
 extern uint8_t   g_2DVertBuf3[0x2c * 2048]; // 0x00ab0d58..0x00ac6d57 (0x16000 bytes before 0x00ac6d58)
 extern uint8_t   g_2DVertBuf4[0x24 * 1024]; // 0x00aa7d58..0x00ab0d57
-extern uint8_t   g_D3DTLScratch[0x28000];   // 0x01b4eefc..0x01b76efb (PTR_DAT_00607df4)
+extern uint8_t   (&g_D3DTLScratch)[0x28000]; // 0x01b4eefc..0x01b76efb ALIAS of g_D3DFvf2Scratch+0x0 (.data 0x00607df0 == 0x00607df4 == 0x01b4eefc)
 extern uint32_t  g_TexCacheUseDirectPath;   // 0x01b4e184
 extern uint32_t  g_TexCacheCount;           // 0x01b4e17c
 extern uint32_t  g_TexCacheRoot_01b4e068[2]; // 0x01b4e068
@@ -247,10 +257,10 @@ extern uintptr_t  g_FontTexHandles[2];       // 0x006776d4
 extern CL2DSprite g_TitleSprites[6];         // 0x006776e0..0x0067794f
 extern CL2DSprite g_TitleSubSprite;          // 0x00673d88
 extern uint8_t    g_TitleSubLoaded;          // 0x00673df1
-extern char       g_TitleSubPath[260];       // 0x00673c80
+extern char       g_TitleSubPath[0x100];     // 0x00673c80..0x00673d7f (256 B before g_TitleCursorPtr 0x00673d80)
 extern CL2DSprite g_GameOverSprite;          // 0x00677970
 extern CL2DSprite g_McSysSprites[3];         // 0x00677378..0x006774af
-extern uintptr_t  g_TitleExtraSpriteHandles[3]; // 0x006774b0, 0x00677518, 0x00677580
+// 0x006774b0 is g_McStageIconSprite_006774b0 (0x00677518/0x00677580 are g_ContinueBgSprite/g_ContinueLightSprite)
 extern uint32_t   g_TitleArrowUpFlag;        // 0x00677954
 extern uint32_t   g_TitleArrowDownFlag;      // 0x00677958
 extern uint32_t   g_TitleAnimTimerA;         // 0x0067795c
@@ -259,12 +269,12 @@ extern uint32_t   g_TitleMenuDrawFlag;       // 0x00677950
 extern uint8_t    g_TitlePicLoadedFlag;      // 0x00677968
 extern uint32_t   g_FadeQuadType;            // 0x006754c8
 extern uint32_t   g_FadeColors[4];           // 0x006740f8..0x00674104
-extern uint32_t   g_FadeWorkZero[8];         // 0x00674108..0x00674124
-extern uint8_t    g_FadeR;                   // 0x00674124
-extern uint8_t    g_FadeG;                   // 0x00674125
-extern uint8_t    g_FadeB;                   // 0x00674126
-extern int32_t    g_FadePhase;               // 0x0067410c
-extern int32_t    g_FadeTimer;               // 0x00674118
+extern uint32_t   g_FadeWorkZero[8];         // 0x00674108..0x00674127 (0x0041ad41/0x0041b2c1 rep stosd 8 dwords)
+extern uint8_t&   g_FadeR;                   // 0x00674124 ALIAS of g_FadeWorkZero+0x1c (0x0041b2e1)
+extern uint8_t&   g_FadeG;                   // 0x00674125 ALIAS of g_FadeWorkZero+0x1d (0x0041b2e1)
+extern uint8_t&   g_FadeB;                   // 0x00674126 ALIAS of g_FadeWorkZero+0x1e (0x0041b2e1)
+extern int32_t&   g_FadePhase;               // 0x0067410c ALIAS of g_FadeWorkZero+0x04 (0x0041b18b)
+extern int32_t&   g_FadeTimer;               // 0x00674118 ALIAS of g_FadeWorkZero+0x10 (0x0041b172)
 extern int32_t    g_FadeStepCount;           // 0x005b57a8
 extern uint8_t    g_ScreenFadeActive;        // 0x0067555e
 extern uint8_t    g_FadeReqType;             // 0x00ad0400
@@ -273,7 +283,7 @@ extern int32_t    g_TitleSubTimer;           // 0x00673df4
 extern uint8_t    g_TitleEnterPressed;       // 0x00673df8
 extern uint8_t    g_Title3DLogoEnabled;      // 0x006324d8
 extern uint32_t   g_TitleExtraUnk678a44;     // 0x00678a44
-extern uint8_t    g_TitleUnlockExtra;        // 0x00ad03e8
+// 0x00ad03e8 is g_SaveFilePresent (removed unused duplicate g_TitleUnlockExtra)
 extern int32_t    g_TitleCursorIdx;          // 0x00673c68
 extern int32_t    g_TitleLastSelected;       // 0x005b57cc
 extern int32_t    g_TitleMenuCount;          // 0x00673c70
@@ -291,8 +301,8 @@ extern uint32_t   g_PadUiAxisCur;            // 0x006320f8
 extern uint32_t   g_PadUiButtonCur;          // 0x006320fc
 extern uint32_t   g_PrngSeed;                // 0x00ad6410
 extern uint32_t   g_SoundPrngSeed;           // 0x00ad9f24
-extern uint32_t   g_McSaveCheckState;        // 0x00677656
-extern uint32_t   g_McSaveCheckB;            // 0x0067765a (defined in cl_save_m6.cpp)
+extern uint16_t   g_McSaveCheckState;        // 0x00677656 (16-bit word in 0x00429d52; 0x004289b2 dword clear covers 0x677656..0x677659)
+extern uint16_t   g_McSaveCheckB;            // 0x0067765a (defined in cl_save_m6.cpp; 16-bit word)
 extern uint16_t   g_McSaveCheckC;            // 0x0067765e (defined in cl_save_m6.cpp, 16-bit store in 0x00429520)
 extern uint8_t    g_SaveFilePresent;         // 0x00ad03e8
 extern uint8_t    g_SaveClearArcia;          // 0x00ad03e9
@@ -310,8 +320,7 @@ extern uint32_t   g_McSelectedSlot;          // 0x006775ec
 extern int32_t    g_McCheckData[8];          // 0x00671798
 extern uintptr_t  g_CurrentMcCheckPtr;       // 0x006776c4
 extern uintptr_t  g_MsgSlotTex[8];           // 0x00673308
-extern int32_t    g_MsgSlotIds[8];           // 0x006732c4
-extern int32_t    g_MsgSlotLru[8];           // 0x006732c8
+extern CLMsgSlot  g_MsgSlots[8];             // 0x006732c4..0x00673303 (8 interleaved {id,lru} entries, 0x0040e597..0x0040e5a9)
 extern int32_t    g_MsgCurId;                // 0x006732a0
 extern int32_t    g_MsgPrevId;               // 0x006732a4
 extern int32_t    g_MsgCurSlot;              // 0x006732a8
@@ -320,24 +329,25 @@ extern int32_t    g_MsgX;                    // 0x006732b0
 extern int32_t    g_MsgY;                    // 0x006732b4
 extern uint32_t   g_MsgColor;                // 0x006732b8
 extern uint8_t    g_MsgDrawActive;           // 0x006732c0
-extern char       g_IhtPathBuf[260];         // 0x00630f00
+extern char       g_IhtPathBuf[0x100];       // 0x00630f00..0x00630fff (256 B before g_HudNumFmtBuf_00631000, 0x00403312)
 extern uintptr_t  g_PermTexHandles[12];      // 0x005b2270
-extern uint8_t    g_SaveSysBuf[0x1650];      // 0x00ad7528
+extern uint8_t    g_SaveSysBuf[0x1650];      // 0x00ad7528..0x00ad8b77 (CL_UDSYS.DAT image, 0x00407c1b)
 extern uint8_t    g_SaveSysWork[0x1650];     // 0x00ad0608
 extern uint8_t    g_SaveSlotsBuf[6 * 0x250]; // 0x00ad8b78
 extern uint8_t    g_SaveSlotsWork[6 * 0x250];// 0x00ad1c58
-extern uint32_t   g_MenuConfigBak[12];       // 0x00ad7938
+extern uint32_t   (&g_MenuConfigBak)[12];    // 0x00ad7938 ALIAS of g_SaveSysBuf+0x410 (0x00407c3c)
 extern uint32_t   g_GameConfig[12];          // 0x00ad0410
-extern uint32_t   g_OptionBak[0x480];        // 0x00ad7978
+extern uint32_t   (&g_OptionBak)[0x480];     // 0x00ad7978 ALIAS of g_SaveSysBuf+0x450 (0x00407c6d)
 extern uint32_t   g_OptionData[0x480];       // 0x00afc6c0
-extern uint32_t   g_MsgWinWork[0x360];       // 0x006717e8
-extern uint8_t    g_MsgBoxOpen;              // 0x00671856
-extern uint8_t    g_MsgBoxType;              // 0x00671850
-extern uint8_t    g_MsgBoxAlpha;             // 0x00671858
-extern uint8_t    g_MsgBoxConfirmLock;       // 0x0067183d
-extern uint8_t    g_OptScreenDone;           // 0x00674336
-extern uint32_t   g_OptCursor;               // 0x00674338
-extern uint32_t   g_MenuSlotData[0xe6e];     // 0x00ad2a38
+extern uint32_t   g_MsgWinWork[0x360];       // 0x006717e8..0x00672567 (0x00407dd7 rep stosd 0x360 dwords)
+extern uint8_t&   g_MsgBoxOpen;              // 0x00671856 ALIAS of g_MsgWinWork+0x6e (0x0040e4f4)
+extern uint8_t&   g_MsgBoxType;              // 0x00671850 ALIAS of g_MsgWinWork+0x68 (0x0040e4cc)
+extern uint8_t&   g_MsgBoxAlpha;             // 0x00671858 ALIAS of g_MsgWinWork+0x70 (0x00407eb0)
+extern uint8_t&   g_MsgBoxConfirmLock;       // 0x0067183d ALIAS of g_MsgWinWork+0x55 (0x0042923d)
+// 0x00674336/38/3c/3e/42 live inside g_OptPageState_00674328 (+0x0e..+0x1a, unified in R11-B4/R11-G1)
+extern uint8_t&   g_OptScreenDone;           // 0x00674336 ALIAS of g_OptPageState_00674328+0x0e (0x0041bd1e/0x0041f4c3)
+extern uint32_t&  g_OptCursor;               // 0x00674338 ALIAS of g_OptPageState_00674328+0x10 (0x0041f550)
+extern uint32_t   g_MenuSlotData[0xe6e];     // 0x00ad2a38..0x00ad63ef (0x00419577 rep stosd 0xe6e dwords)
 extern uint32_t   g_CombatFlags_00ad6414;    // 0x00ad6414
 extern int32_t    g_ConfirmYesNoCursor;      // 0x006754d4
 extern uint8_t    g_Slot3LoadedFlag;         // 0x00ad03eb
@@ -353,8 +363,8 @@ extern int32_t    g_StageTileCursor;         // 0x00a694bc
 extern uintptr_t  g_StageTileWork[11];       // 0x00a694d0..0x00a694f8
 extern uint32_t   g_StageTileClear[0x100];   // 0x00a690b8
 extern uint32_t   g_StageTileBaseTag;        // 0x00a694b8
-extern uint8_t    g_StageGcsBuf[0x10000];    // 0x005ff808 (embedded fallback clm header)
-extern uint8_t    g_StageGcsFileBuf[0x10000];// 0x00b1e92c (BG\Gxx.GCS read buffer)
+extern uint8_t    g_StageGcsBuf[0x40];       // 0x005ff808..0x005ff847 (64 B embedded fallback clm header, 0x004ef330; 0x005ff848 is CAM CPC string table)
+extern uint8_t    g_StageGcsFileBuf[0x4000]; // 0x00b1e92c..0x00b2292b (16 KiB BG\Gxx.GCS read buffer before g_GcsInitPassFlag 0x00b2292c, 0x004ef307/0x00509e11)
 extern float      g_IdentityMat4[16];        // 0x00607ea4
 
 // Scene tree, material, allocator & skinning state (M2.5b / M2.5c)
@@ -393,7 +403,7 @@ extern uint32_t   g_ScenePacTexCount;        // 0x00a69518
 extern uint32_t   g_SceneStagePrimFlags;     // 0x00a5d148
 extern uint32_t   g_SceneD3DVertexFmt;       // 0x01b4e180
 extern uint32_t   g_D3DRenderMode;           // 0x005d75ec
-extern uint32_t   g_D3DFogPixelMode;         // 0x005d75f0
+// 0x005d75f0 is g_SceneStageBboxIdxX (removed unused duplicate g_D3DFogPixelMode)
 extern uint32_t   g_D3DMaxTexStages;         // 0x00b4dd10
 extern uint32_t   g_D3DHasMultitex;          // 0x00b4dd14
 extern uint32_t   g_D3DShaderCapMode;        // 0x00b4dd18
@@ -402,7 +412,7 @@ extern uint32_t   g_D3DSpecularCap;          // 0x00b4dd28
 extern int32_t    g_DebugDrawBbox;           // 0x00b4dd2c
 extern uint32_t   g_SkinCurFvf;              // 0x01c1b0d0
 extern uint32_t   g_BumpTangentSrcMode;      // 0x01bfdc04
-extern uint32_t   g_BumpFallbackStorage[90003]; // 0x01b88900..0x01be073f
+extern uint32_t   g_BumpFallbackStorage[90000]; // 0x01b88900..0x01be073f (0x57e40 B before g_BumpBinormalFallback 0x01be0740)
 extern uint32_t* const g_BumpFallbackVecs;        // 0x01b8890c (storage + 3)
 extern float* const    g_SkinTangentBase;         // 0x01b88900 (storage + 0)
 extern uint8_t    g_SceneStageBboxIdxX[8];   // 0x005d75f0
@@ -442,7 +452,7 @@ extern uint32_t   g_D3DPSDiffuse3LightBump;  // 0x01b878e0
 extern uint32_t   g_D3DPSEnvBump;            // 0x01b878e4
 extern uint32_t   g_D3DPSShadowMap;          // 0x01b878e8
 extern uint32_t   g_D3DPSShadowClear;        // 0x01b878ec
-extern char       g_D3DCustomPSAsmBuf[256];  // 0x01b888f0
+extern char       g_D3DCustomPSAsmBuf[4];    // 0x01b888f0..0x01b888f3 (4 B empty PS asm string before g_D3DVsCapOk_01b888f4 0x01b888f4, 0x00548e82)
 extern uint32_t   g_BumpBinormalFallback[30000]; // 0x01be0740
 extern float      g_SkinTransformedPos[30000];   // 0x01bfdc08
 extern uint32_t   g_SkinSoftwareXformed;     // 0x01c1b0c8
@@ -495,7 +505,7 @@ extern uint32_t   g_LoadNowLoadingDots;      // 0x00675570
 extern uint32_t   g_GsBlendParam;            // 0x00693ce0
 extern uint32_t   g_GsRegCache[8];           // 0x00693d18
 extern uint8_t    g_GsMiscClearBuf[24];      // 0x00694d64..0x00694d7b
-extern uint8_t    g_TitleCardAudioState[16]; // 0x00694d89..0x00694d98
+// 0x00694d89..0x00694d8b: removed unused g_TitleCardAudioState[16] (overlapped 0x00694d8c/90/98)
 extern uint32_t   g_CombatCamVisPtrs[16];    // 0x00a5d6f0..0x00a5d72f
 extern uint8_t    g_CombatCamVisGrid[0x800]; // 0x00a5dff0..0x00a5e7ef
 extern uint16_t   g_CamTargetOverrideFlag;   // 0x00a5e7f0
@@ -505,8 +515,8 @@ extern uint8_t    g_ParticleWorkBuf[0x45c0]; // 0x00a5ebd0..0x00a6318f
 extern float      g_CameraViewMatTmp[16];    // 0x00a63190..0x00a631cf
 extern uint32_t   g_ClearColorQuad[4];       // 0x00a63770..0x00a6377f
 extern int32_t    g_StageSortReverseFlag;    // 0x00a637d0
-extern uintptr_t  g_EnvTexHandle;            // 0x00a63ad8
-extern uint32_t   g_FogSavedParam;           // 0x00a63b1c
+extern uintptr_t& g_EnvTexHandle;            // 0x00a63ad8 ALIAS of g_Unk00a637d8+0x300 (0x004e98f0)
+extern uint32_t&  g_FogSavedParam;           // 0x00a63b1c ALIAS of g_Unk00a637d8+0x344 (0x004e94e5)
 extern uint16_t   g_OverlayFadeWords[2];     // 0x00a641fa..0x00a641fd
 extern uint8_t    g_ActorRenderPool[0x2f80]; // 0x00a64200..0x00a6717f (FX task pool + heads/tails/free_count/free_stack)
 extern uint8_t    g_HudSpritePoolA[0x828];   // 0x00a67180..0x00a679a7
@@ -528,7 +538,7 @@ extern uint32_t   g_Player1Buf[0x842];       // 0x00adc030..0x00ade137
 extern uint32_t   g_CombatCameraWork[0x230]; // 0x00afb918..0x00afc1d7 (4 * 0x230 bytes)
 extern uint32_t   g_StageUnlockSlot[0x20];   // 0x00afd8c0..0x00afd93f
 extern uint32_t   g_AlgSlotPtrs[0x80];       // 0x00afd940..0x00afdb3f
-extern uint8_t    g_AlgArenaBuf[0x20de0];    // 0x00afdb40..0x00b1e91f
+extern uint8_t    g_AlgArenaBuf[0x20000];    // 0x00afdb40..0x00b1db3f (128 KiB ALG arena before g_AlgHitTmp 0x00b1db40, 0x004fd5c7)
 extern float      g_DepthFadeBias;           // 0x00ad03a0
 extern float      g_DepthFadeScale;          // 0x00ad03a4
 extern float      g_DepthFadeNear;           // 0x00ad0440
@@ -546,8 +556,8 @@ extern uint8_t    g_EnemyTargetSlotWork[0x110];// 0x00b1e710..0x00b1e81f
 
 // M3 Step 4: GCS scripting, wave spawners, items & enemy AI globals
 extern uint32_t   g_AlgAttackHitFlag;          // 0x006029d8
-extern uint8_t    g_StageDoorFlags[3 * 16 * 2];// 0x0067354c..0x006735ab (door HUD flags)
-extern uint8_t    g_DoorHudHideFlag;           // 0x0067332a
+extern uint8_t    (&g_StageDoorFlags)[3 * 16 * 2]; // 0x0067354c..0x006735ab ALIAS of g_MinimapWorkBuf_00673410+0x13c (0x00414010/0x00415130)
+extern uint8_t&   g_DoorHudHideFlag;         // 0x0067332a ALIAS of g_HudWork00673328+0x02 (0x0040ef76/0x0040f001)
 extern uint32_t   g_SoundCurBankMask_00683458[2]; // 0x00683458..0x0068345f
 extern uint32_t   g_StagePreloadCpcBits[2];    // 0x00683460..0x00683467
 extern uint32_t   g_Unk005d2e18[100];          // 0x005d2e18 (SE category table pairs)
@@ -556,7 +566,7 @@ extern uint32_t   g_Unk005d1754[0x180];        // 0x005d1754 (cat7 SE ptr table)
 extern uint32_t   g_ClothPrevClip_00678a6c;    // 0x00678a6c (cloth previous clip id)
 extern int32_t    g_BgmBattleState;            // 0x00683bc0
 extern int32_t    g_BgmBattleFlag;             // 0x00683bc8
-extern uint8_t    g_MsgQueueWork[0x200];       // 0x00acaea8..0x00acb0a7 (HUD/script msg queue)
+extern uint8_t    g_MsgQueueWork[0x184];     // 0x00acaea8..0x00acb02b (HUD/script msg queue before g_Unk00acb02c 0x00acb02c, 0x004f8e5f/0x004f8398)
 extern uint32_t   g_CombatAssistFlags;         // 0x00ad641c
 extern uint32_t   g_AlgHitTmp[2];              // 0x00b1db40..0x00b1db47
 extern uint32_t   g_CutsceneDoorTmp[6];        // 0x00b1dbb8..0x00b1dbcf
@@ -617,7 +627,7 @@ extern uint8_t    g_MenuCursorWork_00673b08[0x58];       // 0x00673b08..0x00673b
 extern uint8_t    g_HudMsgBannerState_00673b60[0x26 * 4]; // 0x00673b60..0x00673bf7
 extern uint8_t    g_TutMsgKeyReady_00673bf8;             // 0x00673bf8
 extern uint8_t    g_TutMsgDrawPass_00673bf9;             // 0x00673bf9
-extern uint8_t    g_MenuCursorActive_00ad63ef;           // 0x00ad63ef
+extern uint8_t&   g_MenuCursorActive_00ad63ef;           // 0x00ad63ef ALIAS of g_MenuSlotData+0x39b7 (0x00419577/0x0042b938)
 extern CL2DSprite g_ItemIconSprite_00675c78;             // 0x00675c78
 extern int32_t    g_ItemIconCurId_005ba9b4;              // 0x005ba9b4
 extern float      g_LockCursorVec_005c7778[4];           // 0x005c7778..0x005c7787
@@ -635,7 +645,7 @@ extern int32_t        g_Unk006726d8[5 * 4]; // 0x006726d8..0x00672727 (rects bui
 extern int32_t        g_Unk00672728; // 0x00672728 (rect count for 0x0040a8f0)
 extern uint32_t       g_Unk006731f8[13]; // 0x006731f8..0x00673228 (set by 0x0040d400)
 extern uint32_t       g_Unk006732bc; // 0x006732bc (set by 0x0040ea70)
-extern uint8_t        g_Unk0067333c[0x60]; // 0x0067333c..0x0067339b (used by 0x00412510; +0x5e=0x0067339a)
+extern uint8_t        (&g_Unk0067333c)[0x60]; // 0x0067333c..0x0067339b ALIAS of g_HudWork00673328+0x14 (0x0040ef76/0x00412512)
 extern uint32_t       g_MinimapWorkBuf_00673410[0xa8]; // 0x00673410..0x006736af (minimap work struct)
 extern uint8_t        g_Unk00675ce0[0x68]; // 0x00675ce0 (unloaded by 0x00424b50)
 extern uint32_t       g_Unk00675d48[10 * 16]; // 0x00675d48..0x00675fc7 (used by 0x00425db0)
@@ -645,8 +655,8 @@ extern uint32_t       g_Unk00676090[0x32 * 24]; // 0x00676090 (set by 0x004255f0
 extern int32_t        g_Unk00677350; // 0x00677350 (count for 0x004255f0)
 extern int32_t        g_Unk00677354; // 0x00677354 (count for 0x00425db0)
 extern uint32_t       g_Unk006775e8; // 0x006775e8 (set by 0x0042aef0)
-extern uint32_t       g_Unk00677616; // 0x00677616 (cleared by 0x0042aef0)
-extern uint32_t       g_Unk0067761a; // 0x0067761a (cleared by 0x0042aef0)
+extern uint16_t       g_Unk00677616; // 0x00677616 (16-bit word cleared by 0x0042aef0)
+extern uint16_t       g_Unk0067761a; // 0x0067761a (16-bit word cleared by 0x0042aef0)
 extern uint16_t       g_Unk0067761e; // 0x0067761e (cleared by 0x0042aef0)
 extern int16_t        g_Unk00678a68; // 0x00678a68 (set by 0x00433010)
 extern int16_t        g_Unk00678a70; // 0x00678a70 (set by 0x00433010)
@@ -659,11 +669,11 @@ extern uint32_t       g_Unk0067d880; // 0x0067d880 (set by 0x00432ff0)
 extern uint32_t       g_Unk0067d9b4; // 0x0067d9b4 (set by 0x00434360)
 extern uint32_t       g_Unk0067da14; // 0x0067da14 (set by 0x00434850)
 extern int32_t        g_Unk0067da18; // 0x0067da18 (count for 0x00435170)
-extern uint8_t        g_Unk0067da20[64 * 0x50]; // 0x0067da20 (entries for 0x00435170)
-extern int32_t        g_Unk0067e748; // 0x0067e748 (dec by 0x00436e40)
-extern uint32_t       g_Unk0067e790; // 0x0067e790 (set by 0x00437f90)
+extern uint8_t        g_Unk0067da20[64 * 0x50]; // 0x0067da20..0x0067ee1f (entries for 0x00435170 + boss work)
+extern int32_t&       g_Unk0067e748; // 0x0067e748 ALIAS of g_Unk0067da20+0xd28 (dec by 0x00436e40)
+extern uint32_t&      g_Unk0067e790; // 0x0067e790 ALIAS of g_Unk0067da20+0xd70 (set by 0x00437f90)
 extern uint8_t        g_Unk0067f268[64 * 0x24]; // 0x0067f268..0x0067fb67 (init by 0x0043d840)
-extern uint32_t       g_Unk0067fc7c; // 0x0067fc7c (cleared by 0x00442070)
+extern uint16_t       g_Unk0067fc7c; // 0x0067fc7c (16-bit word in 0x00441fec, cleared by 0x00442070)
 extern uint16_t       g_Unk0067fc7e; // 0x0067fc7e (cleared by 0x00442070)
 extern int16_t        g_Unk0067fc80; // 0x0067fc80 (set by 0x00442070)
 extern uint32_t       g_Unk0067fd68[16]; // 0x0067fd68..0x0067fda7 (read by 0x00442a30)
@@ -695,11 +705,11 @@ extern uint32_t       g_Unk00935450[17 * 24]; // 0x00935450..0x00935aff (ripple 
 extern uint16_t       g_Unk00937640; // 0x00937640 (set by 0x0049b6f0)
 extern uint16_t       g_Unk00937642; // 0x00937642 (set by 0x0049b6f0)
 extern uint32_t       g_Unk00937648[17 * 24]; // 0x00937648..0x00937cf7 (halo ring verts in 0x0049e160)
-extern uint8_t        g_Unk00673329; // 0x00673329 (set by 0x0040f140)
+extern uint8_t&       g_Unk00673329; // 0x00673329 ALIAS of g_HudWork00673328+0x01 (0x0040ef76/0x0040f145)
 extern uint32_t       g_Unk00675484; // 0x00675484 (set by 0x0041bbc0)
 extern CL2DSprite     g_KeyConfigBtnSprite_00673f18; // 0x00673f18 (loaded by 0x00420c90)
 extern int32_t        g_Unk00675460; // 0x00675460 (set by 0x0041bba0)
-extern uint16_t       g_Unk00674342; // 0x00674342 (set by 0x0041dd80)
+// 0x00674342 lives inside g_OptPageState_00674328 (+0x1a, unified in R11-G1)
 extern int32_t        g_Unk0079e0bc; // 0x0079e0bc (screen vert count in 0x0048a940)
 extern uint32_t       g_Unk0079e0c0; // 0x0079e0c0 (screen prim type in 0x0048a940)
 extern uintptr_t      g_Unk00675568; // 0x00675568 (tex handle freed by 0x00422460)
@@ -739,8 +749,8 @@ extern uint32_t       g_Unk00678990; // 0x00678990 (cleared by 0x0042f6b0)
 extern uint32_t       g_Unk00678994; // 0x00678994 (cleared by 0x0042f6b0)
 extern uint32_t       g_Unk0066ff78[4]; // 0x0066ff78..0x0066ff87 (sound ch state cleared by 0x00405e80)
 extern uint32_t       g_Unk006700a8; // 0x006700a8 (sound state cleared by 0x00405e80)
-extern uint32_t       g_StageRunKills_00afd8e0; // 0x00afd8e0
-extern uint32_t       g_StageAssistDropCnt_00afd8e8; // 0x00afd8e8
+extern uint32_t&      g_StageRunKills_00afd8e0; // 0x00afd8e0 ALIAS of g_StageUnlockSlot+0x20 (0x00407b99/0x00478baa)
+extern uint32_t&      g_StageAssistDropCnt_00afd8e8; // 0x00afd8e8 ALIAS of g_StageUnlockSlot+0x28 (0x00407b99/0x00478c23)
 extern uint32_t       g_SoulCrestWaveSeq_009382f0; // 0x009382f0
 extern int32_t        g_ResultBlinkPhase_00675c70; // 0x00675c70
 extern uint32_t       g_ResultRowHiFlags_00675588[9]; // 0x00675588..0x006755ab
@@ -751,7 +761,7 @@ extern char           g_ResultTotalRankStr_00675bac[0x40]; // 0x00675bac
 extern char           g_ResultBonusMultStr_00675bec[0x40]; // 0x00675bec
 extern char           g_ResultTotalExpStr_00675c2c[0x40]; // 0x00675c2c
 extern uint32_t       g_BgmSavedVol_005ce8bc; // 0x005ce8bc
-extern uint8_t        g_HitboxSeqCounter_00b1db4c; // 0x00b1db4c
+extern uint8_t&       g_HitboxSeqCounter_00b1db4c; // 0x00b1db4c ALIAS of g_WallColScratch+0x04 (0x00503174/0x00503690)
 extern int32_t        g_Unk00674140[0x28]; // 0x00674140..0x006741df (volume bar hit rects in 0x0041ec50)
 extern int32_t        g_Unk006754d8; // 0x006754d8 (volume bar hit rect count in 0x0041ec50)
 extern uint8_t        g_Unk006754d0; // 0x006754d0 (choice row hit rect capture flag in 0x0041b5c0)
@@ -761,8 +771,7 @@ extern uint8_t        g_Unk00632698; // 0x00632698 (gated option hit rect captur
 extern uint32_t       g_Unk00675464[8]; // 0x00675464..0x00675483 (extra menu state cleared by 0x0041b9c0)
 extern uint32_t       g_Unk00675488; // 0x00675488 (extra menu count set by 0x0041b9c0)
 extern uint32_t       g_Unk0067548c; // 0x0067548c (extra menu state cleared by 0x0041b9c0)
-extern uint16_t       g_Unk0067433c; // 0x0067433c (option extra state cleared by 0x0041ef50)
-extern uint16_t       g_Unk0067433e; // 0x0067433e (option extra state cleared by 0x0041ef50)
+// 0x0067433c/0x0067433e live inside g_OptPageState_00674328 (+0x14/+0x16, unified in R11-B4/R11-G1)
 extern uint32_t       g_Unk00a89ec8; // 0x00a89ec8 (FX mesh fallback tex handle in 0x0048a550)
 extern uint32_t       g_Unk00a8ed14; // 0x00a8ed14 (PERM_CL8 tex handle in 0x00484e30/0x004f6ba0)
 extern uint32_t       g_Unk00a85eb8; // 0x00a85eb8 (PERM_CL4 tex handle in 0x00484e30/0x004f6ba0)
@@ -771,7 +780,7 @@ extern uint8_t        g_Unk00a81084[0x4800]; // 0x00a81084 (CL8 CLUT RGBA buf in
 extern uint8_t        g_Unk00a89ef4[0xbc0];  // 0x00a89ef4 (CL4 CLUT RGBA buf in 0x00484e30/0x004f6930)
 extern uint32_t       g_Unk00a8ed1c[15]; // 0x00a8ed1c..0x00a8ed57 (FX mesh tex handles in 0x0048a550)
 extern CL2DSprite     g_McStageIconSprite_006774b0; // 0x006774b0 (MC stage icon sprite in 0x00429cd0)
-extern int32_t        g_Unk00ac7d58[4 * 256]; // 0x00ac7d58..0x00ac8d57 (transformed fixed verts in 0x00497cc0)
+extern int32_t        (&g_Unk00ac7d58)[4 * 256]; // 0x00ac7d58..0x00ac8d57 ALIAS of g_TempFixedVerts_00ac6d58+0x1000 (0x004968cf)
 extern int32_t        g_Unk00674058[0x28]; // 0x00674058..0x006740f7 (option menu item hit rects in 0x0041f2d0)
 extern int32_t        g_Unk006754e0; // 0x006754e0 (option menu item hit rect count in 0x0041f2d0)
 extern uint32_t       g_Unk0079e0a0; // 0x0079e0a0 (FX screen init state in 0x004897a0)
@@ -798,12 +807,12 @@ extern int32_t        g_UiResArrowPulse_0067549c; // 0x0067549c (PC resolution s
 extern uint32_t       g_FxDistortTexBase_00af5f18; // 0x00af5f18 (FX distort disc GS tex0 base in 0x00498530)
 extern uint32_t       g_MuzzleLightPtr_00936eac; // 0x00936eac (muzzle blast dynamic light ptr in 0x00498ed0)
 extern uint32_t       g_MuzzleTaskId_005d3db4; // 0x005d3db4 (muzzle blast task id in 0x00498ed0)
-extern int32_t        g_TempDistortFix_00ac8d58[0x2000]; // 0x00ac8d58..0x00ad0d57 (transformed fixed verts in 0x004967b0 / 0x004b74c0)
+extern int32_t        g_TempDistortFix_00ac8d58[0x800]; // 0x00ac8d58..0x00acad57 (0x2000 B = 512x16 B before g_GameUpdatePhase 0x00acad58, 0x004968b0)
 extern uint32_t       g_UiFadeCtxPtr_00677600; // 0x00677600 (UI fade ctx ptr in 0x0042a710/0x0042a760)
 extern uint32_t       g_UiFadeInState_006776cc; // 0x006776cc (UI fade-in wait state in 0x0042a710)
 extern uint32_t       g_UiFadeOutState_006776d0; // 0x006776d0 (UI fade-out wait state in 0x0042a760)
 extern uint32_t       g_InterSlotTable_005b1d94[25 * 5]; // 0x005b1d94..0x005b1f87 (intermission slot table in 0x0040ddf0)
-extern int32_t        g_OptRowHitRects_006741e8[32 * 4]; // 0x006741e8..0x006743e7 (menu/option row hit rects in 0x0041b700/0x0041b7a0)
+extern int32_t        g_OptRowHitRects_006741e8[20 * 4]; // 0x006741e8..0x00674327 (20 rects before g_OptPageState_00674328 0x00674328)
 extern int32_t        g_OptRowHitCnt_006754dc; // 0x006754dc (option row hit rect count in 0x0041b7a0)
 extern int32_t        g_OptArrowPulseDir_00675498; // 0x00675498 (option arrow pulse direction in 0x0041b7a0)
 extern char           g_DebugTitleStr_00ad99d0[32]; // 0x00ad99d0..0x00ad99ef (debug system title string in 0x004285c0)
@@ -828,7 +837,7 @@ extern uint32_t       g_D3DXMathTbl_006039a0[0x39]; // 0x006039a0 (D3DX math dis
 extern uint32_t       g_OptPageState_00674328[8];   // 0x00674328 (option menu state block in 0x0041f550)
 extern uint32_t       g_CfgSnap_00673f80[0x0c];     // 0x00673f80 (config snapshot in 0x0041f550)
 extern uint8_t        g_OptSaveDirty_005b9e70;      // 0x005b9e70 (option save dirty flag in 0x0041f550)
-extern uint8_t        g_SpecialEndingShown_00afd8f0; // 0x00afd8f0 (special ending shown flag in 0x004232e0)
+extern uint8_t&       g_SpecialEndingShown_00afd8f0; // 0x00afd8f0 ALIAS of g_StageUnlockSlot+0x30 (0x00407b99/0x004234a8)
 extern int32_t        g_Unk005d30c0;                 // 0x005d30c0 (ref screen W in 0x00484e30 / 0x004f7390)
 extern int32_t        g_Unk005d30c4;                 // 0x005d30c4 (ref screen H in 0x00484e30 / 0x004a3050 / 0x004f7390)
 extern uint32_t       g_Unk00ad9f18;                 // 0x00ad9f18 (GS reg val in 0x004a3050 / 0x004a3320)
@@ -857,23 +866,23 @@ extern uint32_t       g_KeyConfigSelSlot_005b596c; // 0x005b596c (keyconfig sele
 extern int32_t        g_InterSlotHitRects_006726b0[2 * 4]; // 0x006726b0..0x006726cf (intermission equip slot hit rects in 0x004268b0)
 extern int32_t        g_InterSlotHitCnt_006726d0; // 0x006726d0 (intermission equip slot hit rect count in 0x004268b0)
 extern uint32_t       g_SeSavedVol_005ce8b8;       // 0x005ce8b8 (saved SE master volume in 0x00480b30)
-extern int32_t        g_SoundMaxChCap_0066ff90;    // 0x0066ff90 (max audio channels cap in 0x00405e40)
+extern int32_t&       g_SoundMaxChCap_0066ff90;    // 0x0066ff90 ALIAS of g_SoundInitCfg_0066ff88+0x08 (0x00405bd5/0x00405c15)
 extern int16_t        g_InputKeyBindA_00ad9998;    // 0x00ad9998 (key bind A in 0x0041f400)
 extern int16_t        g_InputKeyBindB_00ad999a;    // 0x00ad999a (key bind B in 0x0041f400)
 extern int32_t        g_DesktopH_00630bb8;         // 0x00630bb8 (desktop height in 0x00402110 / 0x00405640)
 extern int32_t        g_DesktopW_00630bbc;         // 0x00630bbc (desktop width in 0x00402110 / 0x00405640)
 extern uint32_t       g_Unk00630ba8;               // 0x00630ba8 (backbuffer fmt in 0x004022d0 / 0x004e2050)
 extern uint32_t       g_Unk00630bb0;               // 0x00630bb0 (depth fmt in 0x004022d0 / 0x004e2050)
-extern uint32_t       g_McMenuCursor_00677618; // 0x00677618 (MC root menu cursor in 0x0042af10)
+extern uint16_t       g_McMenuCursor_00677618; // 0x00677618 (16-bit word MC root menu cursor in 0x0042af10)
 extern uint32_t       g_McSlotUiCtx_00677648; // 0x00677648 (MC slot summary ctx in 0x00429d10/0x0042a820)
-extern uint32_t       g_McSlotCursor_00677658; // 0x00677658 (MC slot cursor in 0x00429d10/0x0042a820)
+extern uint16_t       g_McSlotCursor_00677658; // 0x00677658 (16-bit word MC slot cursor in 0x00429d5b/0x0042a820)
 extern int32_t        g_McSaveDelayTimer_00677660; // 0x00677660 (MC save delay timer in 0x0042a820)
 extern int32_t        g_MovieSkipDelay_005a5b04;   // 0x005a5b04 (movie skip delay in 0x00403ac0 / 0x00403d20 / 0x004041c0)
 extern uint32_t       g_MovieLoopMode_005a5b08;    // 0x005a5b08 (movie loop mode in 0x00403ac0 / 0x00403d20)
 extern uint32_t       g_MovieCurClip_005a5f4c;     // 0x005a5f4c (current opened movie clip id in 0x00403e90)
 extern uint8_t        g_MoviePauseFlag_005a7be9;   // 0x005a7be9 (cleared in 0x00403e90)
 extern int32_t        g_MovieSeqClipIdx_00632118;  // 0x00632118 (current clip idx in sequence 0x00403ac0)
-extern uint32_t       g_MovieTexEntry_006322b0[140]; // 0x006322b0..0x006324df (movie texture entry + tex handle at +0x220 = 0x006324d0)
+extern uint32_t       g_MovieTexEntry_006322b0[0x8a]; // 0x006322b0..0x006324d7 (0x8a dwords = 0x228 B before g_Title3DLogoEnabled 0x006324d8, 0x00540a91)
 extern uint32_t       g_MovieSeqRemMask_006324dc;  // 0x006324dc (remaining sequence clip bitmask in 0x00403ac0)
 extern uint32_t       g_MovieFlagE0_006324e0;      // 0x006324e0 (movie flag in 0x00403ac0 / 0x00403d20)
 extern uint32_t       g_MovieFlagE4_006324e4;      // 0x006324e4 (movie mute/loop flag in 0x00403e90)
@@ -883,7 +892,7 @@ extern uint8_t        g_SoundEaxCaps_00670970;     // 0x00670970 (DirectSound EA
 extern uint8_t        g_Sound3DMode_00670972;      // 0x00670972 (3D audio enabled flag in 0x00405bb0 / 0x00405d00)
 extern uint32_t       g_SoundInitCfg_0066ff88[6];  // 0x0066ff88..0x0066ff9f (IKSound init params in 0x00405bb0)
 extern uint32_t       g_IKSoundCfg_01c73318[6];    // 0x01c73318..0x01c7332f (IKSound config copy in 0x005561a0 / 0x00555e70)
-extern uint32_t       g_SoundObj_01c73330[28];     // 0x01c73330..0x01c7339f (IKSound 3D listener singleton in 0x00556560)
+extern uint32_t       g_SoundObj_01c73330[22];     // 0x01c73330..0x01c73387 (0x58 B IKSound 3D listener singleton, ctor 0x005580e0)
 extern uint32_t       g_IKSoundPool_01c73388[5];   // 0x01c73388..0x01c7339b (IKSound stream pool singleton in 0x00555e70 / 0x005561a0 / 0x00556490)
 extern uint32_t       g_Unk01c7339c;               // 0x01c7339c (IKSound device ptr32 in 0x00555e70 / 0x005561a0 / 0x00556490)
 extern uint32_t       g_IKSoundMgrObj_01c733a0;    // 0x01c733a0 (IKSound manager ptr32 in 0x00555e70 / 0x00556490)
@@ -893,7 +902,7 @@ extern int32_t        g_IKSoundThread_00627c6c;    // 0x00627c6c (IKSound thread
 extern uint32_t       g_VorbisFlag_01c734b8;       // 0x01c734b8 (HetimaMovie singleton ptr32 in 0x0056fc70)
 extern uintptr_t      g_SndVtbl_0059e9b8[8];       // 0x0059e9b8 (CL_SndFade vtable)
 extern uintptr_t      g_DShowVtbl_0059ed9c[8];     // 0x0059ed9c (HetimaMovieObj vtable)
-extern uintptr_t      g_IKSoundMgrVtbl_0059e664[12]; // 0x0059e664 (IKSoundMgr vtable)
+extern uintptr_t      g_IKSoundMgrVtbl_0059e664[29]; // 0x0059e664 (IKSoundMgr vtable)
 extern uintptr_t      g_TotalResArTex_006754bc;    // 0x006754bc (TotalResAr.tm2 handle in 0x0041cb80 / 0x0041cfd0)
 extern uint8_t        g_KeyCfgSideFlag_006754ac;   // 0x006754ac (keyconfig column memory in 0x0041fcf0)
 extern uint8_t        g_KeyCfgEditing_006754ad;    // 0x006754ad (keyconfig edit active flag in 0x0041fcf0)
@@ -929,7 +938,7 @@ extern uint32_t       g_Unk00a5d3cc;                       // 0x00a5d3cc (RT3 pt
 extern uint32_t       g_Unk00a5d3d0;                       // 0x00a5d3d0 (RT4 ptr)
 extern uint32_t       g_Unk00a5d3d4;                       // 0x00a5d3d4 (RT5 ptr)
 extern uint32_t       g_OffscreenPending_00a5d3bc;         // 0x00a5d3bc (offscreen composite pending flag)
-extern uint32_t       g_OffscreenTexDesc_00a5d188[0x90];   // 0x00a5d188 (offscreen tex desc scratch)
+extern uint32_t       g_OffscreenTexDesc_00a5d188[0x8a];   // 0x00a5d188..0x00a5d3af (0x8a dwords = 0x228 B, 0x00545915 rep stosd)
 extern uint32_t       g_D3DRtStackSurf_01b77170[16];       // 0x01b77170 (saved render target surface stack)
 extern uint32_t       g_D3DRtStackObj_01b771b0[16];        // 0x01b771b0 (saved RT descriptor obj stack)
 extern uint32_t       g_D3DRtStackDepth_01b77490[8];       // 0x01b77490 (saved depth-stencil surface stack)
@@ -1003,6 +1012,7 @@ extern int32_t        g_PauseBlurActive_0079e0b0;         // 0x0079e0b0 (pause b
 extern uint32_t       g_PauseBlurSlotPtr_0079e0b4;        // 0x0079e0b4 (pause blur DMA slot ptr32 in 0x00489ae0/0x00489a50)
 extern int32_t        g_PauseBlurStages_005d6240[5][8];   // 0x005d6240..0x005d62df (pause blur downsample/blend stages in 0x004dd480/0x004dd790)
 extern uint8_t        g_PauseCaptureBuf_0095d144[256 * 128 * 4]; // 0x0095d144..0x0097d143 (pause blur capture buffer in 0x004dd480)
+extern uint8_t        g_TrainerOneHitKill; // QA Trainer enemy-only one-hit-kill flag (strictly 0 by default)
 
 } // namespace cl_globals
 #endif

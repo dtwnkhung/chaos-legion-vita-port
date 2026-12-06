@@ -1,6 +1,8 @@
 #include "cl_types.h"
 #include "cl_globals.h"
 #include "cl_platform.h"
+#include "cl_resolve_miss.h"
+#include "cl_trace.h"
 #ifdef __vita__
 #include <psp2/kernel/clib.h>
 #endif
@@ -11,6 +13,20 @@
 #include <cstring>
 
 namespace cl_decomp {
+
+// Port callback resolver: preserve native pointers/host handles. Raw original
+// code VAs cannot execute in the port and must go through miss accounting.
+static void* resolve_stage_callback(uint32_t value, const char* table, uint32_t ctx) {
+#if !defined(CL_WIN32_HOOK)
+  if (value >= 0x00401000U && value < 0x00590000U) {
+    return CL_ResolveMiss(value, table, ctx);
+  }
+#else
+  (void)table;
+  (void)ctx;
+#endif
+  return cl_ptr32_decode<void>(value);
+}
 
 // Stage flow, GameMode sequencer, combat task, CPC asset table, ALG loader,
 // and camera/stage-tile rendering pipeline (Milestone M3 Step 1).
@@ -2083,7 +2099,7 @@ extern "C" void CL_CDECL CL_Actor_ProcessVisible(uint8_t* actor) {
       memcpy(&fn_h, cl_ptr32_decode<const uint8_t>(cb_holder_h), 4U);
       if (fn_h != 0U) { // 0x4fc6e1: test %eax,%eax; je 0x4fc6ef
         typedef void (CL_CDECL *ActorHookFn)(void*, int32_t, int32_t);
-        reinterpret_cast<ActorHookFn>(cl_ptr32_decode<void>(fn_h))(actor, 0, 0);
+        reinterpret_cast<ActorHookFn>(resolve_stage_callback(fn_h, "actor+0x1e54->+0", actor[0x1d0]))(actor, 0, 0);
       }
     }
   }
@@ -2845,8 +2861,11 @@ extern "C" void CL_CDECL CL_Stage_LoadEnvTexture(int32_t stage_id) {
   uintptr_t& h = CL_GLOBAL_VAR(uintptr_t, g_EnvTexHandle, 0x00a63ad8);
   if (h != 0U) { // 0x4e9e73: test %eax,%eax; je 0x4e9fd0
     CL_2DTex_FreeHandle(h);
+    h = 0U;
   }
-  h = CL_2DTex_LoadFile(kStageEnvPaths[stage_id], 0U);
+  if (stage_id >= 0 && stage_id < 40 && kStageEnvPaths[stage_id] != nullptr) {
+    h = CL_2DTex_LoadFile(kStageEnvPaths[stage_id], 0U);
+  }
 }
 
 // 0x004fadc0 FUN_004fadc0 (CL_Camera_ResetAll)
@@ -4050,7 +4069,7 @@ extern "C" uint32_t CL_CDECL CL_ActorQueue_DrawPass(uint32_t* q, int32_t is_alph
       uint32_t fn1_h = 0U;
       memcpy(&fn1_h, cl_ptr32_decode<const uint8_t>(cb1_h) + 0x04U, 4U);
       if (fn1_h != 0U) { // 0x4e7f1f: test %eax,%eax; je 0x4e7f2c
-        reinterpret_cast<ActorDrawCb>(cl_ptr32_decode<void>(fn1_h))(act, draw_mode, 1);
+        reinterpret_cast<ActorDrawCb>(resolve_stage_callback(fn1_h, "actor+0x1e54->+4", act[0x1d0]))(act, draw_mode, 1);
       }
     }
 
@@ -4070,7 +4089,7 @@ extern "C" uint32_t CL_CDECL CL_ActorQueue_DrawPass(uint32_t* q, int32_t is_alph
       uint32_t fn2_h = 0U;
       memcpy(&fn2_h, cl_ptr32_decode<const uint8_t>(cb2_h) + 0x08U, 4U);
       if (fn2_h != 0U) { // 0x4e7f6a: cmp %eax,%edi; je 0x4e7f77
-        reinterpret_cast<ActorDrawCb>(cl_ptr32_decode<void>(fn2_h))(act, draw_mode, 2);
+        reinterpret_cast<ActorDrawCb>(resolve_stage_callback(fn2_h, "actor+0x1e54->+8", act[0x1d0]))(act, draw_mode, 2);
       }
     }
 
@@ -4348,7 +4367,7 @@ extern "C" uint32_t CL_CDECL CL_ActorQueue_DrawPass(uint32_t* q, int32_t is_alph
       uint32_t fn3_h = 0U;
       memcpy(&fn3_h, cl_ptr32_decode<const uint8_t>(cb3_h) + 0x0cU, 4U);
       if (fn3_h != 0U) { // 0x4e862a: test %eax,%eax; je 0x4e863b
-        reinterpret_cast<ActorDrawCb>(cl_ptr32_decode<void>(fn3_h))(act, draw_mode, 3);
+        reinterpret_cast<ActorDrawCb>(resolve_stage_callback(fn3_h, "actor+0x1e54->+c", act[0x1d0]))(act, draw_mode, 3);
       }
     }
 
@@ -4416,6 +4435,54 @@ extern "C" uint32_t CL_CDECL CL_ActorQueue_DrawPass(uint32_t* q, int32_t is_alph
   return 1U;
 }
 
+// 0x004e87f0 (qsort comparator for 0x004e87d0: sort actor ptr32s by u16[+0x1df2] descending)
+static int CL_CDECL cl_actor_queue_cmp_1df2_004e87f0(const void* lhs, const void* rhs) {
+  const uint32_t ha = *reinterpret_cast<const uint32_t*>(lhs);
+  const uint32_t hb = *reinterpret_cast<const uint32_t*>(rhs);
+  const uint8_t* a = cl_ptr32_decode<uint8_t>(ha);
+  const uint8_t* b = cl_ptr32_decode<uint8_t>(hb);
+  uint16_t va = 0U, vb = 0U;
+  if (a != nullptr) std::memcpy(&va, a + 0x1df2U, 2U);
+  if (b != nullptr) std::memcpy(&vb, b + 0x1df2U, 2U);
+  if (va < vb) return 1;
+  if (va == vb) return 0;
+  return -1;
+}
+
+// 0x004e87d0 (bounds 0x004e87d0..0x004e87ee)
+static void cl_actor_queue_sort_prio_004e87d0(uint32_t* arr, int32_t count) {
+  if (count <= 1 || arr == nullptr) return;
+  std::qsort(arr, static_cast<size_t>(count), sizeof(uint32_t), &cl_actor_queue_cmp_1df2_004e87f0);
+}
+
+static int32_t g_ActorQueueSortDir_00a637d0 = 0;
+
+// 0x004e8850 (qsort comparator for 0x004e8820: sort actor ptr32s by i32[+0x8fc])
+static int CL_CDECL cl_actor_queue_cmp_8fc_004e8850(const void* lhs, const void* rhs) {
+  const uint32_t ha = *reinterpret_cast<const uint32_t*>(lhs);
+  const uint32_t hb = *reinterpret_cast<const uint32_t*>(rhs);
+  const uint8_t* a = cl_ptr32_decode<uint8_t>(ha);
+  const uint8_t* b = cl_ptr32_decode<uint8_t>(hb);
+  int32_t va = 0, vb = 0;
+  if (a != nullptr) std::memcpy(&va, a + 0x8fcU, 4U);
+  if (b != nullptr) std::memcpy(&vb, b + 0x8fcU, 4U);
+  if (g_ActorQueueSortDir_00a637d0 != 0) {
+    if (va < vb) return 1;
+    if (va > vb) return -1;
+    return 0;
+  }
+  if (va < vb) return -1;
+  if (va > vb) return 1;
+  return 0;
+}
+
+// 0x004e8820 (bounds 0x004e8820..0x004e8848)
+static void cl_actor_queue_sort_depth_004e8820(uint32_t* arr, int32_t count, int32_t desc) {
+  if (count <= 1 || arr == nullptr) return;
+  g_ActorQueueSortDir_00a637d0 = desc;
+  std::qsort(arr, static_cast<size_t>(count), sizeof(uint32_t), &cl_actor_queue_cmp_8fc_004e8850);
+}
+
 // 0x004e7d90 FUN_004e7d90 (CL_ActorQueue_RenderAll)
 // @verified: emu_ab
 // @vita: yes
@@ -4425,6 +4492,17 @@ extern "C" uint32_t CL_CDECL CL_ActorQueue_RenderAll(void) {
   for (int pass = 0; pass <= 1; ++pass) {
     uint32_t* q = CL_GetDrawQueue2(buf_idx, pass);
     if (q[0] == 0U) continue;
+    uint32_t* entries = cl_ptr32_decode<uint32_t>(q[3]);
+    cl_actor_queue_sort_depth_004e8820(entries, static_cast<int32_t>(q[0]), 0); // 0x004e7db7
+    if (entries != nullptr && q[0] > 0x1eU) {                                   // 0x004e7dc1..0x004e7de8
+      for (uint32_t i = 0x1eU; i < q[0]; ++i) {
+        uint8_t* act = cl_ptr32_decode<uint8_t>(entries[i]);
+        if (act != nullptr && (act[0x1e10U] & 1U) != 0U) {
+          act[0x1e10U] = static_cast<uint8_t>(act[0x1e10U] | 2U);
+        }
+      }
+    }
+    cl_actor_queue_sort_prio_004e87d0(entries, static_cast<int32_t>(q[0]));     // 0x004e7df1
     CL_D3D_SetStateFlag(0x0bU, (pass == 0) ? 1 : 0);
     CL_ActorQueue_DrawPass(q, (pass != 0) ? 1 : 0, 0);
   }
@@ -7174,6 +7252,7 @@ extern "C" uint32_t CL_CDECL CL_Combat_LoadPhaseStep(void) {
 
   switch (step) {
     case 0: {
+      CL_ActorList_Reset();
       CL_VfsPool_ReleaseSlot(1);
       CL_VfsPool_ReleaseSlot(2);
       CL_GLOBAL_VAR(uint32_t, g_LoadNowLoadingDots, 0x00675570) &= 0xffffff00U;
@@ -7189,7 +7268,9 @@ extern "C" uint32_t CL_CDECL CL_Combat_LoadPhaseStep(void) {
       }
       CL_GLOBAL_VAR(uint32_t, g_PrngSeed, 0x00ad6410) = 0U;
       const uint16_t r0 = CL_Rand16();
-      srand(r0);
+      // 004214b3 calls original CRT srand0057d184, paired with
+      // CL_Alg_Rand16's cl_plat_crt_rand (0057d191), not the host libc RNG.
+      cl_plat_crt_srand(r0);
       const uint16_t r1 = CL_Rand16();
       CL_Scene_SetFadeLevel(static_cast<uint32_t>(r1 | 1U));
       CL_Font_Load(0);
@@ -7451,6 +7532,7 @@ void CL_CDECL CL_Combat_PauseScreenTick004222e0(void);
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Combat_UpdateActive(void) {
+  CLTraceFrameScope trace_frame; // Port audit instrumentation, inert unless enabled.
   if (CL_GLOBAL_VAR(uint8_t, g_FadeReqType, 0x00ad0400) == 0U) {
     CL_NoOp_00405ba0();
     if (CL_MainFw_GetWindowed() == 0U) {
@@ -10497,11 +10579,11 @@ extern "C" void CL_CDECL CL_Fx_DrawScreenEffects00488780(void) {
   };
   uint8_t* bp = CL_GLOBAL_PTR(uint8_t, g_FxBlurParams_0069d270, 0x0069d270);
   if (CL_GLOBAL_VAR(uint8_t, g_FxBlurMode6Flag_0069d891, 0x0069d891) == 6U) {
-    mode_tbl[6]();
-    if (CL_GLOBAL_VAR(uint8_t, g_FxBlurMode6Flag_0069d891, 0x0069d891) != 6U && bp[1] != 0U) {
+    if (mode_tbl[6]) mode_tbl[6]();
+    if (CL_GLOBAL_VAR(uint8_t, g_FxBlurMode6Flag_0069d891, 0x0069d891) != 6U && bp[1] != 0U && bp[1] < 8U && mode_tbl[bp[1]]) {
       mode_tbl[bp[1]]();
     }
-  } else if (bp[1] != 0U) {
+  } else if (bp[1] != 0U && bp[1] < 8U && mode_tbl[bp[1]]) {
     mode_tbl[bp[1]]();
   }
 
@@ -10583,10 +10665,14 @@ extern "C" void* CL_CDECL CL_Offscreen_CopyRtToSysmem004e2b90(int32_t rt_slot, c
   }
   if (valid) {
     const uint32_t* rt = cl_ptr32_decode<const uint32_t>(rt_h);
-    void* src_surf = cl_ptr32_decode<void>(rt[0x14U / 4U]);
+    void* src_surf = rt ? cl_ptr32_decode<void>(rt[0x14U / 4U]) : nullptr;
     void* dst_surf = cl_ptr32_decode<void>(CL_GLOBAL_VAR(uint32_t, g_Unk00a5d3e0, 0x00a5d3e0));
-    void** vt = *reinterpret_cast<void***>(dev);
-    reinterpret_cast<PFN_CopyRects>(vt[0x70 / 4])(dev, src_surf, rect4, num_rects, dst_surf, dst_pt);
+    void** vt = dev ? *reinterpret_cast<void***>(dev) : nullptr;
+    if (src_surf && dst_surf && vt && vt[0x70 / 4]) {
+      reinterpret_cast<PFN_CopyRects>(vt[0x70 / 4])(dev, src_surf, rect4, num_rects, dst_surf, dst_pt);
+    } else {
+      return nullptr;
+    }
   }
   return cl_ptr32_decode<void>(CL_GLOBAL_VAR(uint32_t, g_Unk00a5d3dc, 0x00a5d3dc));
 }
@@ -10597,6 +10683,7 @@ extern "C" void* CL_CDECL CL_Offscreen_CopyRtToSysmem004e2b90(int32_t rt_slot, c
 extern "C" int32_t CL_CDECL CL_Fx_CopyCapturedRectToBuf0048c250(
     const void* desc_ptr, int32_t unused_mode, int32_t slot_idx) {
   (void)unused_mode;
+  if (!desc_ptr) return -1;
   if (slot_idx < 0) {
     const uint32_t buf_idx = CL_GLOBAL_VAR(uint32_t, g_GpuActiveBufIdx, 0x00ad9d30);
     uint32_t* cnts = CL_GLOBAL_PTR(uint32_t, g_GpuListCounts, 0x00934198);
@@ -10622,6 +10709,9 @@ extern "C" int32_t CL_CDECL CL_Fx_CopyCapturedRectToBuf0048c250(
       static_cast<int32_t>(ry) + static_cast<int32_t>(rh),
   };
   void* tex = CL_Offscreen_CopyRtToSysmem004e2b90(3, rect);
+  if (!tex) {
+    return 0;
+  }
   typedef int32_t (CL_STDCALL *PFN_GetLevelDesc)(void*, uint32_t, void*);
   typedef int32_t (CL_STDCALL *PFN_LockRect)(void*, uint32_t, void*, const void*, uint32_t);
   typedef int32_t (CL_STDCALL *PFN_UnlockRect)(void*, uint32_t);
@@ -10631,6 +10721,9 @@ extern "C" int32_t CL_CDECL CL_Fx_CopyCapturedRectToBuf0048c250(
   };
   uint32_t surf_desc[8] = {};
   void** vt = *reinterpret_cast<void***>(tex);
+  if (!vt || !vt[0x38 / 4] || !vt[0x40 / 4]) {
+    return 0;
+  }
   reinterpret_cast<PFN_GetLevelDesc>(vt[0x38 / 4])(tex, 0U, surf_desc);
   ClLockedRect locked = {};
   const int32_t hr = reinterpret_cast<PFN_LockRect>(vt[0x40 / 4])(tex, 0U, &locked, rect, 0U);
@@ -10641,18 +10734,20 @@ extern "C" int32_t CL_CDECL CL_Fx_CopyCapturedRectToBuf0048c250(
   const int32_t pitch_px = locked.pitch / bpp;
   const int32_t w = static_cast<int32_t>(rw);
   const int32_t h = static_cast<int32_t>(rh);
-  if (h != 0) {
+  uint8_t* dst = cl_ptr32_decode<uint8_t>(dst_h);
+  const uint8_t* src = static_cast<const uint8_t*>(locked.pbits);
+  if (h > 0 && w > 0 && dst && src && locked.pitch > 0) {
     const uint32_t row_bytes = static_cast<uint32_t>(w * bpp);
     const int32_t src_step = pitch_px * bpp;
-    uint8_t* dst = cl_ptr32_decode<uint8_t>(dst_h);
-    const uint8_t* src = static_cast<const uint8_t*>(locked.pbits);
     for (int32_t row = 0; row < h; ++row) {
       memcpy(dst, src, row_bytes);
       dst += row_bytes;
       src += src_step;
     }
   }
-  reinterpret_cast<PFN_UnlockRect>(vt[0x44 / 4])(tex, 0U);
+  if (vt[0x44 / 4]) {
+    reinterpret_cast<PFN_UnlockRect>(vt[0x44 / 4])(tex, 0U);
+  }
   return 0;
 }
 
@@ -10809,12 +10904,14 @@ extern "C" void CL_CDECL CL_PauseBlur_DrawFrame00489950(void) {
   if (CL_GLOBAL_VAR(int32_t, g_PauseBlurActive_0079e0b0, 0x0079e0b0) == 0) {
     uint8_t* slot = cl_ptr32_decode<uint8_t>(
         CL_GLOBAL_VAR(uint32_t, g_PauseBlurSlotPtr_0079e0b4, 0x0079e0b4));
-    const uint32_t fbp = (CL_GLOBAL_VAR(uint32_t, g_Unk00ad0408, 0x00ad0408) & 0x1ffU) << 5;
-    const int32_t n = CL_Gs_EmitTexUpload0048bfd0(
-        fbp, 0U, 0U, 0x200, 0x80U, reinterpret_cast<uintptr_t>(slot + 0x20U));
-    const int32_t n_plus = n + 0x4000;
-    memcpy(slot + 0x0cU, &n_plus, 4U);
-    memcpy(slot + 0x08U, &n, 4U);
+    if (slot) {
+      const uint32_t fbp = (CL_GLOBAL_VAR(uint32_t, g_Unk00ad0408, 0x00ad0408) & 0x1ffU) << 5;
+      const int32_t n = CL_Gs_EmitTexUpload0048bfd0(
+          fbp, 0U, 0U, 0x200, 0x80U, reinterpret_cast<uintptr_t>(slot + 0x20U));
+      const int32_t n_plus = n + 0x4000;
+      memcpy(slot + 0x0cU, &n_plus, 4U);
+      memcpy(slot + 0x08U, &n, 4U);
+    }
   }
   if (CL_GLOBAL_VAR(uint8_t, g_GameExitRequest, 0x00afc6ba) != 0U &&
       CL_GLOBAL_VAR(int32_t, g_PauseBlurActive_0079e0b0, 0x0079e0b0) == 0) {

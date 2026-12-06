@@ -336,6 +336,9 @@ extern "C" void CL_CDECL CL_MsgQueue_PushDefault(int32_t id);      // 0x0042d370
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Item_Pickup(int32_t item_id, int32_t mode) {
+  if (item_id < 0 || item_id >= 64) {
+    return 0U;
+  }
   const uint8_t* cfg_base = cl_ptr32_decode<uint8_t>(menu_ref<uint32_t>(0x00ad62b8U));
   const uint8_t* item_tbl = cfg_base ? cl_ptr32_decode<uint8_t>(rd_u32(cfg_base, 0x38U)) : nullptr;
   const uint8_t* entry = item_tbl ? (item_tbl + static_cast<ptrdiff_t>(item_id) * 0x20) : nullptr;
@@ -377,7 +380,8 @@ extern "C" uint32_t CL_CDECL CL_Item_Pickup(int32_t item_id, int32_t mode) {
       int32_t rate = 0;
       int32_t bonus = 0;
       if (cfg_base) {
-        const uint32_t off = (static_cast<uint32_t>(menu_ref<uint8_t>(0x00ada0f6U)) * 3U +
+        // 0x0050847a/0x005084a5/0x005084d0 load the full index word.
+        const uint32_t off = (static_cast<uint32_t>(menu_ref<uint16_t>(0x00ada0f6U)) * 3U +
                               static_cast<uint32_t>(menu_ref<uint8_t>(0x00ad9b39U))) * 0x10U;
         if (menu_ref<uint8_t>(0x00ad9b34U) == 0U) {
           rate = static_cast<int32_t>(rd_i16(cfg_base, off + 0x3716U));
@@ -744,14 +748,49 @@ extern "C" void CL_CDECL CL_Gcs_TickRegionTriggers(void) {
   CL_Gcs_PostEvent(ev);
 }
 
+namespace {
+struct ClTutMetaEntry {
+  uint8_t excl;
+  uint8_t req_stage;
+};
+// 0x00591600 (65 entries: excl byte +0, req_stage byte +1)
+static const ClTutMetaEntry kTutMeta_00591600[65] = {
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 8U,  0U}, { 0U,  1U}, {10U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, {16U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U, 17U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  3U}, { 0U,  4U}, {34U,  4U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+    { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U}, { 0U,  0U},
+};
+}  // namespace
+
 // 0x0042f120 FUN_0042f120 (CL_Gcs_QueueBanner)
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Gcs_QueueBanner(uint32_t banner_id) {
-  if (menu_ref<uint8_t>(0x00ad63d5U) == 0U || banner_id == 0U) return;
+  if (menu_ref<uint8_t>(0x00ad63d5U) == 0U || banner_id == 0U || banner_id >= 0x41U) return;
+  uint8_t* unlock = reinterpret_cast<uint8_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_StageUnlockSlot, 0x00afd8c0));
+  if (unlock[0x34U + banner_id] != 0U) return;
+  const uint8_t excl = kTutMeta_00591600[banner_id].excl;
+  if (unlock[0x34U + excl] != 0U) return;
   const uint8_t qcnt = menu_ref<uint8_t>(0x00ad63d9U);
   if (qcnt >= 0x10U) return;
+  const uint8_t req_stage = kTutMeta_00591600[banner_id].req_stage;
+  if (req_stage != 0U) {
+    const uint8_t* mc = reinterpret_cast<const uint8_t*>(
+        CL_GLOBAL_PTR(uint32_t, g_MissionConfigWork, 0x00ad9b30));
+    if (mc[0x10U] != req_stage) return;
+  }
   const uint8_t qhead = menu_ref<uint8_t>(0x00ad63d8U);
+  unlock[0x34U + banner_id] = 1U;
   menu_ref<uint8_t>(0x00ad63daU + ((qhead + qcnt) & 0x0fU)) = static_cast<uint8_t>(banner_id);
   menu_ref<uint8_t>(0x00ad63d9U) = static_cast<uint8_t>(qcnt + 1U);
 }
@@ -1592,7 +1631,10 @@ extern "C" void CL_CDECL CL_StageItem_TickOrb(void* item_ptr) {
     if (life < 0x78U && (life & 4U) != 0U) return;
   }
   typedef void (CL_CDECL* RenderFn)(void*);
-  reinterpret_cast<RenderFn>(cl_ptr32_decode<void>(rd_u32(item, 0x2cU)))(item);
+  RenderFn rfn = reinterpret_cast<RenderFn>(cl_ptr32_decode<void>(rd_u32(item, 0x2cU)));
+  if (rfn != nullptr) {
+    rfn(item);
+  }
 }
 
 // 0x00507e20 FUN_00507e20 (CL_StageItem_CollectRiseAnim)
@@ -1624,7 +1666,10 @@ extern "C" void CL_CDECL CL_StageItem_CollectRiseAnim(void* item_ptr) {
   }
   wr_f32(item, 0x34U, yaw);
   typedef void (CL_CDECL* RenderFn)(void*);
-  reinterpret_cast<RenderFn>(cl_ptr32_decode<void>(rd_u32(item, 0x2cU)))(item);
+  RenderFn rfn = reinterpret_cast<RenderFn>(cl_ptr32_decode<void>(rd_u32(item, 0x2cU)));
+  if (rfn != nullptr) {
+    rfn(item);
+  }
 }
 
 // 0x00507dc0 FUN_00507dc0 (CL_StageItem_OnCollectOrb)
@@ -1735,20 +1780,19 @@ extern "C" uint32_t CL_CDECL CL_StageItems_LoadBinfAndTbl(void) {
   wr_u32(item_work_u8(0x00b1e928U), 0U, cl_ptr32_encode(tga_buf));
   CL_VfsReadFile("MODEL\\CLUSTER\\ITEM.tga", tga_buf);
 
-  const uint8_t char_id = mc_u8()[0x0eU];
-  const char* bin_path = kItmBinPaths[char_id];
+  const uint32_t cid = (mc_u8()[0x0eU] < 2U) ? static_cast<uint32_t>(mc_u8()[0x0eU]) : 0U;
+  const char* bin_path = kItmBinPaths[cid];
   const uint32_t bin_sz = CL_VfsGetFileSize(bin_path);
   uint8_t* bin_buf = reinterpret_cast<uint8_t*>(CL_VfsPool_Alloc(bin_sz, 0));
   if (bin_buf != nullptr) { // 0x50802a: test %ebx,%ebx; je 0x508047
-    CL_VfsReadFile(kItmBinPaths[mc_u8()[0x0eU]], bin_buf);
+    CL_VfsReadFile(bin_path, bin_buf);
   }
 
-  const uint32_t cid = mc_u8()[0x0eU];
   std::memset(item_work_u8(0x00b1e820U), 0, 0x100U);
   uint8_t* out_tbl = item_work_u8(0x00b1e820U) + static_cast<size_t>(cid) * 0x80U;
   for (uint32_t i = 0U; i < 0x20U; ++i) {
     const uint32_t idx = kStageItemSpecs[cid * 0x20U + i].u1c;
-    if (idx != 0U) {
+    if (idx != 0U && bin_buf != nullptr) {
       const uint32_t rel = rd_u32(bin_buf, static_cast<size_t>(idx) * 4U);
       wr_u32(out_tbl, static_cast<size_t>(i) * 4U, cl_ptr32_encode(bin_buf + rel));
     }
@@ -1851,7 +1895,10 @@ extern "C" void CL_CDECL CL_StageItems_TickAll(void) {
       }
     } else {
       const uint32_t tfn = rd_u32(item, 0x28U);
-      reinterpret_cast<ItemFn>(cl_ptr32_decode<void>(tfn))(item);
+      ItemFn fn = reinterpret_cast<ItemFn>(cl_ptr32_decode<void>(tfn));
+      if (fn != nullptr) {
+        fn(item);
+      }
     }
     cur_tok = menu_ref<uint32_t>(0x00ad619cU);
   }
@@ -1868,7 +1915,9 @@ extern "C" int32_t CL_CDECL CL_Stage_ChooseAssistWave(int32_t spec_idx) {
   }
   if (spec_idx == 0) return 0;
   const uint8_t* alg = cl_ptr32_decode<uint8_t>(menu_ref<uint32_t>(0x00ad62b8U));
+  if (!alg) return 0;
   const uint8_t* tbl = cl_ptr32_decode<uint8_t>(rd_u32(alg, 0x38U));
+  if (!tbl) return 0;
   const uint32_t edi = rd_u32(mc, 0x10U);
   const uint8_t bl = mc[0x09U];
   uint32_t esi = static_cast<uint32_t>(spec_idx);
@@ -1879,7 +1928,9 @@ extern "C" int32_t CL_CDECL CL_Stage_ChooseAssistWave(int32_t spec_idx) {
   static const uint8_t kMask[8] = {
       0x08U, 0x02U, 0x01U, 0x10U, 0x20U, 0x40U, 0x80U, 0x04U,
   };
+  uint32_t iters = 0U;
   while (esi != 0U) {
+    if (iters++ >= 64U || esi >= 64U) return 0;
     const uint8_t* entry = tbl + esi * 0x20U;
     const uint32_t a = esi - 0x0aU;
     if (a <= 0x33U) {
@@ -2127,9 +2178,10 @@ extern "C" void CL_CDECL CL_StageCutscene_Start(uint32_t mode, int32_t param1, u
   menu_ref<uint8_t>(0x00ad6388U) = menu_ref<uint8_t>(0x00ad6389U);
   menu_ref<uint8_t>(0x00ad63eeU) |= 2U;
   menu_ref<uint32_t>(0x00ad6380U) = param2;
-  ClCutsceneFn fn = kCutsceneModeTable_006036c0[mode & 0x7fU];
+  const uint32_t mode_idx = mode & 0x7fU;
+  ClCutsceneFn fn = (mode_idx < 7U) ? kCutsceneModeTable_006036c0[mode_idx] : nullptr;
   menu_ref<uint32_t>(0x00ad6378U) = cl_ptr32_encode(reinterpret_cast<const void*>(fn));
-  fn();
+  if (fn) fn();
 }
 
 // 0x00506d00 FUN_00506d00 (CL_StageCutscene_Tick)
@@ -2151,7 +2203,7 @@ extern "C" void CL_CDECL CL_StageCutscene_Tick(void) {
   if (fn_tok != 0U) {
     menu_ref<uint16_t>(0x00ad614cU) = 0x78U;
     ClCutsceneFn fn = reinterpret_cast<ClCutsceneFn>(cl_ptr32_decode(fn_tok));
-    fn();
+    if (fn) fn();
   }
 }
 
@@ -2234,8 +2286,8 @@ extern "C" void CL_CDECL CL_StageDoor_Tick(void* obj_ptr) {
     if (rd_u16(act, 0x1ceU) != 0U) {
       const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
       typedef void (CL_CDECL* RenderFn)(void*);
-      RenderFn fn = reinterpret_cast<RenderFn>(cl_ptr32_decode<void>(rd_u32(desc, 0x68U)));
-      fn(act);
+      RenderFn fn = desc ? reinterpret_cast<RenderFn>(cl_ptr32_decode<void>(rd_u32(desc, 0x68U))) : nullptr;
+      if (fn) fn(act);
     }
   }
 }

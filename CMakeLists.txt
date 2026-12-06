@@ -14,4 +14,8 @@ endif()
 
 project(chaos_legion_vita C CXX)
 
+if(CL_TARGET STREQUAL "host_test")
+  enable_testing()
+endif()
+
 add_subdirectory(decomp)

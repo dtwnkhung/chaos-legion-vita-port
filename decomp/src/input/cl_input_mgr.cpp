@@ -263,6 +263,7 @@ extern "C" void CL_THISCALL CL_InputMgr_PollKeyboards(void* self) {
   while (cur < end) {
     if (*cur != 0U) {
       void* dev = cl_ptr32_decode<void>(*cur);
+      // 004309d7: cur is DWORD-based, so +81 means aligned byte offset +204.
       int32_t* cnt = reinterpret_cast<int32_t*>(cur + 0x81);
       *cnt = -1;
       typedef int32_t (CL_STDCALL *PFN_GetDevData)(void*, uint32_t, void*, int32_t*, uint32_t);
@@ -700,7 +701,7 @@ extern "C" uint8_t CL_THISCALL CL_InputMgr_Init(
 #if !defined(CL_VITA)
   void* di8_ptr = nullptr;
   int32_t hr = 0;
-  if (cl_plat_dinput8_create(&di8_ptr, &hr) != 0) {
+  if (cl_plat_dinput8_create(&di8_ptr, &hr) != 0) { // 0x0042fd75 -> 0x0050b330 (IAT DirectInput8Create)
     const uint32_t di8_h = cl_ptr32_encode(di8_ptr);
     memcpy(p + 0x14U, &di8_h, 4U);
     CL_GLOBAL_VAR(int32_t, g_InputHResult, 0x0067899c) = hr;

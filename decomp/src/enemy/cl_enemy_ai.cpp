@@ -4,16 +4,21 @@
 // enemy hit/knockback/death resolution, and Sieg sword hit detection.
 // @file cl_enemy_ai.cpp
 
+#include "cl_resolve_miss.h"
+#include "cl_port_guard.h"
 #include "cl_types.h"
 #include "cl_globals.h"
 #include "cl_platform.h"
 #include "cl_enemy_tables.inc"
 #include "cl_all_actor_tables.inc"
+#include "cl_enemy_sp_tables.inc"
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
 
 #ifndef CL_CDECL
 #if defined(_WIN32) && !defined(__x86_64__)
@@ -32,6 +37,7 @@ extern "C" uint32_t       CL_CDECL CL_Handle_Alloc(void* obj);
 extern "C" void           CL_CDECL CL_Handle_Free(uint32_t handle);
 extern "C" void*          CL_CDECL CL_Handle_Resolve(uint32_t handle);
 extern "C" uint32_t       CL_CDECL CL_Rand16(void);                                                                  // 0x004facd0
+extern "C" void           CL_CDECL CL_Boss_TickGrabThrowA0045ade0(void* actor);                                        // 0x0045ade0
 extern "C" void*          CL_CDECL CL_Fx_SpawnE047Portal(const float* pos4, void* owner_actor);                      // 0x00496ab0
 extern "C" void           CL_CDECL CL_Sound_PlayActorCatSe(uint32_t cat, int32_t idx, const float* pos, void* act);  // 0x00480d90
 extern "C" void*          CL_CDECL CL_Enemy_Spawn(void* spawner, int32_t team, const void* ent16);                   // 0x005025e0
@@ -117,6 +123,9 @@ extern "C" int32_t        CL_CDECL CL_Actor_FindNearest4Enemies(
     void* actor, float min_dist, float max_dist, float max_yaw_diff, int32_t check_above); // 0x00505e20
 extern "C" int32_t        CL_CDECL CL_Stage_CheckWall(
     float* out_pos, const float* pos_orig, const float* pos_target, const float* wall_params); // 0x00503fb0
+extern "C" float          CL_CDECL CL_Unk0047e290(const void* a, const void* b);         // 0x0047e290
+extern "C" void           CL_CDECL CL_Unk0047eb80(
+    void* actor, float dur, float height, const float* target_pos);                       // 0x0047eb80
 
 #define g_StageRunKills_00afd8e0      CL_GLOBAL_VAR(uint32_t, g_StageRunKills_00afd8e0, 0x00afd8e0)
 #define g_StageAssistDropCnt_00afd8e8 CL_GLOBAL_VAR(uint32_t, g_StageAssistDropCnt_00afd8e8, 0x00afd8e8)
@@ -145,6 +154,7 @@ extern "C" void     CL_CDECL CL_Enemy_State9_FallInit(void* actor);
 extern "C" void     CL_CDECL CL_Enemy_State9_FallTick(void* actor);
 extern "C" void     CL_CDECL CL_Enemy_State10_DownInit(void* actor);
 extern "C" void     CL_CDECL CL_Enemy_State10_DownTick(void* actor);
+extern "C" void     CL_CDECL CL_B008_RenderHook_00435280(void* actor, int32_t draw_mode, int32_t hook_idx); // 0x00435280
 extern "C" void     CL_CDECL CL_Enemy_State11_DownInit(void* actor);
 extern "C" void     CL_CDECL CL_Enemy_State11_DownTick(void* actor);
 extern "C" void     CL_CDECL CL_E009_State12_WaitInit(void* actor);
@@ -209,18 +219,342 @@ extern "C" void     CL_CDECL CL_Unk00467740(void* actor);
 extern "C" void     CL_CDECL CL_Unk0046ddc0(void* actor);
 extern "C" void     CL_CDECL CL_Enemy_TickDashAttack0046de00(void* actor);
 extern "C" void     CL_CDECL CL_Enemy_Sp0_StandUp(void* actor);
+extern "C" void CL_CDECL CL_Enemy_TickDebrisDeath00436980(void* actor_ptr); // 0x00436980
+extern "C" void CL_CDECL CL_Unk00436d80(void* actor); // 0x00436d80
+extern "C" void CL_CDECL CL_Unk00436dd0(void* actor); // 0x00436dd0
+extern "C" void CL_CDECL CL_Enemy_FadeOutTriggerFxAndFree(void* actor); // 0x004370f0
+extern "C" void CL_CDECL CL_Boss_HitReactClipAndSe(void* actor); // 0x004371a0
+extern "C" void CL_CDECL CL_Boss_TickSpinningBlade004371f0(uint8_t* actor); // 0x004371f0
+extern "C" void CL_CDECL CL_Enemy_TickMeteorTarget00437fd0(void* actor_ptr); // 0x00437fd0
+extern "C" void CL_CDECL CL_Boss_AttackSubState00438450(void* actor); // 0x00438450
+extern "C" void CL_CDECL CL_Enemy_TickBossRoarFan00440a90(void* actor_ptr); // 0x00440a90
+extern "C" void CL_CDECL CL_Enemy_TickBossRoarWave00440ba0(void* actor_ptr); // 0x00440ba0
+extern "C" void CL_CDECL CL_Boss_StompShakeShockwaveTick(void* actor); // 0x00440cd0
+extern "C" void CL_CDECL CL_Enemy_TickSlamShockwave00440dc0(void* actor_ptr); // 0x00440dc0
+extern "C" void CL_CDECL CL_Unk00441880(void* actor); // 0x00441880
+extern "C" void CL_CDECL CL_Unk00441a90(void* actor); // 0x00441a90
+extern "C" void CL_CDECL CL_Unk00441ec0(void* actor); // 0x00441ec0
+extern "C" void CL_CDECL CL_Unk004445a0(void* actor); // 0x004445a0
+extern "C" void CL_CDECL CL_Boss_PlayPhaseClipAndAdvance(void* actor); // 0x00446e70
+extern "C" void CL_CDECL CL_Unk00446f10(void* actor); // 0x00446f10
+extern "C" void CL_CDECL CL_Boss_TickMultiSlamAttack004475b0(void* actor_ptr); // 0x004475b0
+extern "C" void CL_CDECL CL_Unk004488b0(void* actor); // 0x004488b0
+extern "C" void CL_CDECL CL_Enemy_TickStunAnim(void* actor); // 0x004489b0
+extern "C" void CL_CDECL CL_Unk00448c50(void* actor); // 0x00448c50
+extern "C" void CL_CDECL CL_Boss_TickFootstepMove00448cb0(void* actor); // 0x00448cb0
+extern "C" void CL_CDECL CL_Enemy_MoveInitOrIdle(void* actor); // 0x00448d60
+extern "C" void CL_CDECL CL_Enemy_TickSpinDebrisSlam00449360(void* actor_ptr); // 0x00449360
+extern "C" void CL_CDECL CL_Unk004494c0(void* actor); // 0x004494c0
+extern "C" void CL_CDECL CL_Unk00449f80(void* actor); // 0x00449f80
+extern "C" void CL_CDECL CL_Boss_TickGroundPound0044a590(void* actor); // 0x0044a590
+extern "C" void CL_CDECL CL_Boss_TriggerChildAndSeTick(void* actor); // 0x0044a6d0
+extern "C" void CL_CDECL CL_Boss_TickSlamRecover0044a780(void* actor); // 0x0044a780
+extern "C" void CL_CDECL CL_Boss_SlashTrailAndShockwaveTick(void* actor); // 0x0044a8a0
+extern "C" void CL_CDECL CL_Enemy_BossBeamComboA0044a9e0(void* actor_ptr); // 0x0044a9e0
+extern "C" void CL_CDECL CL_Enemy_BossBeamComboB0044ac10(void* actor_ptr); // 0x0044ac10
+extern "C" void CL_CDECL CL_Boss_DoubleSlamAndTurnTick(void* actor); // 0x0044af00
+extern "C" void CL_CDECL CL_Enemy_TickSpawnWavePreset0044b300(void* actor_ptr); // 0x0044b300
+extern "C" void CL_CDECL CL_Boss_TickSummonPartner0044b370(void* actor); // 0x0044b370
+extern "C" void CL_CDECL CL_Enemy_MoveInitSwitch(void* actor); // 0x0044bd20
+extern "C" void CL_CDECL CL_Boss_ChargeAttackTick(void* actor); // 0x0044bde0
+extern "C" void CL_CDECL CL_Unk0044bff0(void* actor); // 0x0044bff0
+extern "C" void CL_CDECL CL_Unk0044c290(void* actor); // 0x0044c290
+extern "C" void CL_CDECL CL_Unk0044c720(void* actor); // 0x0044c720
+extern "C" void CL_CDECL CL_Unk0044d0b0(void* actor); // 0x0044d0b0
+extern "C" void CL_CDECL CL_Enemy_TickDieAndExplode0044d2f0(void* actor_ptr); // 0x0044d2f0
+extern "C" void CL_CDECL CL_Unk0044d330(void* actor); // 0x0044d330
+extern "C" void CL_CDECL CL_Unk0044f5b0(void* actor); // 0x0044f5b0
+extern "C" void CL_CDECL CL_Player_AttackCooldownUpdate(uint8_t* act); // 0x0044f670
+extern "C" void CL_CDECL CL_Player_SubstateSummon(void* actor_obj); // 0x0044fa70
+extern "C" void CL_CDECL CL_Player_SubstateForce(void* actor_obj); // 0x00451010
+extern "C" void CL_CDECL CL_Player_SubstateRecall(void* actor_obj); // 0x00451290
+extern "C" void CL_CDECL CL_Enemy_StartDirectionalHit00468930(void* actor); // 0x00468930
+extern "C" void CL_CDECL CL_Enemy_DispatchState00468b90(void* actor_v); // 0x00468b90
+extern "C" void CL_CDECL CL_Enemy_RollChargeAttackTick(void* actor); // 0x00469ed0
+extern "C" void CL_CDECL CL_Enemy_TurnInitOrTick(void* actor); // 0x0046a160
+extern "C" void CL_CDECL CL_Enemy_MoveInitSpeedTable(void* actor); // 0x0046a1d0
+extern "C" void CL_CDECL CL_Enemy_DispatchState0046a220(void* actor_v); // 0x0046a220
+extern "C" void CL_CDECL CL_Unk0046a2a0(void* actor); // 0x0046a2a0
+extern "C" void CL_CDECL CL_Unk0046a330(void* actor); // 0x0046a330
+extern "C" void CL_CDECL CL_Unk0046a3a0(void* actor); // 0x0046a3a0
+extern "C" void CL_CDECL CL_Unk0046a400(void* actor); // 0x0046a400
+extern "C" void CL_CDECL CL_Enemy_StrafeAdvanceTick0046c550(void* actor); // 0x0046c550
+extern "C" void CL_CDECL CL_Enemy_StrafeMoveInit(void* actor); // 0x0046cb10
+extern "C" void CL_CDECL CL_Unk0046ce80(void* actor); // 0x0046ce80
+extern "C" void CL_CDECL CL_Unk0046ceb0(void* actor); // 0x0046ceb0
+extern "C" void CL_CDECL CL_Enemy_ResetIdleDesc0046cee0(void* actor_v); // 0x0046cee0
+extern "C" void CL_CDECL CL_Unk0046da10(void* actor); // 0x0046da10
+extern "C" void CL_CDECL CL_Unk0046da90(void* actor); // 0x0046da90
+extern "C" void CL_CDECL CL_Unk0046e270(void* actor); // 0x0046e270
+extern "C" void CL_CDECL CL_Enemy_SpawnScatterHopTick(void* actor); // 0x0046e2c0
+extern "C" void CL_CDECL CL_Unk0046eb10(void* actor); // 0x0046eb10
+extern "C" void CL_CDECL CL_Unk0046ebd0(void* actor); // 0x0046ebd0
+extern "C" void CL_CDECL CL_Enemy_ChaseMoveTick(void* actor); // 0x0046ec50
+extern "C" void CL_CDECL CL_Enemy_MoveInitNoBlend(void* actor); // 0x0046ed20
+extern "C" void CL_CDECL CL_Unk0046ee20(void* actor); // 0x0046ee20
+extern "C" void CL_CDECL CL_Unk0046eea0(void* actor); // 0x0046eea0
+extern "C" void CL_CDECL CL_Unk0046efe0(void* actor); // 0x0046efe0
+extern "C" void CL_CDECL CL_Unk0046f020(void* actor); // 0x0046f020
+extern "C" void CL_CDECL CL_Unk0046f070(void* actor); // 0x0046f070
+extern "C" void CL_CDECL CL_Unk0046f0d0(void* actor); // 0x0046f0d0
+extern "C" void CL_CDECL CL_Enemy_FlyAwayAndDespawnTick(void* actor); // 0x0046f170
+extern "C" void CL_CDECL CL_Enemy_DeathFadeAlphaTick(void* actor); // 0x0046f4b0
+extern "C" void CL_CDECL CL_Enemy_DispatchState0046fca0(void* actor_v); // 0x0046fca0
+extern "C" void CL_CDECL CL_Enemy_DeathFadeOnFrameTick(void* actor); // 0x0046fd20
+extern "C" void CL_CDECL CL_Unk0046fdf0(void* actor); // 0x0046fdf0
+extern "C" void CL_CDECL CL_Enemy_TickStrafeMove00470390(void* actor); // 0x00470390
+extern "C" void CL_CDECL CL_Unk004709a0(void* actor); // 0x004709a0
+extern "C" void CL_CDECL CL_Enemy_DispatchPatrol4Way00470c80(void* actor); // 0x00470c80
+extern "C" void CL_CDECL CL_Unk00470d00(void* actor); // 0x00470d00
+extern "C" void CL_CDECL CL_Enemy_StrafeMoveTick(void* actor); // 0x00470d50
+extern "C" void CL_CDECL CL_Enemy_StrafeVelInit(void* actor); // 0x00470e60
+extern "C" void CL_CDECL CL_Unk00470f50(void* actor); // 0x00470f50
+extern "C" void CL_CDECL CL_Unk00470fe0(void* actor); // 0x00470fe0
+extern "C" void CL_CDECL CL_Enemy_DispatchPatrol00471260(void* actor); // 0x00471260
+extern "C" void CL_CDECL CL_Unk004717d0(void* actor); // 0x004717d0
+extern "C" void CL_CDECL CL_Enemy_WalkYawTrackTick(void* actor); // 0x00471800
+extern "C" void CL_CDECL CL_Unk004719f0(void* actor); // 0x004719f0
+extern "C" void CL_CDECL CL_Enemy_DispatchState004720b0(void* actor_v); // 0x004720b0
+extern "C" void CL_CDECL CL_Enemy_IdleInitClipTable(void* actor); // 0x00472200
+extern "C" void CL_CDECL CL_Unk004722c0(void* actor); // 0x004722c0
+extern "C" void CL_CDECL CL_Enemy_MoveInitVariant2a(void* actor); // 0x00472540
+extern "C" void CL_CDECL CL_Unk00472720(void* actor); // 0x00472720
+extern "C" void CL_CDECL CL_Unk00472930(void* actor); // 0x00472930
+extern "C" void CL_CDECL CL_Enemy_DeathAnimAndFreeTick(void* actor); // 0x00472980
+extern "C" void CL_CDECL CL_Enemy_AttackCooldownTick(void* actor); // 0x00472c20
+extern "C" void CL_CDECL CL_Enemy_StartAttackCooldown(void* actor); // 0x00472d30
+extern "C" void CL_CDECL CL_Unk00472dd0(void* actor); // 0x00472dd0
+extern "C" void CL_CDECL CL_Unk00472e50(void* actor); // 0x00472e50
+extern "C" void CL_CDECL CL_Unk00472ee0(void* actor); // 0x00472ee0
+extern "C" void CL_CDECL CL_Enemy_LeapAndLandTick(void* actor); // 0x00472f10
+extern "C" void CL_CDECL CL_Enemy_MultiBackHopTick(void* actor); // 0x00473340
+extern "C" void CL_CDECL CL_Unk00473700(void* actor); // 0x00473700
+extern "C" void CL_CDECL CL_Enemy_StrafeMoveTick00473750(void* actor); // 0x00473750
+extern "C" void CL_CDECL CL_Unk00473ff0(void* actor); // 0x00473ff0
+extern "C" void CL_CDECL CL_Unk00474080(void* actor); // 0x00474080
+extern "C" void CL_CDECL CL_Enemy_IdleWithRandomClip2(void* actor); // 0x00474130
+extern "C" void CL_CDECL CL_Unk00474ad0(void* actor); // 0x00474ad0
+extern "C" void CL_CDECL CL_Unk00474b60(void* actor); // 0x00474b60
+extern "C" void CL_CDECL CL_Enemy_LoopClip210Then204Tick(void* actor); // 0x00474ce0
+extern "C" void CL_CDECL CL_Enemy_DashAttackAndDriftTick(void* actor); // 0x00474d90
+extern "C" void CL_CDECL CL_Unk004752e0(void* actor); // 0x004752e0
+extern "C" void CL_CDECL CL_Unk00475350(void* actor); // 0x00475350
+extern "C" void CL_CDECL CL_Unk00475370(void* actor); // 0x00475370
+extern "C" void CL_CDECL CL_Unk00475400(void* actor); // 0x00475400
+extern "C" void CL_CDECL CL_Enemy_HighJumpLandTick1(void* actor); // 0x00475440
+extern "C" void CL_CDECL CL_Unk004755d0(void* actor); // 0x004755d0
+extern "C" void CL_CDECL CL_Enemy_TickSidestep00475620(void* actor); // 0x00475620
+extern "C" void CL_CDECL CL_Enemy_TimedIdleOrSpecialTick(void* actor); // 0x00475900
+extern "C" void CL_CDECL CL_Unk004759d0(void* actor); // 0x004759d0
+extern "C" void CL_CDECL CL_Unk00476270(void* actor); // 0x00476270
+extern "C" void CL_CDECL CL_Unk00476390(void* actor); // 0x00476390
+extern "C" void CL_CDECL CL_Unk004763f0(void* actor); // 0x004763f0
+extern "C" void CL_CDECL CL_Enemy_HighJumpLandTick3(void* actor); // 0x00476630
+extern "C" void CL_CDECL CL_Unk004769e0(void* actor); // 0x004769e0
+extern "C" void CL_CDECL CL_Enemy_TimedIdleOrSpecialTickB4(void* actor); // 0x00476a20
+extern "C" void CL_CDECL CL_Unk00476b80(void* actor); // 0x00476b80
+extern "C" void CL_CDECL CL_Unk00476d40(void* actor); // 0x00476d40
+extern "C" void CL_CDECL CL_Unk00476fa0(void* actor); // 0x00476fa0
+extern "C" void CL_CDECL CL_Enemy_Play214HoldThen216Tick(void* actor); // 0x00477480
+extern "C" void CL_CDECL CL_Enemy_TickStrafeTrack00477520(void* actor); // 0x00477520
+extern "C" void CL_CDECL CL_Unk004777d0(void* actor); // 0x004777d0
+extern "C" void CL_CDECL CL_Unk00477810(void* actor); // 0x00477810
+extern "C" void CL_CDECL CL_Unk004778a0(void* actor); // 0x004778a0
+extern "C" void CL_CDECL CL_Unk00477c00(void* actor); // 0x00477c00
+extern "C" void CL_CDECL CL_Boss_TickGrabThrowB0045cce0(void* actor); // 0x0045cce0
+extern "C" uint32_t CL_CDECL CL_Actor_ResetSubphaseFrame(uint8_t* act, int16_t frame_val); // 0x0047fa40
+extern "C" void CL_CDECL CL_GameMode_DummyIdle(void); // 0x0044e2c0
+extern "C" void CL_CDECL CL_Enemy_TickFootworkAttach00436af0(void* actor_ptr); // 0x00436af0
+extern "C" void CL_CDECL CL_Enemy_VA_0044f2a0(void* actor); // 0x0044f2a0
+extern "C" void CL_CDECL CL_Enemy_TickDebrisSlamIntro0045c1b0(void* actor); // 0x0045c1b0
+extern "C" void CL_CDECL CL_Boss_TickRoarShockwave0045b690(void* actor); // 0x0045b690
+extern "C" void CL_CDECL CL_Boss_TickDoubleQuake0045bc90(void* actor); // 0x0045bc90
+extern "C" void CL_CDECL CL_Boss_TickGroundSlam0045ca90(void* actor); // 0x0045ca90
+extern "C" void CL_CDECL CL_Boss_TickGrabThrowC0045c730(void* actor); // 0x0045c730
+extern "C" void CL_CDECL CL_Enemy_Sp5_GrabThunk00476af0(void* actor); // 0x00476af0
+// G1 regular enemy handlers (cl_enemy_sp_extra.cpp)
+extern "C" void CL_CDECL CL_Enemy_VA_00468c10(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004699b0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0046c180(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0046e430(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0046f550(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00470570(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004706f0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004707d0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004712e0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00472330(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00472350(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00472770(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004728e0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00472b10(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00474200(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00474560(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00474580(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00474900(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00474920(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00475020(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00475a30(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00475e00(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00476430(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00476da0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00477000(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00436e60(void* actor);  // 0x00436e60
+extern "C" void CL_CDECL CL_Enemy_VA_0046fe30(void* actor);  // 0x0046fe30
+extern "C" void CL_CDECL CL_Enemy_VA_00470000(void* actor);  // 0x00470000
+extern "C" void CL_CDECL CL_Enemy_VA_004700f0(void* actor);  // 0x004700f0
+extern "C" void CL_CDECL CL_Enemy_VA_00473050(void* actor);  // 0x00473050
+extern "C" void CL_CDECL CL_Enemy_VA_004360f0(void* actor);  // 0x004360f0
+extern "C" void CL_CDECL CL_Enemy_VA_004361b0(void* actor);  // 0x004361b0
+extern "C" void CL_CDECL CL_Enemy_VA_00436210(void* actor);  // 0x00436210
+extern "C" void CL_CDECL CL_Enemy_VA_00436a10(void* actor);  // 0x00436a10
+extern "C" void CL_CDECL CL_Enemy_VA_00437740(void* actor);  // 0x00437740
+extern "C" uint32_t CL_CDECL CL_Enemy_VA_00439c00(void* actor, const uint8_t* atk_desc, void* attacker_v);  // 0x00439c00
+extern "C" void CL_CDECL CL_Enemy_VA_0044d1f0(void* actor);  // 0x0044d1f0
+extern "C" void CL_CDECL CL_Enemy_VA_0044d250(void* actor);  // 0x0044d250
+extern "C" void CL_CDECL CL_Enemy_VA_0044f5e0(void* actor);  // 0x0044f5e0
+extern "C" void CL_CDECL CL_Player_SubstateAssist(void* actor_obj);  // 0x00450dd0
+extern "C" void CL_CDECL CL_Player_VA_00450df0(void* actor); // 0x00450df0
+extern "C" void CL_CDECL CL_Player_VA_004513c0(void* actor); // 0x004513c0
+extern "C" void CL_CDECL CL_Player_VA_00451460(void* actor); // 0x00451460
+extern "C" void CL_CDECL CL_Player_VA_00451b40(void* actor); // 0x00451b40
+extern "C" void CL_CDECL CL_Player_VA_00451f20(void* actor); // 0x00451f20
+extern "C" void CL_CDECL CL_Enemy_VA_00473570(void* actor);  // 0x00473570
+extern "C" void CL_CDECL CL_Enemy_VA_00475790(void* actor, const uint8_t* atk_desc, void* attacker_v);      // 0x00475790
+extern "C" void CL_CDECL CL_Enemy_VA_00476870(void* actor, const uint8_t* atk_desc, void* attacker_v);      // 0x00476870
+// A3: 1:1 handlers split from former RC2 shared fallback groups (cl_enemy_sp_extra.cpp)
+extern "C" void CL_CDECL CL_Enemy_VA_004741e0(void* actor);  // 0x004741e0
+extern "C" void CL_CDECL CL_Enemy_VA_004741c0(void* actor);  // 0x004741c0
+extern "C" void CL_CDECL CL_Enemy_VA_0046da00(void* actor);  // 0x0046da00
+extern "C" void CL_CDECL CL_Enemy_VA_0046dda0(void* actor);  // 0x0046dda0
+extern "C" void CL_CDECL CL_Enemy_VA_0046f150(void* actor);  // 0x0046f150
+extern "C" void CL_CDECL CL_Enemy_VA_0046f8a0(void* actor);  // 0x0046f8a0
+extern "C" void CL_CDECL CL_Enemy_VA_0046f900(void* actor);  // 0x0046f900
+extern "C" void CL_CDECL CL_Enemy_VA_0046cfa0(void* actor);  // 0x0046cfa0
+extern "C" void CL_CDECL CL_Enemy_VA_0046fa80(void* actor);  // 0x0046fa80
+extern "C" void CL_CDECL CL_Enemy_VA_00476c00(void* actor);  // 0x00476c00
+extern "C" void CL_CDECL CL_Enemy_VA_00470480(void* actor);  // 0x00470480
+extern "C" void CL_CDECL CL_Enemy_VA_00473b50(void* actor);  // 0x00473b50
+extern "C" void CL_CDECL CL_Enemy_VA_00468730(void* actor);  // 0x00468730
+extern "C" void CL_CDECL CL_Enemy_VA_0046eee0(void* actor);  // 0x0046eee0
+extern "C" void CL_CDECL CL_Enemy_VA_0046cc20(void* actor);  // 0x0046cc20
+extern "C" void CL_CDECL CL_Enemy_VA_00471a30(void* actor);  // 0x00471a30
+extern "C" void CL_CDECL CL_Enemy_VA_0044b7b0(void* actor);  // 0x0044b7b0
+extern "C" void CL_CDECL CL_Enemy_VA_0046b450(void* actor);  // 0x0046b450
+extern "C" void CL_CDECL CL_Enemy_VA_0046bfc0(void* actor);  // 0x0046bfc0
+// G2 Boss B000..B006 + E013 handlers (cl_boss_handlers_a.cpp)
+extern "C" void CL_CDECL CL_Enemy_VA_00437960(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00437c00(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00438160(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004385c0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00438830(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00438d20(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00439480(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00439600(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004398c0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004399e0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00439bd0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043a850(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043a8e0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043a900(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043a9b0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043ab10(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043ab50(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043b510(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043b630(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043b830(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00440600(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00440840(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00440e60(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004410e0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004415a0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004418c0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00441b10(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004420a0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00442bf0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00442c80(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00442ef0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00444080(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004440b0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004441d0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00444340(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004444b0(void* actor);
+// G3 Boss B007/B008/B014 handlers (cl_boss_handlers_b.cpp)
+extern "C" void CL_CDECL CL_Enemy_VA_004446f0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00444b20(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00444b90(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00444ed0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00444ef0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004452a0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00445620(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00445640(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00445b70(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00445dd0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00445fa0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00446240(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00436950(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00436c40(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00437790(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00439e00(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0043ac60(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00440300(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00441f00(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00443080(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00444640(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00446510(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00449580(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044c2e0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d1a0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d350(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d7d0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044f590(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0046f560(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00472110(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004753a0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004469e0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00446b70(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00446c20(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00446f80(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00447140(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004472d0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_004479c0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00447cf0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00448220(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00448450(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00448620(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00448630(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00448970(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00448a50(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00448e10(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_00449330(void* actor);
+// G4 Boss B009/B010/B012 + E046 handlers (cl_boss_handlers_c.cpp)
+extern "C" void CL_CDECL CL_Enemy_VA_00449fd0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044a1f0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044adc0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044b050(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044b190(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044b500(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044b9b0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044c020(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d080(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d090(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d130(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d470(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d550(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044d770(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044f4d0(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044f510(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044f520(void* actor);
+extern "C" void CL_CDECL CL_Enemy_VA_0044f540(void* actor);
 
 namespace {
 
 constexpr float kPi     = 3.14159274f;
 constexpr float kTwoPi  = 6.28318548f;
 
-// 0x0059842c: target [0x1df6][0x1df7] -> AI reaction sub-band (4 x 18 bytes).
-constexpr uint8_t kAlgTgtStateBand59842c[4][18] = {
-  { 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6, 0, 0, 7, 0, 2, 4 },
-  { 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 5, 6, 7, 0, 7, 0, 3, 5 },
-  { 7, 7, 7, 7, 1, 7, 7, 7, 7, 1, 7, 6, 7, 0, 7, 0, 3, 7 },
-  { 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0, 6, 6 },
+// 0x004fdca4..0x004fdcb5: both operands are bytes; the EXE indexes
+// contiguous read-only image data without limiting either operand.
+constexpr uint8_t kAlgTgtStateImage59842c[18U * 255U + 255U + 1U] = {
+#include "cl_alg_reaction_image.inc"
 };
 
 // helper: portable global work-buffer slot accessor
@@ -309,6 +643,13 @@ static EnemyDescHost g_PrologueDescs[5] = {};
 static EnemyDescHost g_AllEnemyDescs[sizeof(kAllActorDescs) / sizeof(kAllActorDescs[0])] = {};
 static int16_t       g_SlotToAllDescIdx[0x80] = {};
 static EnemyDescHost g_DoorDesc = {};
+static EnemyDescHost g_PhaseDesc_005caa68 = {};
+static EnemyDescHost g_PhaseDesc_005c8cd8 = {};
+static EnemyDescHost g_PhaseDesc_005c8ee8 = {};
+static EnemyDescHost g_PhaseDesc_005c9888 = {};
+static const uint32_t kSpheres_00594d04[6] = {
+  0x00000000U, 0x0304fd00U, 0x0600fc03U, 0x0900fcfdU, 0x02080000U, 0x11f80000U
+};
 
 // helper: encode static collision sphere VA into portable cl_ptr32 handle
 static uint32_t resolve_sphere_va(uint32_t va) {
@@ -331,7 +672,7 @@ static uint32_t resolve_sphere_va(uint32_t va) {
   return 0U;
 }
 
-static uint32_t resolve_va_fn(uint32_t va);  // defined after species handlers
+static uint32_t resolve_va_fn(uint32_t va, const char* table, uint32_t ctx, bool allow_null = false);  // defined after species handlers
 
 // helper: initialize portable host enemy descriptor & callback tables once
 static void ensure_enemy_tables_init(void) {
@@ -359,55 +700,114 @@ static void ensure_enemy_tables_init(void) {
     { kInitFns_E007_E044, kTickFns_E007_E044, kHit1Fns_E007_E044, kHit2Fns_E007_E044, kSpFns_E007_E044, 15U }, // 0x59
   };
 
+  static constexpr uint32_t kPrologueSlots[5] = { 0x34U, 0x37U, 0x3bU, 0x47U, 0x59U };
   for (size_t i = 0; i < 5U; ++i) {
     EnemyDescHost& dst = g_PrologueDescs[i];
+    const uint32_t slot = kPrologueSlots[i];
     std::memcpy(dst.words, kPrologueEnemyDescs[i].dw, sizeof(dst.words));
     for (size_t j = 0; j < 18U; ++j) {
-      dst.init_ptrs[j] = resolve_va_fn(specs[i].init[j]);
-      dst.tick_ptrs[j] = resolve_va_fn(specs[i].tick[j]);
+      dst.init_ptrs[j] = resolve_va_fn(specs[i].init[j], "prologue_init", slot);
+      dst.tick_ptrs[j] = resolve_va_fn(specs[i].tick[j], "prologue_tick", slot);
     }
     for (size_t j = 0; j < 10U; ++j) {
-      dst.hit1_ptrs[j] = resolve_va_fn(specs[i].hit1[j]);
-      dst.hit2_ptrs[j] = resolve_va_fn(specs[i].hit2[j]);
+      dst.hit1_ptrs[j] = resolve_va_fn(specs[i].hit1[j], "prologue_hit1", slot);
+      dst.hit2_ptrs[j] = resolve_va_fn(specs[i].hit2[j], "prologue_hit2", slot);
     }
     for (size_t j = 0; j < specs[i].sp_cnt; ++j) {
-      dst.sp_ptrs[j] = resolve_va_fn(specs[i].sp[j]);
+      dst.sp_ptrs[j] = resolve_va_fn(specs[i].sp[j], "prologue_sp", slot);
     }
     dst.words[17] = resolve_sphere_va(kPrologueEnemyDescs[i].dw[17]);  // +0x44
     dst.words[19] = resolve_sphere_va(kPrologueEnemyDescs[i].dw[19]);  // +0x4c
-    dst.words[20] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_TickMain));  // +0x50
-    dst.words[21] = resolve_va_fn(kPrologueEnemyDescs[i].dw[21]);      // +0x54
+    dst.words[20] = resolve_va_fn(kPrologueEnemyDescs[i].dw[20], "prologue_main", slot);  // +0x50
+    dst.words[21] = resolve_va_fn(kPrologueEnemyDescs[i].dw[21], "prologue_dmg_cb", slot, true);  // +0x54 (NULL-checked at 0x00478e4a)
     dst.words[22] = cl_ptr32_encode(dst.init_ptrs);                    // +0x58
     dst.words[23] = cl_ptr32_encode(dst.tick_ptrs);                    // +0x5c
     dst.words[24] = cl_ptr32_encode(dst.hit1_ptrs);                    // +0x60
     dst.words[25] = cl_ptr32_encode(dst.hit2_ptrs);                    // +0x64
-    dst.words[26] = resolve_va_fn(kPrologueEnemyDescs[i].dw[26]);      // +0x68
+    dst.words[26] = resolve_va_fn(kPrologueEnemyDescs[i].dw[26], "prologue_sp_disp", slot);      // +0x68
+    dst.words[27] = 0U;  // +0x6c (optional PS2 GS render-hook table)
   }
 
   const size_t all_cnt = sizeof(kAllActorDescs) / sizeof(kAllActorDescs[0]);
   for (size_t i = 0; i < all_cnt; ++i) {
     EnemyDescHost& dst = g_AllEnemyDescs[i];
+    const uint32_t slot = kAllActorDescs[i].slot;
     std::memcpy(dst.words, kAllActorDescs[i].dw, sizeof(dst.words));
     for (size_t j = 0; j < 18U; ++j) {
-      dst.init_ptrs[j] = resolve_va_fn(kAllActorDescs[i].init[j]);
-      dst.tick_ptrs[j] = resolve_va_fn(kAllActorDescs[i].tick[j]);
+      dst.init_ptrs[j] = resolve_va_fn(kAllActorDescs[i].init[j], "actor_init", slot);
+      dst.tick_ptrs[j] = resolve_va_fn(kAllActorDescs[i].tick[j], "actor_tick", slot);
     }
     for (size_t j = 0; j < 10U; ++j) {
-      dst.hit1_ptrs[j] = resolve_va_fn(kAllActorDescs[i].hit1[j]);
-      dst.hit2_ptrs[j] = resolve_va_fn(kAllActorDescs[i].hit2[j]);
+      dst.hit1_ptrs[j] = resolve_va_fn(kAllActorDescs[i].hit1[j], "actor_hit1", slot);
+      dst.hit2_ptrs[j] = resolve_va_fn(kAllActorDescs[i].hit2[j], "actor_hit2", slot);
     }
     dst.words[17] = resolve_sphere_va(kAllActorDescs[i].dw[17]);
     dst.words[19] = resolve_sphere_va(kAllActorDescs[i].dw[19]);
-    dst.words[20] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_Enemy_TickMain));
-    dst.words[21] = resolve_va_fn(kAllActorDescs[i].dw[21]);
+    dst.words[20] = resolve_va_fn(kAllActorDescs[i].dw[20], "actor_main", slot);  // +0x50
+    dst.words[21] = resolve_va_fn(kAllActorDescs[i].dw[21], "actor_dmg_cb", slot, true);  // +0x54 (NULL-checked at 0x00478e4a)
     dst.words[22] = cl_ptr32_encode(dst.init_ptrs);
     dst.words[23] = cl_ptr32_encode(dst.tick_ptrs);
     dst.words[24] = cl_ptr32_encode(dst.hit1_ptrs);
     dst.words[25] = cl_ptr32_encode(dst.hit2_ptrs);
-    dst.words[26] = resolve_va_fn(kAllActorDescs[i].dw[26]);
+    dst.words[26] = resolve_va_fn(kAllActorDescs[i].dw[26], "actor_sp_disp", slot);
+    if (slot == 0x18U) {
+      // 0x005c1854: B008 (Azrail Final Boss) render hook table { 0, 0, 0, 0x00435280 }
+      static uint32_t s_b008_hook_005c1854[4] = {};
+      s_b008_hook_005c1854[3] = cl_ptr32_encode(reinterpret_cast<const void*>(CL_B008_RenderHook_00435280));
+      dst.words[27] = cl_ptr32_encode(s_b008_hook_005c1854);
+    } else {
+      dst.words[27] = 0U;  // +0x6c (prevent raw PC VA 0x005c1xxx in actor+0x1e54)
+    }
     if (kAllActorDescs[i].slot < 0x80U) {
       g_SlotToAllDescIdx[kAllActorDescs[i].slot] = static_cast<int16_t>(i);
     }
+  }
+
+  if (g_SlotToAllDescIdx[0x50U] >= 0) {
+    g_PhaseDesc_005caa68 = g_AllEnemyDescs[static_cast<size_t>(g_SlotToAllDescIdx[0x50U])];
+    g_PhaseDesc_005caa68.words[19] = cl_ptr32_encode(kSpheres_00594d04);
+    g_PhaseDesc_005caa68.words[22] = cl_ptr32_encode(g_PhaseDesc_005caa68.init_ptrs);
+    g_PhaseDesc_005caa68.words[23] = cl_ptr32_encode(g_PhaseDesc_005caa68.tick_ptrs);
+    g_PhaseDesc_005caa68.words[24] = cl_ptr32_encode(g_PhaseDesc_005caa68.hit1_ptrs);
+    g_PhaseDesc_005caa68.words[25] = cl_ptr32_encode(g_PhaseDesc_005caa68.hit2_ptrs);
+    g_PhaseDesc_005caa68.words[31] = 0x45bb8000U;  // 6000.0f (0x005caa68 +0x7c)
+  }
+  const void* ld24 = CL_Legion_GetActorDesc(0x24U);
+  if (ld24 != nullptr) {
+    std::memcpy(&g_PhaseDesc_005c8cd8, ld24, sizeof(EnemyDescHost));
+    g_PhaseDesc_005c8cd8.words[22] = cl_ptr32_encode(g_PhaseDesc_005c8cd8.init_ptrs);
+    g_PhaseDesc_005c8cd8.words[23] = cl_ptr32_encode(g_PhaseDesc_005c8cd8.tick_ptrs);
+    g_PhaseDesc_005c8cd8.words[24] = cl_ptr32_encode(g_PhaseDesc_005c8cd8.hit1_ptrs);
+    g_PhaseDesc_005c8cd8.words[25] = cl_ptr32_encode(g_PhaseDesc_005c8cd8.hit2_ptrs);
+    g_PhaseDesc_005c8cd8.words[31] = 0x453b8000U;  // 3000.0f (0x005c8cd8 +0x7c)
+  }
+  // 0x005c8ee8: Flawed (Claw, slot 0x26 = 0x005c8f98) special-attack phase descriptor.
+  // Differs from 0x005c8f98 only in words[30,31,37,40]; init/tick/sp_disp belong to slot 0x26
+  // (NOT slot 0x25 Blasphemy).
+  const void* ld26 = CL_Legion_GetActorDesc(0x26U);
+  if (ld26 != nullptr) {
+    std::memcpy(&g_PhaseDesc_005c8ee8, ld26, sizeof(EnemyDescHost));
+    g_PhaseDesc_005c8ee8.words[22] = cl_ptr32_encode(g_PhaseDesc_005c8ee8.init_ptrs);
+    g_PhaseDesc_005c8ee8.words[23] = cl_ptr32_encode(g_PhaseDesc_005c8ee8.tick_ptrs);
+    g_PhaseDesc_005c8ee8.words[24] = cl_ptr32_encode(g_PhaseDesc_005c8ee8.hit1_ptrs);
+    g_PhaseDesc_005c8ee8.words[25] = cl_ptr32_encode(g_PhaseDesc_005c8ee8.hit2_ptrs);
+    g_PhaseDesc_005c8ee8.words[27] = 0U;
+    g_PhaseDesc_005c8ee8.words[30] = 0xc0a00000U;  // 0x005c8ee8 +0x78 (-5.0f)
+    g_PhaseDesc_005c8ee8.words[31] = 0x460ca000U;  // 0x005c8ee8 +0x7c (9000.0f)
+    g_PhaseDesc_005c8ee8.words[37] = 0x00000000U;  // 0x005c8ee8 +0x94 (0.0f)
+    g_PhaseDesc_005c8ee8.words[40] = 0x00000008U;  // 0x005c8ee8 +0xa0 (8)
+  }
+
+  if (g_SlotToAllDescIdx[0x38U] >= 0) {
+    g_PhaseDesc_005c9888 = g_AllEnemyDescs[static_cast<size_t>(g_SlotToAllDescIdx[0x38U])];
+    g_PhaseDesc_005c9888.words[22] = cl_ptr32_encode(g_PhaseDesc_005c9888.init_ptrs);
+    g_PhaseDesc_005c9888.words[23] = cl_ptr32_encode(g_PhaseDesc_005c9888.tick_ptrs);
+    g_PhaseDesc_005c9888.words[24] = cl_ptr32_encode(g_PhaseDesc_005c9888.hit1_ptrs);
+    g_PhaseDesc_005c9888.words[25] = cl_ptr32_encode(g_PhaseDesc_005c9888.hit2_ptrs);
+    g_PhaseDesc_005c9888.words[28] = 0x40a00000U;  // 0x005c9888 +0x70
+    g_PhaseDesc_005c9888.words[29] = 0xc0800000U;  // 0x005c9888 +0x74
+    g_PhaseDesc_005c9888.words[30] = 0x40a00000U;  // 0x005c9888 +0x78
+    g_PhaseDesc_005c9888.words[37] = 0xc0800000U;  // 0x005c9888 +0x94
   }
 
   std::memset(&g_DoorDesc, 0, sizeof(g_DoorDesc));
@@ -437,6 +837,11 @@ static void ensure_enemy_tables_init(void) {
 }
 
 // helper: populate enemy and legion actor descriptors in g_Unk005cc7f8
+extern "C" uint32_t CL_CDECL CL_Enemy_GetPhaseDesc005c9888(void) {
+  ensure_enemy_tables_init();
+  return cl_ptr32_encode(&g_PhaseDesc_005c9888);
+}
+
 extern "C" void CL_CDECL CL_Enemy_EnsureActorDescs(void) {
   ensure_enemy_tables_init();
 #if !defined(CL_WIN32_HOOK)
@@ -458,6 +863,30 @@ extern "C" void CL_CDECL CL_Enemy_EnsureActorDescs(void) {
     }
   }
 #endif
+}
+
+// helper: resolve alternate/phase static descriptor VA to relocated host EnemyDescHost
+extern "C" void* CL_CDECL CL_Enemy_GetRelocatedDescByVa(uint32_t va) {
+  ensure_enemy_tables_init();
+  if (va == 0x005caa68U && g_SlotToAllDescIdx[0x50U] >= 0) {
+    return &g_PhaseDesc_005caa68;
+  }
+  if (va == 0x005c8cd8U) {
+    return &g_PhaseDesc_005c8cd8;
+  }
+  if (va == 0x005c8d88U) {
+    return CL_Legion_GetActorDesc(0x24U);
+  }
+  if (va == 0x005c8ee8U) {
+    return &g_PhaseDesc_005c8ee8;
+  }
+  const size_t all_cnt = sizeof(kAllActorDescs) / sizeof(kAllActorDescs[0]);
+  for (size_t i = 0; i < all_cnt; ++i) {
+    if (kAllActorDescs[i].va == va) {
+      return &g_AllEnemyDescs[i];
+    }
+  }
+  return nullptr;
 }
 
 // helper: look up host EnemyDescHost descriptor for actor slot id
@@ -548,7 +977,9 @@ extern "C" uint32_t CL_Alg_YawWithinTol(float cur_yaw, float target_yaw, float t
   float d = target_yaw - cur_yaw;
   if (d > kPi) d -= kTwoPi;
   else if (d < -kPi) d += kTwoPi;
-  return (CL_Math_Fabs(d) < tol) ? 1U : 0U;
+  const float magnitude = CL_Math_Fabs(d);
+  // 0x004fe455..0x004fe45a tests x87 C0, set for below or unordered.
+  return (magnitude < tol || std::isunordered(magnitude, tol)) ? 1U : 0U;
 }
 
 // 0x004ffbe0 FUN_004ffbe0 (CL_Alg_DistXZSqLt)
@@ -556,7 +987,9 @@ extern "C" uint32_t CL_Alg_YawWithinTol(float cur_yaw, float target_yaw, float t
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_Alg_DistXZSqLt(const float* a, const float* b, float max_d2) {
-  return (CL_Vec3_DistXZSq(a, b) < max_d2) ? 1U : 0U;
+  const float distance = CL_Vec3_DistXZSq(a, b);
+  // 0x004ffbf6..0x004ffbfb tests x87 C0, set for below or unordered.
+  return (distance < max_d2 || std::isunordered(distance, max_d2)) ? 1U : 0U;
 }
 
 // 0x004fea20 FUN_004fea20 (CL_Alg_CheckMoveAbort)
@@ -613,110 +1046,134 @@ extern "C" void CL_CDECL CL_Alg_CbWait(void* actor) {
 extern "C" void CL_CDECL CL_Alg_CbPickNext(void* actor) {
   uint8_t* act = static_cast<uint8_t*>(actor);
   const uint8_t* hdr = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2b4U));
-
-  // 0x004fd9e5..0x004fda3b: Out-of-territory leash check
-  if (hdr[0x2c] != 0U) {
-    uint8_t* sp = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
-    if (sp) {
-      float diff[4];
-      CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
-                       reinterpret_cast<const float*>(sp + 0x30U));
-      if ((CL_Vec3_BoxExceedsMask(diff, reinterpret_cast<const float*>(sp + 0x40U)) & 0x3330U) != 0U) {
-        CL_Alg_SelectState(act, hdr[0x2c]);
-        return;
-      }
-    }
-  }
-
-  // 0x004fda3c..0x004fdc24: Resolve existing target or acquire new target
-  uint8_t* tgt = nullptr;
-  float dist = 0.0f;
-  bool have_target = false;
-
-  const uint32_t cur_h = rd_u32(act, 0x284U);
-  if (cur_h != 0U) {
-    tgt = reinterpret_cast<uint8_t*>(CL_Handle_Resolve(cur_h));
-    if (!tgt) { // 0x4fda53: cmp %ebp,%edi; jne 0x4fda62
-      wr_u32(act, 0x284U, 0U);
-    } else {
-      const float* rt = cl_ptr32_decode<float>(rd_u32(tgt, 0x1e28U));
-      const float* ra = cl_ptr32_decode<float>(rd_u32(act, 0x1e28U));
-      dist = std::sqrt(CL_Vec3_DistXZSq(reinterpret_cast<const float*>(tgt + 0x750U),
-                                        reinterpret_cast<const float*>(act + 0x750U))) -
-             ((rt ? rt[0] : 0.0f) + (ra ? ra[0] : 0.0f));
-      if (dist < 0.0f) dist = 0.0f;
-      have_target = true;
-    }
-  } else if (act[0x2bc] != 0U) {
-    // 0x004fdabc..0x004fdb53: Force target Player0
-    uint8_t* p0 = reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_Player0Buf, 0x00ad9f28));
-    tgt = p0;
-    const float* rp0 = cl_ptr32_decode<float>(rd_u32(p0, 0x1e28U));
-    const float* ra = cl_ptr32_decode<float>(rd_u32(act, 0x1e28U));
-    dist = std::sqrt(CL_Vec3_DistXZSq(reinterpret_cast<const float*>(p0 + 0x750U),
-                                      reinterpret_cast<const float*>(act + 0x750U))) -
-           ((rp0 ? rp0[0] : 0.0f) + (ra ? ra[0] : 0.0f));
-    if (dist < 0.0f) dist = 0.0f;
-    CL_Alg_ClearTarget(act);
-    wr_u32(act, 0x284U, rd_u32(p0, 0U));
-    const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-    if (desc && desc[3] != 0U) ++p0[0x2bb];
-    have_target = true;
+  // 0x004fd9db..0x004fd9e5 dereferences the ALG header.
+  if (CL_PORT_GUARD(!hdr, "ALG pick next missing header")) {
+    // Port-only recovery: wait instead of recursively calling this callback.
+    // 0x004fd8ef..0x004fd91d installs the same wait/pick callback pair.
+    wr_u32(act, 0x28cU, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbWait)));
+    wr_u32(act, 0x290U, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbPickNext)));
+    CL_Alg_CbWait(act);
   } else {
-    // 0x004fdb54..0x004fdc24: Query nearest enemies/players via 0x005058b0
-    const int32_t cnt = static_cast<int32_t>(
-        CL_Enemy_FindNearestTarget(act, 0.0f, rd_f32(hdr, 0x0cU), -1.0f));
-    for (int32_t i = 0; i < cnt; ++i) {
-      const uint8_t* entry = enemy_vis_u8(0x00b1db90U) + static_cast<size_t>(i) * 8U;
-      uint8_t* cand = cl_ptr32_decode<uint8_t>(rd_u32(entry, 0U));
-      const uint32_t lo = hdr[0x20U + static_cast<size_t>(i) * 2U];
-      const uint32_t hi = hdr[0x21U + static_cast<size_t>(i) * 2U];
-      const uint32_t cur_att = cand[0x2bb];
-      if ((cur_att - lo) <= (hi - lo)) {
-        dist = rd_f32(entry, 4U);
-        CL_Alg_ClearTarget(act);
-        wr_u32(act, 0x284U, rd_u32(cand, 0U));
-        const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-        if (desc && desc[3] != 0U) ++cand[0x2bb];
-        tgt = cand;
-        have_target = true;
-        break;
+
+    // 0x004fd9e5..0x004fda3b: Out-of-territory leash check
+    if (hdr[0x2c] != 0U) {
+      uint8_t* sp = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
+      // 0x004fd9ec..0x004fda0f reads the generator without a null check.
+      if (!CL_PORT_GUARD(!sp, "ALG pick next missing territory generator")) {
+        float diff[4];
+        CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
+                         reinterpret_cast<const float*>(sp + 0x30U));
+        if ((CL_Vec3_BoxExceedsMask(diff, reinterpret_cast<const float*>(sp + 0x40U)) & 0x3330U) != 0U) {
+          CL_Alg_SelectState(act, hdr[0x2c]);
+          return;
+        }
       }
     }
-  }
 
-  const uint8_t* p00 = cl_ptr32_decode<uint8_t>(menu_ref<uint32_t>(0x00ad62b8U));
-  const uint8_t diff_idx = menu_ref<uint8_t>(0x00ad9b39U);
-  uint8_t next_st = 0U;
+    // 0x004fda3c..0x004fdc24: Resolve existing target or acquire new target
+    uint8_t* tgt = nullptr;
+    float dist = 0.0f;
+    bool have_target = false;
+    bool missing_data = false;
 
-  if (have_target && tgt && p00) {
-    // 0x004fdc2a..0x004fdd01: Pick state from P00.ALG combat matrix
-    const uint32_t band = CL_Enemy_PickAlgBand(hdr, dist);
-    const uint8_t pers = act[0x295];
-    const uint8_t row = p00[0x130U + static_cast<size_t>(pers) + static_cast<size_t>(diff_idx) * 8U];
-    const uint8_t col = p00[0x150U + static_cast<size_t>(row) * 32U + (CL_Alg_Rand16() & 0x1fU)];
-    const int8_t pers_s = static_cast<int8_t>(act[0x295]);
-    const uint16_t prob = (pers_s >= 0 && pers_s < 8)
-                              ? rd_u16(hdr, 0x10U + static_cast<size_t>(pers_s) * 2U)
-                              : 0U;
-    if ((CL_Rand16() & 0xfffU) < prob) {
-      const uint8_t f6 = (tgt[0x1df6] < 4U) ? tgt[0x1df6] : 0U;
-      const uint8_t f7 = (tgt[0x1df7] < 18U) ? tgt[0x1df7] : 0U;
-      const uint8_t rx = kAlgTgtStateBand59842c[f6][f7];
-      next_st = hdr[static_cast<size_t>(col) + static_cast<size_t>(8U + band + rx * 4U) * 8U];
+    const uint32_t cur_h = rd_u32(act, 0x284U);
+    if (cur_h != 0U) {
+      tgt = reinterpret_cast<uint8_t*>(CL_Handle_Resolve(cur_h));
+      if (!tgt) { // 0x4fda53: cmp %ebp,%edi; jne 0x4fda62
+        wr_u32(act, 0x284U, 0U);
+      } else {
+        const float* rt = cl_ptr32_decode<float>(rd_u32(tgt, 0x1e28U));
+        const float* ra = cl_ptr32_decode<float>(rd_u32(act, 0x1e28U));
+        // 0x004fda77..0x004fda8a dereferences both radius descriptors.
+        missing_data = CL_PORT_GUARD(!rt || !ra, "ALG pick next missing target radius");
+        dist = std::sqrt(CL_Vec3_DistXZSq(reinterpret_cast<const float*>(tgt + 0x750U),
+                                          reinterpret_cast<const float*>(act + 0x750U))) -
+               ((rt ? rt[0] : 0.0f) + (ra ? ra[0] : 0.0f));
+        if (dist < 0.0f) dist = 0.0f;
+        have_target = true;
+      }
+    } else if (act[0x2bc] != 0U) {
+      // 0x004fdabc..0x004fdb53: Force target Player0
+      uint8_t* p0 = reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_Player0Buf, 0x00ad9f28));
+      tgt = p0;
+      const float* rp0 = cl_ptr32_decode<float>(rd_u32(p0, 0x1e28U));
+      const float* ra = cl_ptr32_decode<float>(rd_u32(act, 0x1e28U));
+      // 0x004fdad4..0x004fdae6 dereferences both radius descriptors.
+      missing_data = CL_PORT_GUARD(!rp0 || !ra, "ALG pick next missing player radius");
+      dist = std::sqrt(CL_Vec3_DistXZSq(reinterpret_cast<const float*>(p0 + 0x750U),
+                                        reinterpret_cast<const float*>(act + 0x750U))) -
+             ((rp0 ? rp0[0] : 0.0f) + (ra ? ra[0] : 0.0f));
+      if (dist < 0.0f) dist = 0.0f;
+      CL_Alg_ClearTarget(act);
+      wr_u32(act, 0x284U, rd_u32(p0, 0U));
+      const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
+      // 0x004fdb27..0x004fdb49 reads descriptor byte 3 after assigning the target.
+      const bool missing_desc = CL_PORT_GUARD(!desc, "ALG pick next missing target descriptor");
+      missing_data |= missing_desc;
+      if (!missing_desc && desc[3] != 0U) ++p0[0x2bb];
+      have_target = true;
     } else {
-      next_st = hdr[0x140U + static_cast<size_t>(col) + static_cast<size_t>(band) * 8U];
+      // 0x004fdb54..0x004fdc24: Query nearest enemies/players via 0x005058b0
+      const int32_t cnt = static_cast<int32_t>(
+          CL_Enemy_FindNearestTarget(act, 0.0f, rd_f32(hdr, 0x0cU), -1.0f));
+      for (int32_t i = 0; i < cnt; ++i) {
+        const uint8_t* entry = enemy_vis_u8(0x00b1db90U) + static_cast<size_t>(i) * 8U;
+        uint8_t* cand = cl_ptr32_decode<uint8_t>(rd_u32(entry, 0U));
+        const uint32_t lo = hdr[0x20U + static_cast<size_t>(i) * 2U];
+        const uint32_t hi = hdr[0x21U + static_cast<size_t>(i) * 2U];
+        const uint32_t cur_att = cand[0x2bb];
+        if ((cur_att - lo) <= (hi - lo)) {
+          dist = rd_f32(entry, 4U);
+          CL_Alg_ClearTarget(act);
+          wr_u32(act, 0x284U, rd_u32(cand, 0U));
+          const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
+          // 0x004fdbf1..0x004fdc10 reads the same descriptor for a found target.
+          const bool missing_desc = CL_PORT_GUARD(!desc, "ALG pick next missing target descriptor");
+          missing_data |= missing_desc;
+          if (!missing_desc && desc[3] != 0U) ++cand[0x2bb];
+          tgt = cand;
+          have_target = true;
+          break;
+        }
+      }
     }
-  }
 
-  // 0x004fdd03..0x004fdd74: Fallback idle/patrol table hdr[0x38 + col]
-  if (next_st == 0U && p00) {
-    const uint8_t pers = act[0x295];
-    const uint8_t row = p00[0x130U + static_cast<size_t>(pers) + static_cast<size_t>(diff_idx) * 8U];
-    const uint8_t col = p00[0x150U + static_cast<size_t>(row) * 32U + (CL_Alg_Rand16() & 0x1fU)];
-    next_st = hdr[0x38U + static_cast<size_t>(col)];
+    const uint8_t* p00 = cl_ptr32_decode<uint8_t>(menu_ref<uint32_t>(0x00ad62b8U));
+    const uint8_t diff_idx = menu_ref<uint8_t>(0x00ad9b39U);
+    uint8_t next_st = 0U;
+
+    if (have_target && tgt && p00) {
+      // 0x004fdc2a..0x004fdd01: Pick state from P00.ALG combat matrix
+      const uint32_t band = CL_Enemy_PickAlgBand(hdr, dist);
+      const uint8_t pers = act[0x295];
+      const uint8_t row = p00[0x130U + static_cast<size_t>(pers) + static_cast<size_t>(diff_idx) * 8U];
+      const uint8_t col = p00[0x150U + static_cast<size_t>(row) * 32U + (CL_Alg_Rand16() & 0x1fU)];
+      // 0x004fdc89..0x004fdc99 sign-extends the byte before indexing the word table.
+      const int32_t pers_s = static_cast<int8_t>(act[0x295]);
+      const uint16_t prob = rd_u16(hdr + 0x10 + pers_s * 2, 0U);
+      if ((CL_Rand16() & 0xfffU) < prob) {
+        const size_t reaction_index = static_cast<size_t>(tgt[0x1df6]) * 18U + tgt[0x1df7];
+        const uint8_t rx = kAlgTgtStateImage59842c[reaction_index];
+        next_st = hdr[static_cast<size_t>(col) + static_cast<size_t>(8U + band + rx * 4U) * 8U];
+      } else {
+        next_st = hdr[0x140U + static_cast<size_t>(col) + static_cast<size_t>(band) * 8U];
+      }
+    }
+
+    // 0x004fdd03..0x004fdd74: Fallback idle/patrol table hdr[0x38 + col]
+    if (next_st == 0U && p00) {
+      const uint8_t pers = act[0x295];
+      const uint8_t row = p00[0x130U + static_cast<size_t>(pers) + static_cast<size_t>(diff_idx) * 8U];
+      const uint8_t col = p00[0x150U + static_cast<size_t>(row) * 32U + (CL_Alg_Rand16() & 0x1fU)];
+      next_st = hdr[0x38U + static_cast<size_t>(col)];
+    }
+    if (missing_data && next_st == 0U) {
+      // Port-only recovery: 0x004fd730 calls the current callback for state 0.
+      wr_u32(act, 0x28cU, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbWait)));
+      wr_u32(act, 0x290U, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbPickNext)));
+    }
+    CL_Alg_SelectState(act, next_st);
   }
-  CL_Alg_SelectState(act, next_st);
 }
 
 // 0x004fdf20 LAB_004fdf20 (CL_Alg_CbWatchTarget)
@@ -747,11 +1204,13 @@ extern "C" void CL_CDECL CL_Alg_CbWatchTarget(void* actor) {
   const float d = rd_f32(enemy_vis_u8(0x00b1db94U), 0U);
   if (d > rd_f32(act, 0x274U)) return;
   uint8_t* cand = cl_ptr32_decode<uint8_t>(rd_u32(enemy_vis_u8(0x00b1db90U), 0U));
-  if (cand) {
+  // 0x004fdfd7 dereferences the selected candidate; recover without stalling
+  // if port data lacks it. 0x004fdfdf reads the target-count descriptor.
+  if (!CL_PORT_GUARD(!cand, "ALG watch target missing candidate")) {
     CL_Alg_ClearTarget(act);
     wr_u32(act, 0x284U, rd_u32(cand, 0U));
     const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-    if (desc && desc[3] != 0U) ++cand[0x2bb];
+    if (!CL_PORT_GUARD(!desc, "ALG watch target missing descriptor") && desc[3] != 0U) ++cand[0x2bb];
   }
   if (mode != 0U) {
     CL_Alg_SelectState(act, static_cast<uint32_t>(static_cast<int32_t>(rd_i8(act, 0x2baU))));
@@ -776,8 +1235,13 @@ extern "C" void CL_CDECL CL_Alg_CbWaitSignal(void* actor) {
       return;
     }
   }
+  // 0x004fe0a2 reads the saved script even when the signal is zero.
+  if (CL_PORT_GUARD(!op, "ALG signal wait missing saved script")) {
+    wr_u32(act, 0x28cU, rd_u32(act, 0x290U));
+    return;
+  }
   const uint8_t sig = act[0x2c5];
-  if (sig != 0U && op) {
+  if (sig != 0U) {
     const uint8_t st = op[2U + static_cast<size_t>(sig)];
     if (op[1] == 0U) act[0x2c5] = 0U;
     if (st != 0U) {
@@ -846,7 +1310,8 @@ extern "C" void CL_CDECL CL_Alg_CbWaitTurnTimeout(void* actor) {
     return;
   }
   const uint8_t* op = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2a4U));
-  if (op && op[4] != 0U) {
+  // 0x004fe5af..0x004fe5b5 dereferences the saved script unconditionally.
+  if (!CL_PORT_GUARD(!op, "ALG timed turn missing script") && op[4] != 0U) {
     CL_Alg_SelectState(act, op[4]);
   } else {
     CL_Alg_PickNextState(act);
@@ -873,19 +1338,25 @@ extern "C" void CL_CDECL CL_Alg_CbSeekTarget(void* actor) {
   diff[1] = 0.0f;
   const float* rt = cl_ptr32_decode<float>(rd_u32(tgt, 0x1e28U));
   const float* ra = cl_ptr32_decode<float>(rd_u32(act, 0x1e28U));
-  float dist = CL_Vec3_LengthProxy(diff) - ((rt ? rt[0] : 0.0f) + (ra ? ra[0] : 0.0f));
+  // 0x004fe744..0x004fe755 dereferences both radius descriptors; missing
+  // port data is logged and treated as zero so the per-tick seek continues.
+  const float target_radius = CL_PORT_GUARD(!rt, "ALG seek target missing target radius") ? 0.0f : rt[0];
+  const float actor_radius = CL_PORT_GUARD(!ra, "ALG seek target missing actor radius") ? 0.0f : ra[0];
+  float dist = CL_Vec3_LengthProxy(diff) - (target_radius + actor_radius);
   if (dist > rd_f32(act, 0x280U)) {
     CL_Alg_PickNextState(act);
     return;
   }
-  if (dist < 0.1f) dist = 0.01f;
+  // 0x004fe77f..0x004fe78c tests x87 C0, also set for unordered.
+  if (dist < 0.1f || std::isnan(dist)) dist = 0.01f;
   CL_Vec3_SetLen(diff, diff, dist);
   CL_Vec4_AddProxy(reinterpret_cast<float*>(act + 0x254U),
                    reinterpret_cast<const float*>(tgt + 0x750U), diff);
 
   const float delta = dist - rd_f32(act, 0x27cU);
   wr_f32(act, 0x274U, dist);
-  if (CL_Math_Fabs(delta) < 4.0f) {
+  // 0x004fe7de..0x004fe7ec likewise accepts unordered as arrival.
+  if (CL_Math_Fabs(delta) < 4.0f || std::isnan(delta)) {
     wr_u16(act, 0x1e5cU, 0xffffU);
     wr_u32(act, 0x28cU, rd_u32(act, 0x290U));
     return;
@@ -1046,9 +1517,10 @@ extern "C" void CL_CDECL CL_Alg_CbSeekPos(void* actor) {
                    reinterpret_cast<const float*>(act + 0x254U));
   diff[1] = 0.0f;
   float dist = CL_Vec3_LengthProxy(diff);
-  if (dist < 0.01f) dist = 0.01f;
+  // 0x004ff190..0x004ff1b8 tests x87 C0, also set for unordered.
+  if (!(dist >= 0.01f)) dist = 0.01f;
   wr_f32(act, 0x274U, dist);
-  if (dist < rd_f32(act, 0x27cU)) {
+  if (!(dist >= rd_f32(act, 0x27cU))) {
     wr_u16(act, 0x1e5cU, 0xffffU);
     wr_u32(act, 0x28cU, rd_u32(act, 0x290U));
     return;
@@ -1106,7 +1578,8 @@ extern "C" void CL_CDECL CL_Alg_CbSeekPos3D(void* actor) {
   const float raw_len = CL_Vec3_LenXZ(diff);
   const float dist = std::sqrt(raw_len);
   wr_f32(act, 0x274U, dist);
-  if (raw_len < 0.001f) {
+  // 0x004ff4c5..0x004ff4ca tests x87 C0, including unordered.
+  if (!(raw_len >= 0.001f)) {
     wr_u16(act, 0x1e5cU, 0xffffU);
   } else {
     wr_f32(act, 0x1e60U, CL_Vec3_Atan2XZ(diff));
@@ -1128,18 +1601,22 @@ extern "C" void CL_CDECL CL_Alg_CbSeekPos3D(void* actor) {
     }
   }
   const float r = rd_f32(act, 0x27cU);
-  if (r * r <= diff[1] * diff[1]) {
-    wr_u16(act, 0x1e68U, (rd_f32(act, 0x754U) <= rd_f32(act, 0x258U)) ? 1U : 0xffffU);
+  // 0x004ff543..0x004ff568 clears vertical motion on unordered squares.
+  if (diff[1] * diff[1] >= r * r) {
+    wr_u16(act, 0x1e68U, !(rd_f32(act, 0x754U) > rd_f32(act, 0x258U)) ? 1U : 0xffffU);
   } else {
     wr_u16(act, 0x1e68U, 0U);
   }
-  if (dist < r) {
+  // 0x004ff585..0x004ff58a also treats unordered as arrival.
+  if (!(dist >= r)) {
     wr_u16(act, 0x1e5cU, 0xffffU);
     wr_u16(act, 0x1e68U, 0U);
     const uint32_t next_fn = rd_u32(act, 0x290U);
     wr_u32(act, 0x28cU, next_fn);
     typedef void (CL_CDECL* Fn)(void*);
-    if (next_fn != 0U) reinterpret_cast<Fn>(cl_ptr32_decode<void>(next_fn))(act);
+    // 0x004ff5a9 calls the continuation without a null check.
+    if (!CL_PORT_GUARD(next_fn == 0U, "ALG 3D seek missing continuation"))
+      reinterpret_cast<Fn>(cl_ptr32_decode<void>(next_fn))(act);
   }
 }
 
@@ -1152,7 +1629,8 @@ extern "C" void CL_CDECL CL_Alg_CbStrafePoint(void* actor) {
   const int16_t t = rd_i16(act, 0x298U);
   if (t == 0) {
     const uint8_t* op = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2a4U));
-    if (op && op[10] != 0U) {
+    // 0x004ffa45..0x004ffa4e reads the saved script without a null check.
+    if (!CL_PORT_GUARD(!op, "ALG timed orbit missing script") && op[10] != 0U) {
       CL_Alg_SelectState(act, op[10]);
       return;
     }
@@ -1197,7 +1675,8 @@ extern "C" void CL_CDECL CL_Alg_CbStrafePoint(void* actor) {
   CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U), goal);
   const float d_goal = CL_Vec3_LenXZRaw(diff);
   wr_f32(act, 0x274U, d_goal);
-  if (d_goal < rd_f32(act, 0x27cU)) {
+  // 0x004ff7d1..0x004ff7d6 tests x87 C0, set for below and unordered.
+  if (!(d_goal >= rd_f32(act, 0x27cU))) {
     wr_u16(act, 0x1e5cU, 0xffffU);
     wr_u16(act, 0x1e68U, 0U);
     const uint32_t next_fn = rd_u32(act, 0x290U);
@@ -1280,7 +1759,8 @@ extern "C" void CL_CDECL CL_Alg_CbWaitSpChain(void* actor) {
   uint8_t* act = static_cast<uint8_t*>(actor);
   if (act[0x1df7] == 0x10U) return;
   const uint8_t* op = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2a4U));
-  if (op) {
+  // 0x004ffe0e..0x004ffe14 directly reads the saved script pointer.
+  if (!CL_PORT_GUARD(!op, "ALG special chain missing script")) {
     uint8_t cond = act[0x18e];
     if (op[2] == 0U) cond = (cond == 0U) ? 1U : 0U;
     if (cond != 0U) {
@@ -1308,7 +1788,9 @@ extern "C" void CL_CDECL CL_Alg_CbPatrolScan(void* actor) {
   diff[1] = 0.0f;
   const float dist = CL_Vec3_LengthProxy(diff);
   wr_f32(act, 0x274U, dist);
-  if (dist < rd_f32(act, 0x27cU)) {
+  const float arrival = rd_f32(act, 0x27cU);
+  // 0x00500020..0x00500025 tests x87 C0, set for below or unordered.
+  if (dist < arrival || std::isunordered(dist, arrival)) {
     wr_u16(act, 0x1e5cU, 0xffffU);
     wr_u32(act, 0x28cU, rd_u32(act, 0x290U));
     return;
@@ -1373,7 +1855,10 @@ extern "C" void CL_CDECL CL_Enemy_State1_TurnTick_B(void* actor) {
   float step = diff;
   if (CL_Math_Fabs(diff) >= 0.02f) {
     const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-    const float turn_spd = desc ? rd_f32(desc, 0x0cU) : 0.0f;
+    // 0x00477d1f..0x00477d25 dereferences the turn descriptor. If port
+    // data is missing, log and finish the turn so the actor can progress.
+    const float turn_spd = CL_PORT_GUARD(!desc, "enemy turn missing descriptor")
+                               ? CL_Math_Fabs(diff) : rd_f32(desc, 0x0cU);
     if (diff < -turn_spd) step = -turn_spd;
     else if (diff > turn_spd) step = turn_spd;
   } else {
@@ -1509,15 +1994,20 @@ extern "C" void CL_CDECL CL_Enemy_State3_RunTick(void* actor) {
       return;
     }
     const float da = CL_Player_GetStickYawDiff(act, 1);
-    const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
     if (da > 1.5707964f) {
       CL_Actor_SetState(act, 1U);
       wr_u32(act, 0x1dd4U, rd_u32(act, 0x1e60U));
-      const uint8_t n = (desc && desc[0]) ? desc[0] : 10U;
+      // 0x00478294 reloads the descriptor after state entry; 0x0047829f..
+      // 0x004782bd uses its byte even when it is zero.
+      const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
+      const uint8_t n = CL_PORT_GUARD(!desc, "enemy run turn missing descriptor") ? 10U : desc[0];
       wr_f32(act, 0x1dd8U, da / static_cast<float>(n));
       wr_u16(act, 0x1dcU, n);
     } else {
-      CL_Player_LerpYaw(act, rd_f32(act, 0x1e60U), desc ? rd_f32(desc, 8U) : 0.0f);
+      // 0x0047825e..0x0047826d reads descriptor +8 directly.
+      const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
+      const float turn_rate = CL_PORT_GUARD(!desc, "enemy run steering missing descriptor") ? 0.0f : rd_f32(desc, 8U);
+      CL_Player_LerpYaw(act, rd_f32(act, 0x1e60U), turn_rate);
       wr_u32(act, 0x744U, rd_u32(act, 0x1dd4U));
     }
     if (act[0x1e0e] == 0U) {
@@ -2274,8 +2764,565 @@ extern "C" void CL_CDECL CL_Boss0_State4_Init(void* actor) {
   CL_Cpc_SetMotionAndEval(act, 0U);
 }
 
-// helper: map original 32-bit function VA to portable host callback pointer
-static uint32_t resolve_va_fn(uint32_t va) {
+static void* resolve_va_fn_ptr(uint32_t va);
+
+// Verbatim lightweight enemy state handlers & thunks
+static void CL_CDECL CL_E004_State0_IdleInit(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  CL_Actor_ResetSubphaseFrame(act, static_cast<int16_t>(180U + (CL_Rand16() & 0xffffU) % 180U));
+  CL_Enemy_State0_IdleInit(act);
+}
+
+static void CL_CDECL CL_Enemy_State12_IdleInitThunk(void* actor) {
+  CL_Enemy_State0_IdleInit(actor);
+}
+
+static void CL_CDECL CL_Enemy_State12_IdleTickThunk(void* actor) {
+  CL_Enemy_State0_IdleTick(actor);
+}
+
+static void CL_CDECL CL_Enemy_State1_ZeroVelYawInit(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  act[0x1df6] = 0U;
+  wr_u32(act, 0x1dd0U, rd_u32(act, 0x744U));
+  CL_Player_ZeroVel(act);
+}
+
+static void CL_CDECL CL_E004_Sp5_GrabThrowThunk(void* actor) {
+  CL_Boss_TickGrabThrowB0045cce0(actor);
+}
+
+static void CL_CDECL CL_E011_State0_IdleInit(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
+  wr_u16(act, 0x1dfeU, 0U);
+  wr_u16(act, 0x1e00U, st ? rd_u16(st, 2U) : 0U);
+  CL_Enemy_State0_IdleInit(act);
+}
+
+static void CL_CDECL CL_E021_State1_InitToWalk(void* actor) {
+  CL_Actor_SetState(actor, 2U);
+}
+
+static void CL_CDECL CL_E024_State2_WalkTickThunk(void* actor) {
+  CL_Enemy_State2_WalkTick(actor);
+}
+
+static inline float e004_wrap_angle(float a) {
+  constexpr float kPi = 3.1415927f;
+  constexpr float kTwoPi = 6.2831855f;
+  if (a > kPi) a -= kTwoPi;
+  else if (a < -kPi) a += kTwoPi;
+  return a;
+}
+
+// 0x00467e40 FUN_00467e40
+static int32_t e004_check_bone_below_floor_00467e40(const uint8_t* act) {
+  const uint8_t* bn = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x2e4U + 7U * 4U));
+  if (!bn) return 0;
+  CL_TempMat_Load(reinterpret_cast<const float*>(bn + 0xc0U));
+  float v[4]{};
+  CL_Color_UnpackSignedBytesToVec4(v, 0x0700000cU);
+  CL_TempMat_TransformVec3Mat(v, v);
+  return (v[1] > (rd_f32(act, 0x240U) - 3.0f)) ? 1 : 0;
+}
+
+// 0x00467ec0 FUN_00467ec0
+static int32_t e004_check_target_bad_00467ec0(const uint8_t* act, const uint8_t* target) {
+  if (!target) return 1;
+  const float d = CL_Unk0047e290(act, target);
+  if (d < 48.0f || d > 112.0f) return 1;
+  const float ay = rd_f32(act, 0x754U);
+  const float ty = rd_f32(target, 0x754U);
+  if (ay <= ty) return 0;
+  return (CL_Math_Fabs(ay - ty) > 32.0f) ? 1 : 0;
+}
+
+// 0x004677a0 FUN_004677a0 (CL_E004_Sp10_LeapLand004677a0)
+extern "C" void CL_CDECL CL_E004_Sp10_LeapLand004677a0(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  switch (act[0x1da]) {
+    case 0U:
+      if (CL_Player_CheckFall(act) != 0U) return;
+      CL_Player_ZeroVel(act);
+      CL_Cpc_SetMotionClip(act, 0x21cU);
+      act[0x1df6] = 1U;
+      act[0x1da] = 1U;
+      return;
+    case 1U:
+      if (rd_i16(act, 0x6a8U) >= 0x19) {
+        act[0x1da] = 2U;
+      }
+      return;
+    case 2U:
+      if (rd_i16(act, 0x6a8U) == 0x37) {
+        const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
+        wr_f32(act, 0x1f4U, rd_f32(act, 0x1e4U) * 1.0005f);
+        wr_f32(act, 0x1f8U, 0.0f);
+        wr_f32(act, 0x1fcU, rd_f32(act, 0x1ecU) * 1.0005f);
+        wr_u32(act, 0x200U, 0U);
+        wr_u32(act, 0x204U, 0U);
+        wr_u32(act, 0x208U, desc ? rd_u32(desc, 0x3cU) : 0U);
+        wr_u32(act, 0x20cU, 0U);
+        wr_u32(act, 0x210U, 0U);
+        CL_Player_StepVel(act);
+        act[0x1da] = 3U;
+        return;
+      }
+      if (CL_Player_CheckFootGround(act) != 0U) {
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+        CL_Cpc_SetMotionClipBlend(act, 0x18U, 0x14U);
+        act[0x1da] = 4U;
+      }
+      return;
+    case 3U:
+      CL_Player_StepVel(act);
+      if (CL_Player_CheckFootGround(act) != 0U) {
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+        CL_Cpc_SetMotionClipBlend(act, 0x18U, 0x14U);
+        act[0x1da] = 4U;
+      }
+      return;
+    case 4U:
+      CL_Player_ZeroVel(act);
+      act[0x1df6] = 0U;
+      wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+      act[0x1da] = 5U;
+      // fallthrough
+    case 5U:
+      if (act[0x716] != 0U) {
+        CL_Actor_SetState(act, 0U);
+      }
+      return;
+  }
+}
+
+// 0x00467940 FUN_00467940 (CL_E004_Sp11_DiveSlash00467940)
+extern "C" void CL_CDECL CL_E004_Sp11_DiveSlash00467940(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  uint8_t* target = static_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(act, 0x284U)));
+  switch (act[0x1da]) {
+    case 0U:
+      if (e004_check_target_bad_00467ec0(act, target) != 0) {
+        act[0x1da] = 11U;
+        return;
+      }
+      CL_Player_ZeroVel(act);
+      CL_Cpc_SetMotionClip(act, 0x28U);
+      act[0x1df6] = 1U;
+      wr_u16(act, 0x1deU, 10U);
+      act[0x1da] = 1U;
+      return;
+    case 1U:
+      if (rd_i16(act, 0x6a8U) >= 0x1f && e004_check_bone_below_floor_00467e40(act) == 0) {
+        CL_Cpc_DisableLayer(act + 0x2e4U, 0U);
+        CL_Cpc_DisableLayer(act + 0x2e4U, 1U);
+        const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
+        wr_f32(act, 0x1f8U, 0.0f);
+        wr_u16(act, 0x1dcU, 0U);
+        wr_u32(act, 0x208U, desc ? rd_u32(desc, 0x3cU) : 0U);
+        act[0x1da] = 2U;
+        return;
+      }
+      if (act[0x716] != 0U) {
+        act[0x1da] = 6U;
+      }
+      return;
+    case 2U:
+      CL_Player_ApplyVelThunk(act);
+      wr_u16(act, 0x1dcU, static_cast<uint16_t>(rd_u16(act, 0x1dcU) + 1U));
+      if (e004_check_bone_below_floor_00467e40(act) != 0) {
+        CL_Player_ZeroVel(act);
+        CL_Cpc_EnableLayer(act + 0x2e4U, 0U);
+        CL_Cpc_EnableLayer(act + 0x2e4U, 1U);
+        act[0x1da] = 3U;
+      }
+      return;
+    case 3U:
+      if (act[0x716] != 0U) {
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+        act[0x1da] = (rd_i16(act, 0x1dcU) < 0x14) ? 6U : 4U;
+      }
+      return;
+    case 4U:
+      CL_Cpc_SetMotionClipBlend(act, 0x2cU, 0x14U);
+      act[0x1da] = 5U;
+      return;
+    case 5U:
+      if (rd_i16(act, 0x6a8U) >= 0x22 && CL_Player_CheckFall(act) != 0U) return;
+      if (act[0x716] != 0U) {
+        act[0x1da] = 11U;
+      }
+      return;
+    case 6U: {
+      if (e004_check_target_bad_00467ec0(act, target) != 0) {
+        act[0x1da] = 4U;
+        return;
+      }
+      const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1deU) - 1);
+      wr_u16(act, 0x1deU, static_cast<uint16_t>(t));
+      if (t > 0) return;
+      CL_Cpc_SetMotionClip(act, 0x212U);
+      const float half_dur = static_cast<float>(rd_u16(act, 0x6a6U)) * 0.5f;
+      CL_Unk0047eb80(act, half_dur, -32.0f, reinterpret_cast<const float*>(target + 0x750U));
+      float diff[4]{};
+      CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(target + 0x750U));
+      diff[1] = 0.0f;
+      const float yaw_t = e004_wrap_angle(CL_Vec3_Atan2XZ(diff));
+      const float dy = e004_wrap_angle(yaw_t - rd_f32(act, 0x744U));
+      wr_f32(act, 0x1dd8U, (half_dur != 0.0f) ? (dy / half_dur) : 0.0f);
+      act[0x1da] = 7U;
+      return;
+    }
+    case 7U: {
+      const float yaw = e004_wrap_angle(rd_f32(act, 0x744U) + rd_f32(act, 0x1dd8U));
+      wr_f32(act, 0x744U, yaw);
+      CL_Player_ApplyVelThunk(act);
+      if (rd_f32(act, 0x1f8U) >= 0.0f) {
+        act[0x1da] = 8U;
+      }
+      return;
+    }
+    case 8U:
+      CL_Player_ApplyVelThunk(act);
+      if (e004_check_bone_below_floor_00467e40(act) != 0) {
+        const float floor_y = rd_f32(act, 0x240U);
+        const uint8_t* b7 = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x300U));
+        if (b7) {
+          CL_TempMat_Load(reinterpret_cast<const float*>(b7 + 0xc0U));
+          float p[4] = { 9.0f, 0.0f, 0.0f, 1.0f };
+          CL_TempMat_TransformVec3Mat(p, p);
+          p[1] = floor_y;
+          CL_Fx_SpawnLandDust(p);
+        }
+        const uint8_t* b10 = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x30cU));
+        if (b10) {
+          CL_TempMat_Load(reinterpret_cast<const float*>(b10 + 0xc0U));
+          float p[4] = { -9.0f, 0.0f, 0.0f, 1.0f };
+          CL_TempMat_TransformVec3Mat(p, p);
+          p[1] = floor_y;
+          CL_Fx_SpawnLandDust(p);
+        }
+        CL_Player_ZeroVel(act);
+        CL_Cpc_SetMotionClipBlend(act, 0x214U, 0x1eU);
+        act[0x1da] = 9U;
+      }
+      return;
+    case 9U:
+      if (act[0x716] != 0U) {
+        CL_Cpc_SetMotionClip(act, 0x216U);
+        act[0x1da] = 10U;
+      }
+      return;
+    case 10U: {
+      const int16_t cur = rd_i16(act, 0x6a8U);
+      if (cur > 0x11 && CL_Player_CheckFootGround(act) != 0U) {
+        if (cur < 0x1a) {
+          CL_Cpc_StepMotionTime(act, 0U, 26.0f, 0);
+        }
+        act[0x1df6] = 0U;
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+      }
+      if (rd_i16(act, 0x6a8U) >= 0x1a && CL_Player_CheckFall(act) != 0U) return;
+      if (act[0x716] != 0U) {
+        act[0x1da] = 11U;
+      }
+      return;
+    }
+    case 11U:
+      act[0x1df6] = 0U;
+      CL_Actor_SetState(act, 0U);
+      return;
+  }
+}
+
+// 0x00467f40 FUN_00467f40 (CL_E004_Sp12_TeleportDrop00467f40)
+extern "C" void CL_CDECL CL_E004_Sp12_TeleportDrop00467f40(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  switch (act[0x1da]) {
+    case 0U:
+      act[0x1df6] = 0U;
+      CL_Player_ZeroVel(act);
+      CL_Cpc_SetMotionClip(act, 0x228U);
+      wr_u16(act, 0x1dcU, 0x1eU);
+      act[0x1da] = 1U;
+      return;
+    case 1U: {
+      if (rd_i16(act, 0x6a8U) == 0x1e) {
+        act[0x188] = 0U;
+        wr_u16(act, 0x1e08U, 0xffffU);
+      }
+      if (act[0x716] == 0U) return;
+      const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1dcU) - 1);
+      wr_u16(act, 0x1dcU, static_cast<uint16_t>(t));
+      if (t > 0) return;
+      uint8_t* p0 = reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_Player0Buf, 0x00ad9f28));
+      if (p0[0x1df6] != 0U) return;
+      std::memcpy(act + 0x750U, p0 + 0x750U, 16U);
+      const uint32_t* desc_tbl = CL_GLOBAL_PTR(uint32_t, g_Unk005cc7f8, 0x005cc7f8);
+      const uint16_t slot = rd_u16(act, 0x1ceU);
+      const uint8_t* d = (slot < 0x80U) ? cl_ptr32_decode<const uint8_t>(desc_tbl[slot]) : nullptr;
+      const float* wall_params = d ? reinterpret_cast<const float*>(d + 0x90U) : nullptr;
+      CL_Stage_CheckWall(
+          reinterpret_cast<float*>(act + 0x750U),
+          reinterpret_cast<const float*>(act + 0x750U),
+          reinterpret_cast<const float*>(act + 0x750U),
+          wall_params);
+      const uint64_t fl = CL_Stage_EvalFloor(
+          reinterpret_cast<float*>(act + 0x234U),
+          reinterpret_cast<const float*>(act + 0x750U));
+      wr_u32(act, 0x1de8U, static_cast<uint32_t>(fl));
+      wr_u32(act, 0x1decU, static_cast<uint32_t>(fl >> 32U));
+      CL_Vec3_SetLen(
+          reinterpret_cast<float*>(act + 0x234U),
+          reinterpret_cast<const float*>(act + 0x234U),
+          1.0f);
+      wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+      std::memcpy(act + 0x224U, act + 0x750U, 16U);
+      CL_Cpc_SetMotionClip(act, 0x22aU);
+      act[0x1da] = 2U;
+      return;
+    }
+    case 2U:
+      if (act[0x716] != 0U) {
+        act[0x188] = 1U;
+        act[0x1df6] = 1U;
+        CL_Cpc_SetMotionClip(act, 0x22cU);
+        act[0x1da] = 3U;
+      }
+      return;
+    case 3U:
+      if (rd_i16(act, 0x6a8U) == 0x3c) {
+        const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
+        wr_u16(act, 0x1e08U, 0U);
+        wr_f32(act, 0x1f8U, 0.0f);
+        wr_u32(act, 0x208U, desc ? rd_u32(desc, 0x3cU) : 0U);
+        act[0x1da] = 4U;
+      }
+      return;
+    case 4U:
+      if (CL_Player_CheckFootGround(act) != 0U) {
+        CL_Cpc_SetMotionClipBlend(act, 0x226U, 0x1eU);
+        act[0x1df6] = 0U;
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+        act[0x1da] = 5U;
+      } else if (act[0x716] != 0U) {
+        CL_Player_ApplyVelThunk(act);
+      }
+      return;
+    case 5U:
+      if (act[0x716] == 0U) return;
+      CL_Cpc_SetMotionClipBlend(act, 2U, 0x1eU);
+      act[0x1da] = 6U;
+      // fallthrough
+    case 6U:
+      if (act[0x716] == 0U) return;
+      act[0x1da] = 7U;
+      // fallthrough
+    case 7U:
+      act[0x1df6] = 0U;
+      CL_Actor_SetState(act, 0U);
+      return;
+  }
+}
+
+// 0x004681a0 FUN_004681a0 (CL_E004_Sp15_VaultAttack004681a0)
+extern "C" void CL_CDECL CL_E004_Sp15_VaultAttack004681a0(void* actor) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  uint8_t* p0 = reinterpret_cast<uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_Player0Buf, 0x00ad9f28));
+  switch (act[0x1da]) {
+    case 0U: {
+      if (CL_Player_CheckFall(act) != 0U) return;
+      act[0x1df6] = 0U;
+      CL_Player_ZeroVel(act);
+      if (CL_Math_Fabs(rd_f32(act, 0x754U) - rd_f32(p0, 0x754U)) > 32.0f) {
+        act[0x1da] = 8U;
+        return;
+      }
+      if (CL_Unk0047e290(act, p0) < 32.0f) {
+        act[0x1da] = 3U;
+        return;
+      }
+      const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
+      wr_u32(act, 0x1dd4U, rd_u32(act, 0x744U));
+      wr_u32(act, 0x200U, desc ? rd_u32(desc, 0x10U) : 0U);
+      wr_u32(act, 0x210U, desc ? rd_u32(desc, 0x14U) : 0U);
+      act[0x18e] = 0U;
+      CL_Cpc_SetMotionClipBlend(act, 0x0cU, 0x14U);
+      wr_u16(act, 0x1dcU, 0xb4U);
+      act[0x1da] = 1U;
+      return;
+    }
+    case 1U: {
+      if (CL_Player_CheckFall(act) != 0U) return;
+      CL_Player_ApplyVelThunk(act);
+      float diff[4]{};
+      CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(p0 + 0x750U));
+      diff[1] = 0.0f;
+      const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
+      CL_Player_LerpYaw(act, CL_Vec3_Atan2XZ(diff), (desc ? rd_f32(desc, 0x08U) : 0.0f) * 1.5f);
+      wr_u32(act, 0x744U, rd_u32(act, 0x1dd4U));
+      if (CL_Unk0047e290(act, p0) <= 32.0f) {
+        act[0x1da] = 3U;
+        return;
+      }
+      if (rd_u16(act, 0x1e02U) <= 10U) {
+        const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1dcU) - 1);
+        wr_u16(act, 0x1dcU, static_cast<uint16_t>(t));
+        if (t > 0) return;
+      }
+      CL_Cpc_SetMotionClipBlend(act, 0x10U, 0x14U);
+      act[0x1da] = 2U;
+      return;
+    }
+    case 2U:
+      if (CL_Player_CheckFall(act) == 0U && act[0x716] != 0U) {
+        act[0x1da] = 8U;
+      }
+      return;
+    case 3U: {
+      act[0x1df6] = 1U;
+      CL_Cpc_SetMotionClipBlend(act, 0x218U, 0x14U);
+      float diff[4]{};
+      CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(p0 + 0x750U));
+      diff[1] = 0.0f;
+      const float dy = e004_wrap_angle(CL_Vec3_Atan2XZ(diff) - rd_f32(act, 0x744U));
+      wr_f32(act, 0x1dd8U, dy * 0.05f);
+      act[0x1da] = 4U;
+      return;
+    }
+    case 4U: {
+      const float yaw = e004_wrap_angle(rd_f32(act, 0x744U) + rd_f32(act, 0x1dd8U));
+      wr_f32(act, 0x744U, yaw);
+      wr_f32(act, 0x1dd4U, yaw);
+      if (act[0x716] == 0U) return;
+      CL_Player_ZeroVel(act);
+      CL_Cpc_SetMotionClip(act, 0x21aU);
+      float tgt[4] = {
+        rd_f32(p0, 0x750U) - sinf(yaw) * 32.0f,
+        rd_f32(p0, 0x754U),
+        rd_f32(p0, 0x758U) - cosf(yaw) * 32.0f,
+        1.0f
+      };
+      float fl_out[4]{};
+      CL_Stage_EvalFloor(fl_out, tgt);
+      CL_Vec3_SetLen(fl_out, fl_out, 1.0f);
+      tgt[1] = fl_out[3];
+      const float dur = static_cast<float>(rd_u16(act, 0x6a6U)) * 0.5f - 2.0f;
+      CL_Unk0047eb80(act, dur, -28.8f, tgt);
+      act[0x1da] = 5U;
+      return;
+    }
+    case 5U:
+      CL_Player_ApplyVelThunk(act);
+      if (rd_f32(act, 0x1f8U) >= 0.0f) {
+        act[0x1da] = 6U;
+      }
+      return;
+    case 6U:
+      CL_Player_ApplyVelThunk(act);
+      if (CL_Player_CheckFootGround(act) != 0U) {
+        constexpr float kPi = 3.1415927f;
+        const float yaw = e004_wrap_angle(rd_f32(act, 0x744U) + kPi);
+        wr_f32(act, 0x744U, yaw);
+        wr_f32(act, 0x1dd4U, yaw);
+        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+        CL_Player_ZeroVel(act);
+        act[0x1df6] = 0U;
+        CL_Cpc_SetMotionClip(act, 0x18U);
+        act[0x1da] = 7U;
+      }
+      return;
+    case 7U:
+      if (CL_Player_CheckFall(act) != 0U || act[0x716] == 0U) return;
+      CL_Cpc_SetMotionClip(act, 0U);
+      act[0x1da] = 8U;
+      // fallthrough
+    case 8U:
+      act[0x1df6] = 0U;
+      CL_Actor_SetState(act, 0U);
+      return;
+  }
+}
+
+static void dispatch_sp_table_entry(void* actor, const EnemySpDispSpec& spec) {
+  uint8_t* act = static_cast<uint8_t*>(actor);
+  const uint8_t sub = act[0x1df9];
+  if (spec.mode == 1U) {
+    if (act[0x1d9] == 0U) {
+      act[0x1d9] = 1U;
+      act[0x1da] = 0U;
+      wr_u16(act, 0x1deU, 0U);
+      wr_u16(act, 0x1e0U, 0U);
+      return;
+    }
+    if (act[0x1d9] != 1U) {
+      return;
+    }
+  } else {
+    if (act[0x1d9] == 0U) {
+      act[0x1d9] = 1U;
+      act[0x1da] = 0U;
+      if (spec.clear_1db != 0U) {
+        act[0x1db] = 0U;
+      }
+      // 0x00441835..0x00441847 exempts substate 11 from velocity reset.
+      if (act[0x1df6] != 1U && !(spec.disp_va == 0x00441800U && sub == 11U)) {
+        CL_Player_ZeroVel(act);
+      }
+      if (sub < spec.count) {
+        const uint16_t clip = spec.clips[sub];
+        if (spec.mode == 2U) {
+          if (clip != 0xffffU) {
+            if (spec.blends[sub] == 0U) {
+              CL_Cpc_SetMotionClip(act, clip);
+            } else {
+              CL_Cpc_SetMotionClipBlend(act, clip, spec.blends[sub]);
+            }
+          }
+        } else if (spec.mode == 3U) {
+          // 0x00437630 (slot 0x0d), 0x0043aaa0 (B002 final boss), and 0x00442f10 (B005)
+          // invoke CL_Cpc_SetMotionClip unconditionally (including clip 0, which initializes
+          // the actor's default skeletal pose above the arena floor).
+          CL_Cpc_SetMotionClip(act, clip);
+        } else if (clip != 0U) {
+          if (spec.blend_frames == 0U) {
+            CL_Cpc_SetMotionClip(act, clip);
+          } else {
+            CL_Cpc_SetMotionClipBlend(act, clip, spec.blend_frames);
+          }
+        }
+      }
+    } else if (act[0x1d9] != 1U) {
+      return;
+    }
+  }
+
+  // Original sp_disp (e.g. 0x00437080 at 0x004370d9) calls fn_table[sub](act) directly with no fallback.
+  // All kEnemySpDispSpecs entries within 0..count-1 have non-zero VAs.
+  if (sub < spec.count) {
+    const uint32_t va = spec.fn_vas[sub];
+    void* fn = resolve_va_fn_ptr(va);
+    if (fn == nullptr) {
+      fn = CL_IsOriginalNoOpVA(va)
+               ? reinterpret_cast<void*>(CL_NoOp_00405ba0)
+               : CL_ResolveMiss(va, "enemy_sp_disp", static_cast<uint32_t>(rd_u16(act, 0x0eU)));
+    }
+    typedef void (CL_CDECL* Fn)(void*);
+    reinterpret_cast<Fn>(fn)(act);
+  }
+}
+
+template <size_t Idx>
+static void CL_CDECL cl_sp_disp_fn(void* actor) {
+  dispatch_sp_table_entry(actor, kEnemySpDispSpecs[Idx]);
+}
+
+// helper: map original 32-bit function VA to host callback pointer (nullptr if unmapped)
+static void* resolve_va_fn_ptr(uint32_t va) {
   void* ptr = nullptr;
   switch (va) {
     // Real decompiled E009 & shared state init/tick functions
@@ -2352,8 +3399,9 @@ static uint32_t resolve_va_fn(uint32_t va) {
     case 0x00469080U: ptr = reinterpret_cast<void*>(CL_E007_Sp10_ChargeAttack); break;
     case 0x00472ac0U: ptr = reinterpret_cast<void*>(CL_E007_Hit7_Init); break;
     case 0x004694f0U: ptr = reinterpret_cast<void*>(CL_E007_Hit7_DeathTick); break;
-    case 0x0046dd30U: case 0x0046dda0U: case 0x0046f150U:
-      ptr = reinterpret_cast<void*>(CL_E014_IdleInit); break;
+    case 0x0046dd30U: ptr = reinterpret_cast<void*>(CL_E014_IdleInit); break;
+    case 0x0046dda0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046dda0); break;
+    case 0x0046f150U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046f150); break;
     case 0x0046dad0U: ptr = reinterpret_cast<void*>(CL_E014_FloatMoveTick); break;
     case 0x0046df00U: ptr = reinterpret_cast<void*>(CL_E014_State16_SpDispatch); break;
     case 0x0046df80U: ptr = reinterpret_cast<void*>(CL_E014_Hit_Init); break;
@@ -2367,8 +3415,9 @@ static uint32_t resolve_va_fn(uint32_t va) {
     case 0x0046f5a0U: ptr = reinterpret_cast<void*>(CL_E047_Sp6_Spawn); break;
     case 0x0046f850U: ptr = reinterpret_cast<void*>(CL_E047_HitDeathInit); break;
     case 0x0046f8d0U: ptr = reinterpret_cast<void*>(CL_E047_HitStaggerInit); break;
-    case 0x0046f6d0U: case 0x0046f8a0U: case 0x0046f900U:
-      ptr = reinterpret_cast<void*>(CL_E047_HitStaggerTick); break;
+    case 0x0046f6d0U: ptr = reinterpret_cast<void*>(CL_E047_HitStaggerTick); break;
+    case 0x0046f8a0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046f8a0); break;
+    case 0x0046f900U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046f900); break;
     case 0x0046f710U: ptr = reinterpret_cast<void*>(CL_E047_HitDeathTick); break;
 
     // Decompiled special-attack handlers in cl_gameplay_w2/w3
@@ -2380,14 +3429,406 @@ static uint32_t resolve_va_fn(uint32_t va) {
     case 0x00467620U: ptr = reinterpret_cast<void*>(CL_Enemy_DropInAndLandTick); break;
     case 0x00467740U: ptr = reinterpret_cast<void*>(CL_Unk00467740); break;
 
-    // Remaining sp attacks (wait anim end -> idle)
-    case 0x0046b3f0U: case 0x0046b450U:
-    case 0x0046bc70U:
-    case 0x0046bfb0U: case 0x0046bfc0U: case 0x00467730U:
-    case 0x004677a0U: case 0x00467940U:
-      ptr = reinterpret_cast<void*>(CL_Enemy_SpWaitAnimEnd); break;
+    // All 143 already-decompiled actor/boss/sp_disp handlers across decomp/src
+    case 0x00436980U: ptr = reinterpret_cast<void*>(CL_Enemy_TickDebrisDeath00436980); break;
+    case 0x00436d80U: ptr = reinterpret_cast<void*>(CL_Unk00436d80); break;
+    case 0x00436dd0U: ptr = reinterpret_cast<void*>(CL_Unk00436dd0); break;
+    case 0x004370f0U: ptr = reinterpret_cast<void*>(CL_Enemy_FadeOutTriggerFxAndFree); break;
+    case 0x004371a0U: ptr = reinterpret_cast<void*>(CL_Boss_HitReactClipAndSe); break;
+    case 0x004371f0U: ptr = reinterpret_cast<void*>(CL_Boss_TickSpinningBlade004371f0); break;
+    case 0x00437fd0U: ptr = reinterpret_cast<void*>(CL_Enemy_TickMeteorTarget00437fd0); break;
+    case 0x00438450U: ptr = reinterpret_cast<void*>(CL_Boss_AttackSubState00438450); break;
+    case 0x00440a90U: ptr = reinterpret_cast<void*>(CL_Enemy_TickBossRoarFan00440a90); break;
+    case 0x00440ba0U: ptr = reinterpret_cast<void*>(CL_Enemy_TickBossRoarWave00440ba0); break;
+    case 0x00440cd0U: ptr = reinterpret_cast<void*>(CL_Boss_StompShakeShockwaveTick); break;
+    case 0x00440dc0U: ptr = reinterpret_cast<void*>(CL_Enemy_TickSlamShockwave00440dc0); break;
+    case 0x00441880U: ptr = reinterpret_cast<void*>(CL_Unk00441880); break;
+    case 0x00441a90U: ptr = reinterpret_cast<void*>(CL_Unk00441a90); break;
+    case 0x00441ec0U: ptr = reinterpret_cast<void*>(CL_Unk00441ec0); break;
+    case 0x004445a0U: ptr = reinterpret_cast<void*>(CL_Unk004445a0); break;
+    case 0x00446e70U: ptr = reinterpret_cast<void*>(CL_Boss_PlayPhaseClipAndAdvance); break;
+    case 0x00446f10U: ptr = reinterpret_cast<void*>(CL_Unk00446f10); break;
+    case 0x004475b0U: ptr = reinterpret_cast<void*>(CL_Boss_TickMultiSlamAttack004475b0); break;
+    case 0x004488b0U: ptr = reinterpret_cast<void*>(CL_Unk004488b0); break;
+    case 0x004489b0U: ptr = reinterpret_cast<void*>(CL_Enemy_TickStunAnim); break;
+    case 0x00448c50U: ptr = reinterpret_cast<void*>(CL_Unk00448c50); break;
+    case 0x00448cb0U: ptr = reinterpret_cast<void*>(CL_Boss_TickFootstepMove00448cb0); break;
+    case 0x00448d60U: ptr = reinterpret_cast<void*>(CL_Enemy_MoveInitOrIdle); break;
+    case 0x00449360U: ptr = reinterpret_cast<void*>(CL_Enemy_TickSpinDebrisSlam00449360); break;
+    case 0x004494c0U: ptr = reinterpret_cast<void*>(CL_Unk004494c0); break;
+    case 0x00449f80U: ptr = reinterpret_cast<void*>(CL_Unk00449f80); break;
+    case 0x0044a590U: ptr = reinterpret_cast<void*>(CL_Boss_TickGroundPound0044a590); break;
+    case 0x0044a6d0U: ptr = reinterpret_cast<void*>(CL_Boss_TriggerChildAndSeTick); break;
+    case 0x0044a780U: ptr = reinterpret_cast<void*>(CL_Boss_TickSlamRecover0044a780); break;
+    case 0x0044a8a0U: ptr = reinterpret_cast<void*>(CL_Boss_SlashTrailAndShockwaveTick); break;
+    case 0x0044a9e0U: ptr = reinterpret_cast<void*>(CL_Enemy_BossBeamComboA0044a9e0); break;
+    case 0x0044ac10U: ptr = reinterpret_cast<void*>(CL_Enemy_BossBeamComboB0044ac10); break;
+    case 0x0044af00U: ptr = reinterpret_cast<void*>(CL_Boss_DoubleSlamAndTurnTick); break;
+    case 0x0044b300U: ptr = reinterpret_cast<void*>(CL_Enemy_TickSpawnWavePreset0044b300); break;
+    case 0x0044b370U: ptr = reinterpret_cast<void*>(CL_Boss_TickSummonPartner0044b370); break;
+    case 0x0044bd20U: ptr = reinterpret_cast<void*>(CL_Enemy_MoveInitSwitch); break;
+    case 0x0044bde0U: ptr = reinterpret_cast<void*>(CL_Boss_ChargeAttackTick); break;
+    case 0x0044bff0U: ptr = reinterpret_cast<void*>(CL_Unk0044bff0); break;
+    case 0x0044c290U: ptr = reinterpret_cast<void*>(CL_Unk0044c290); break;
+    case 0x0044c720U: ptr = reinterpret_cast<void*>(CL_Unk0044c720); break;
+    case 0x0044d0b0U: ptr = reinterpret_cast<void*>(CL_Unk0044d0b0); break;
+    case 0x0044d2f0U: ptr = reinterpret_cast<void*>(CL_Enemy_TickDieAndExplode0044d2f0); break;
+    case 0x0044d330U: ptr = reinterpret_cast<void*>(CL_Unk0044d330); break;
+    case 0x00436af0U: ptr = reinterpret_cast<void*>(&CL_Enemy_TickFootworkAttach00436af0); break;
+    case 0x0044e2c0U: ptr = reinterpret_cast<void*>(CL_GameMode_DummyIdle); break;
+    case 0x0044f2a0U: ptr = reinterpret_cast<void*>(&CL_Enemy_VA_0044f2a0); break;
+    case 0x0044f5b0U: ptr = reinterpret_cast<void*>(CL_Unk0044f5b0); break;
+    case 0x0044f670U: ptr = reinterpret_cast<void*>(CL_Player_AttackCooldownUpdate); break;
+    case 0x0044fa70U: ptr = reinterpret_cast<void*>(CL_Player_SubstateSummon); break;
+    case 0x00451010U: ptr = reinterpret_cast<void*>(CL_Player_SubstateForce); break;
+    case 0x00451290U: ptr = reinterpret_cast<void*>(CL_Player_SubstateRecall); break;
+    case 0x00468930U: ptr = reinterpret_cast<void*>(CL_Enemy_StartDirectionalHit00468930); break;
+    case 0x00468b90U: ptr = reinterpret_cast<void*>(CL_Enemy_DispatchState00468b90); break;
+    case 0x00469ed0U: ptr = reinterpret_cast<void*>(CL_Enemy_RollChargeAttackTick); break;
+    case 0x0046a160U: ptr = reinterpret_cast<void*>(CL_Enemy_TurnInitOrTick); break;
+    case 0x0046a1d0U: ptr = reinterpret_cast<void*>(CL_Enemy_MoveInitSpeedTable); break;
+    case 0x0046a220U: ptr = reinterpret_cast<void*>(CL_Enemy_DispatchState0046a220); break;
+    case 0x0046a2a0U: ptr = reinterpret_cast<void*>(CL_Unk0046a2a0); break;
+    case 0x0046a330U: ptr = reinterpret_cast<void*>(CL_Unk0046a330); break;
+    case 0x0046a3a0U: ptr = reinterpret_cast<void*>(CL_Unk0046a3a0); break;
+    case 0x0046a400U: ptr = reinterpret_cast<void*>(CL_Unk0046a400); break;
+    case 0x0046c550U: ptr = reinterpret_cast<void*>(CL_Enemy_StrafeAdvanceTick0046c550); break;
+    case 0x0046cb10U: ptr = reinterpret_cast<void*>(CL_Enemy_StrafeMoveInit); break;
+    case 0x0046ce80U: ptr = reinterpret_cast<void*>(CL_Unk0046ce80); break;
+    case 0x0046ceb0U: ptr = reinterpret_cast<void*>(CL_Unk0046ceb0); break;
+    case 0x0046cee0U: ptr = reinterpret_cast<void*>(CL_Enemy_ResetIdleDesc0046cee0); break;
+    case 0x0046da10U: ptr = reinterpret_cast<void*>(CL_Unk0046da10); break;
+    case 0x0046da90U: ptr = reinterpret_cast<void*>(CL_Unk0046da90); break;
+    case 0x0046e270U: ptr = reinterpret_cast<void*>(CL_Unk0046e270); break;
+    case 0x0046e2c0U: ptr = reinterpret_cast<void*>(CL_Enemy_SpawnScatterHopTick); break;
+    case 0x0046eb10U: ptr = reinterpret_cast<void*>(CL_Unk0046eb10); break;
+    case 0x0046ebd0U: ptr = reinterpret_cast<void*>(CL_Unk0046ebd0); break;
+    case 0x0046ec50U: ptr = reinterpret_cast<void*>(CL_Enemy_ChaseMoveTick); break;
+    case 0x0046ed20U: ptr = reinterpret_cast<void*>(CL_Enemy_MoveInitNoBlend); break;
+    case 0x0046ee20U: ptr = reinterpret_cast<void*>(CL_Unk0046ee20); break;
+    case 0x0046eea0U: ptr = reinterpret_cast<void*>(CL_Unk0046eea0); break;
+    case 0x0046efe0U: ptr = reinterpret_cast<void*>(CL_Unk0046efe0); break;
+    case 0x0046f020U: ptr = reinterpret_cast<void*>(CL_Unk0046f020); break;
+    case 0x0046f070U: ptr = reinterpret_cast<void*>(CL_Unk0046f070); break;
+    case 0x0046f0d0U: ptr = reinterpret_cast<void*>(CL_Unk0046f0d0); break;
+    case 0x0046f170U: ptr = reinterpret_cast<void*>(CL_Enemy_FlyAwayAndDespawnTick); break;
+    case 0x0046f4b0U: ptr = reinterpret_cast<void*>(CL_Enemy_DeathFadeAlphaTick); break;
+    case 0x0046fca0U: ptr = reinterpret_cast<void*>(CL_Enemy_DispatchState0046fca0); break;
+    case 0x0046fd20U: ptr = reinterpret_cast<void*>(CL_Enemy_DeathFadeOnFrameTick); break;
+    case 0x0046fdf0U: ptr = reinterpret_cast<void*>(CL_Unk0046fdf0); break;
+    case 0x00470390U: ptr = reinterpret_cast<void*>(CL_Enemy_TickStrafeMove00470390); break;
+    case 0x004709a0U: ptr = reinterpret_cast<void*>(CL_Unk004709a0); break;
+    case 0x00470c80U: ptr = reinterpret_cast<void*>(CL_Enemy_DispatchPatrol4Way00470c80); break;
+    case 0x00470d00U: ptr = reinterpret_cast<void*>(CL_Unk00470d00); break;
+    case 0x00470d50U: ptr = reinterpret_cast<void*>(CL_Enemy_StrafeMoveTick); break;
+    case 0x00470e60U: ptr = reinterpret_cast<void*>(CL_Enemy_StrafeVelInit); break;
+    case 0x00470f50U: ptr = reinterpret_cast<void*>(CL_Unk00470f50); break;
+    case 0x00470fe0U: ptr = reinterpret_cast<void*>(CL_Unk00470fe0); break;
+    case 0x00471260U: ptr = reinterpret_cast<void*>(CL_Enemy_DispatchPatrol00471260); break;
+    case 0x004717d0U: ptr = reinterpret_cast<void*>(CL_Unk004717d0); break;
+    case 0x00471800U: ptr = reinterpret_cast<void*>(CL_Enemy_WalkYawTrackTick); break;
+    case 0x004719f0U: ptr = reinterpret_cast<void*>(CL_Unk004719f0); break;
+    case 0x004720b0U: ptr = reinterpret_cast<void*>(CL_Enemy_DispatchState004720b0); break;
+    case 0x00472200U: ptr = reinterpret_cast<void*>(CL_Enemy_IdleInitClipTable); break;
+    case 0x004722c0U: ptr = reinterpret_cast<void*>(CL_Unk004722c0); break;
+    case 0x00472540U: ptr = reinterpret_cast<void*>(CL_Enemy_MoveInitVariant2a); break;
+    case 0x00472720U: ptr = reinterpret_cast<void*>(CL_Unk00472720); break;
+    case 0x00472930U: ptr = reinterpret_cast<void*>(CL_Unk00472930); break;
+    case 0x00472980U: ptr = reinterpret_cast<void*>(CL_Enemy_DeathAnimAndFreeTick); break;
+    case 0x00472c20U: ptr = reinterpret_cast<void*>(CL_Enemy_AttackCooldownTick); break;
+    case 0x00472d30U: ptr = reinterpret_cast<void*>(CL_Enemy_StartAttackCooldown); break;
+    case 0x00472dd0U: ptr = reinterpret_cast<void*>(CL_Unk00472dd0); break;
+    case 0x00472e50U: ptr = reinterpret_cast<void*>(CL_Unk00472e50); break;
+    case 0x00472ee0U: ptr = reinterpret_cast<void*>(CL_Unk00472ee0); break;
+    case 0x00472f10U: ptr = reinterpret_cast<void*>(CL_Enemy_LeapAndLandTick); break;
+    case 0x00473340U: ptr = reinterpret_cast<void*>(CL_Enemy_MultiBackHopTick); break;
+    case 0x00473700U: ptr = reinterpret_cast<void*>(CL_Unk00473700); break;
+    case 0x00473750U: ptr = reinterpret_cast<void*>(CL_Enemy_StrafeMoveTick00473750); break;
+    case 0x00473ff0U: ptr = reinterpret_cast<void*>(CL_Unk00473ff0); break;
+    case 0x00474080U: ptr = reinterpret_cast<void*>(CL_Unk00474080); break;
+    case 0x00474130U: ptr = reinterpret_cast<void*>(CL_Enemy_IdleWithRandomClip2); break;
+    case 0x00474ad0U: ptr = reinterpret_cast<void*>(CL_Unk00474ad0); break;
+    case 0x00474b60U: ptr = reinterpret_cast<void*>(CL_Unk00474b60); break;
+    case 0x00474ce0U: ptr = reinterpret_cast<void*>(CL_Enemy_LoopClip210Then204Tick); break;
+    case 0x00474d90U: ptr = reinterpret_cast<void*>(CL_Enemy_DashAttackAndDriftTick); break;
+    case 0x004752e0U: ptr = reinterpret_cast<void*>(CL_Unk004752e0); break;
+    case 0x00475350U: ptr = reinterpret_cast<void*>(CL_Unk00475350); break;
+    case 0x00475370U: ptr = reinterpret_cast<void*>(CL_Unk00475370); break;
+    case 0x00475400U: ptr = reinterpret_cast<void*>(CL_Unk00475400); break;
+    case 0x00475440U: ptr = reinterpret_cast<void*>(CL_Enemy_HighJumpLandTick1); break;
+    case 0x004755d0U: ptr = reinterpret_cast<void*>(CL_Unk004755d0); break;
+    case 0x00475620U: ptr = reinterpret_cast<void*>(CL_Enemy_TickSidestep00475620); break;
+    case 0x00475900U: ptr = reinterpret_cast<void*>(CL_Enemy_TimedIdleOrSpecialTick); break;
+    case 0x004759d0U: ptr = reinterpret_cast<void*>(CL_Unk004759d0); break;
+    case 0x00476270U: ptr = reinterpret_cast<void*>(CL_Unk00476270); break;
+    case 0x00476390U: ptr = reinterpret_cast<void*>(CL_Unk00476390); break;
+    case 0x004763f0U: ptr = reinterpret_cast<void*>(CL_Unk004763f0); break;
+    case 0x00476630U: ptr = reinterpret_cast<void*>(CL_Enemy_HighJumpLandTick3); break;
+    case 0x004769e0U: ptr = reinterpret_cast<void*>(CL_Unk004769e0); break;
+    case 0x00476a20U: ptr = reinterpret_cast<void*>(CL_Enemy_TimedIdleOrSpecialTickB4); break;
+    case 0x00476b80U: ptr = reinterpret_cast<void*>(CL_Unk00476b80); break;
+    case 0x00476d40U: ptr = reinterpret_cast<void*>(CL_Unk00476d40); break;
+    case 0x00476fa0U: ptr = reinterpret_cast<void*>(CL_Unk00476fa0); break;
+    case 0x00477480U: ptr = reinterpret_cast<void*>(CL_Enemy_Play214HoldThen216Tick); break;
+    case 0x00477520U: ptr = reinterpret_cast<void*>(CL_Enemy_TickStrafeTrack00477520); break;
+    case 0x004777d0U: ptr = reinterpret_cast<void*>(CL_Unk004777d0); break;
+    case 0x00477810U: ptr = reinterpret_cast<void*>(CL_Unk00477810); break;
+    case 0x004778a0U: ptr = reinterpret_cast<void*>(CL_Unk004778a0); break;
+    case 0x00477c00U: ptr = reinterpret_cast<void*>(CL_Unk00477c00); break;
+
+    // Verbatim lightweight enemy state handlers
+    case 0x00468700U: ptr = reinterpret_cast<void*>(CL_E004_State0_IdleInit); break;
+    case 0x004677a0U: ptr = reinterpret_cast<void*>(CL_E004_Sp10_LeapLand004677a0); break;
+    case 0x00467940U: ptr = reinterpret_cast<void*>(CL_E004_Sp11_DiveSlash00467940); break;
+    case 0x00467f40U: ptr = reinterpret_cast<void*>(CL_E004_Sp12_TeleportDrop00467f40); break;
+    case 0x004681a0U: ptr = reinterpret_cast<void*>(CL_E004_Sp15_VaultAttack004681a0); break;
+    case 0x00478800U: ptr = reinterpret_cast<void*>(CL_Enemy_State12_IdleInitThunk); break;
+    case 0x004787f0U: ptr = reinterpret_cast<void*>(CL_Enemy_State12_IdleTickThunk); break;
+    case 0x0044b990U: ptr = reinterpret_cast<void*>(CL_Enemy_State1_ZeroVelYawInit); break;
+    case 0x00467730U: ptr = reinterpret_cast<void*>(CL_E004_Sp5_GrabThrowThunk); break;
+    case 0x0046a1a0U: ptr = reinterpret_cast<void*>(CL_E011_State0_IdleInit); break;
+    case 0x00470d40U: ptr = reinterpret_cast<void*>(CL_E021_State1_InitToWalk); break;
+    case 0x00472710U: ptr = reinterpret_cast<void*>(CL_E024_State2_WalkTickThunk); break;
+
+    // 27 table-driven sp_disp dispatchers (kEnemySpDispSpecs[0..26])
+    case 0x00437080U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<0>); break;
+    case 0x00437630U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<1>); break;
+    case 0x0043a7f0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<2>); break;
+    case 0x0043aaa0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<3>); break;
+    case 0x00441800U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<4>); break;
+    case 0x00442f10U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<5>); break;
+    case 0x004445f0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<6>); break;
+    case 0x00445f40U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<7>); break;
+    case 0x00448830U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<8>); break;
+    case 0x0044b730U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<9>); break;
+    case 0x00468680U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<10>); break;
+    case 0x00468f50U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<11>); break;
+    case 0x0046a0e0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<12>); break;
+    case 0x0046c4d0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<13>); break;
+    case 0x0046d000U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<14>); break;
+    case 0x0046ea90U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<15>); break;
+    case 0x0046f430U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<16>); break;
+    case 0x00470310U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<17>); break;
+    case 0x00470920U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<18>); break;
+    case 0x00471750U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<19>); break;
+    case 0x004734f0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<20>); break;
+    case 0x00474bf0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<21>); break;
+    case 0x00475240U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<22>); break;
+    case 0x00475710U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<23>); break;
+    case 0x004767f0U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<24>); break;
+    case 0x00476b00U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<25>); break;
+    case 0x00477930U: ptr = reinterpret_cast<void*>(cl_sp_disp_fn<26>); break;
+
+    // A3: 1:1 handlers split from former RC2 shared fallback groups (cl_enemy_sp_extra.cpp)
+    case 0x00476c00U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00476c00); break;
+    case 0x00470480U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00470480); break;
+    case 0x00473b50U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00473b50); break;
+    case 0x004741e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004741e0); break;
+    case 0x004741c0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004741c0); break;
+    case 0x0046da00U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046da00); break;
+    case 0x00468730U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00468730); break;
+    case 0x0046eee0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046eee0); break;
+    case 0x0046cc20U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046cc20); break;
+    case 0x00471a30U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00471a30); break;
+    case 0x0044b7b0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044b7b0); break;
+    case 0x0046cfa0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046cfa0); break;
+    case 0x0046fa80U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046fa80); break;
+
+    // Exact Chapter 2 E014 / enemy thunks + remaining sp attacks
+    case 0x0046b3f0U: ptr = reinterpret_cast<void*>(CL_Boss_TickGrabThrowA0045ade0); break;
+    case 0x0046bc70U: ptr = reinterpret_cast<void*>(CL_Enemy_JumpLandStateTick); break;
+    case 0x0046bfb0U: ptr = reinterpret_cast<void*>(CL_Enemy_HopAttackTick); break;
+    case 0x0046b450U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046b450); break;
+    case 0x0046bfc0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046bfc0); break;
+
+    // 6 direct thunks to existing grab-throw/slam handlers
+    case 0x00446f00U: ptr = reinterpret_cast<void*>(CL_Enemy_TickDebrisSlamIntro0045c1b0); break;
+    case 0x0044a890U: ptr = reinterpret_cast<void*>(CL_Boss_TickRoarShockwave0045b690); break;
+    case 0x0046d170U: ptr = reinterpret_cast<void*>(CL_Boss_TickDoubleQuake0045bc90); break;
+    case 0x00474cd0U: ptr = reinterpret_cast<void*>(CL_Boss_TickGroundSlam0045ca90); break;
+    case 0x00476380U: ptr = reinterpret_cast<void*>(CL_Boss_TickGrabThrowC0045c730); break;
+    case 0x00476af0U: ptr = reinterpret_cast<void*>(CL_Enemy_Sp5_GrabThunk00476af0); break;
+
+    // G1 regular enemy handlers (cl_enemy_sp_extra.cpp)
+    case 0x00468c10U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00468c10); break;
+    case 0x004699b0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004699b0); break;
+    case 0x0046c180U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046c180); break;
+    case 0x0046e430U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046e430); break;
+    case 0x0046f550U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046f550); break;
+    case 0x00470570U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00470570); break;
+    case 0x004706f0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004706f0); break;
+    case 0x004707d0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004707d0); break;
+    case 0x004712e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004712e0); break;
+    case 0x00472330U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00472330); break;
+    case 0x00472350U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00472350); break;
+    case 0x00472770U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00472770); break;
+    case 0x004728e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004728e0); break;
+    case 0x00472b10U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00472b10); break;
+    case 0x00474200U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00474200); break;
+    case 0x00474560U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00474560); break;
+    case 0x00474580U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00474580); break;
+    case 0x00474900U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00474900); break;
+    case 0x00474920U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00474920); break;
+    case 0x00475020U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00475020); break;
+    case 0x00475a30U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00475a30); break;
+    case 0x00475e00U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00475e00); break;
+    case 0x00476430U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00476430); break;
+    case 0x00476da0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00476da0); break;
+    case 0x00477000U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00477000); break;
+    // A2: previously never-decompiled enemy VAs (cl_enemy_sp_extra.cpp / cl_enemy_ai.cpp)
+    case 0x00436e60U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00436e60); break;
+    case 0x0046fe30U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046fe30); break;
+    case 0x00470000U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00470000); break;
+    case 0x004700f0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004700f0); break;
+    case 0x00473050U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00473050); break;
+    case 0x004779b0U: ptr = reinterpret_cast<void*>(CL_Enemy_TickMain); break;
+    // A2: 18 exposed VA-MISS enemy & slot-0x60 handlers
+    case 0x004360f0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004360f0); break;
+    case 0x004361b0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004361b0); break;
+    case 0x00436210U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00436210); break;
+    case 0x00436a10U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00436a10); break;
+    case 0x00437740U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00437740); break;
+    case 0x00439c00U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00439c00); break;
+    case 0x0044d1f0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d1f0); break;
+    case 0x0044d250U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d250); break;
+    case 0x0044f5e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044f5e0); break;
+    case 0x00450dd0U: ptr = reinterpret_cast<void*>(CL_Player_SubstateAssist); break;
+    case 0x00450df0U: ptr = reinterpret_cast<void*>(CL_Player_VA_00450df0); break;
+    case 0x004513c0U: ptr = reinterpret_cast<void*>(CL_Player_VA_004513c0); break;
+    case 0x00451460U: ptr = reinterpret_cast<void*>(CL_Player_VA_00451460); break;
+    case 0x00451b40U: ptr = reinterpret_cast<void*>(CL_Player_VA_00451b40); break;
+    case 0x00451f20U: ptr = reinterpret_cast<void*>(CL_Player_VA_00451f20); break;
+    case 0x00473570U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00473570); break;
+    case 0x00475790U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00475790); break;
+    case 0x00476870U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00476870); break;
+
+    // G2 Boss B000..B006 + E013 handlers (cl_boss_handlers_a.cpp)
+    case 0x00437960U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00437960); break;
+    case 0x00437c00U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00437c00); break;
+    case 0x00438160U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00438160); break;
+    case 0x004385c0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004385c0); break;
+    case 0x00438830U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00438830); break;
+    case 0x00438d20U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00438d20); break;
+    case 0x00439480U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00439480); break;
+    case 0x00439600U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00439600); break;
+    case 0x004398c0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004398c0); break;
+    case 0x004399e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004399e0); break;
+    case 0x00439bd0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00439bd0); break;
+    case 0x0043a850U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043a850); break;
+    case 0x0043a8e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043a8e0); break;
+    case 0x0043a900U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043a900); break;
+    case 0x0043a9b0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043a9b0); break;
+    case 0x0043ab10U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043ab10); break;
+    case 0x0043ab50U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043ab50); break;
+    case 0x0043b510U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043b510); break;
+    case 0x0043b630U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043b630); break;
+    case 0x0043b830U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043b830); break;
+    case 0x00440600U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00440600); break;
+    case 0x00440840U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00440840); break;
+    case 0x00440e60U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00440e60); break;
+    case 0x004410e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004410e0); break;
+    case 0x004415a0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004415a0); break;
+    case 0x004418c0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004418c0); break;
+    case 0x00441b10U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00441b10); break;
+    case 0x004420a0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004420a0); break;
+    case 0x00442bf0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00442bf0); break;
+    case 0x00442c80U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00442c80); break;
+    case 0x00442ef0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00442ef0); break;
+    case 0x00444080U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00444080); break;
+    case 0x004440b0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004440b0); break;
+    case 0x004441d0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004441d0); break;
+    case 0x00444340U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00444340); break;
+    case 0x004444b0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004444b0); break;
+
+    // G3 Boss B007/B008/B014 handlers (cl_boss_handlers_b.cpp)
+    case 0x004446f0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004446f0); break;
+    case 0x00444b20U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00444b20); break;
+    case 0x00444b90U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00444b90); break;
+    case 0x00444ed0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00444ed0); break;
+    case 0x00444ef0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00444ef0); break;
+    case 0x004452a0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004452a0); break;
+    case 0x00445620U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00445620); break;
+    case 0x00445640U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00445640); break;
+    case 0x00445b70U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00445b70); break;
+    case 0x00445dd0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00445dd0); break;
+    case 0x00445fa0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00445fa0); break;
+    case 0x00446240U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00446240); break;
+    case 0x00436950U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00436950); break;
+    case 0x00436c40U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00436c40); break;
+    case 0x00437790U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00437790); break;
+    case 0x00439e00U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00439e00); break;
+    case 0x0043ac60U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0043ac60); break;
+    case 0x00440300U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00440300); break;
+    case 0x00441f00U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00441f00); break;
+    case 0x00443080U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00443080); break;
+    case 0x00444640U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00444640); break;
+    case 0x00446510U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00446510); break;
+    case 0x00449580U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00449580); break;
+    case 0x0044c2e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044c2e0); break;
+    case 0x0044d1a0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d1a0); break;
+    case 0x0044d350U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d350); break;
+    case 0x0044d7d0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d7d0); break;
+    case 0x0044f590U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044f590); break;
+    case 0x0046f560U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0046f560); break;
+    case 0x00472110U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00472110); break;
+    case 0x004753a0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004753a0); break;
+    case 0x004469e0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004469e0); break;
+    case 0x00446b70U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00446b70); break;
+    case 0x00446c20U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00446c20); break;
+    case 0x00446f80U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00446f80); break;
+    case 0x00447140U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00447140); break;
+    case 0x004472d0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004472d0); break;
+    case 0x004479c0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_004479c0); break;
+    case 0x00447cf0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00447cf0); break;
+    case 0x00448220U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00448220); break;
+    case 0x00448450U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00448450); break;
+    case 0x00448620U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00448620); break;
+    case 0x00448630U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00448630); break;
+    case 0x00448970U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00448970); break;
+    case 0x00448a50U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00448a50); break;
+    case 0x00448e10U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00448e10); break;
+    case 0x00449330U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00449330); break;
+
+    // G4 Boss B009/B010/B012 + E046 handlers (cl_boss_handlers_c.cpp)
+    case 0x00449fd0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_00449fd0); break;
+    case 0x0044a1f0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044a1f0); break;
+    case 0x0044adc0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044adc0); break;
+    case 0x0044b050U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044b050); break;
+    case 0x0044b190U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044b190); break;
+    case 0x0044b500U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044b500); break;
+    case 0x0044b9b0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044b9b0); break;
+    case 0x0044c020U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044c020); break;
+    case 0x0044d080U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d080); break;
+    case 0x0044d090U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d090); break;
+    case 0x0044d130U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d130); break;
+    case 0x0044d470U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d470); break;
+    case 0x0044d550U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d550); break;
+    case 0x0044d770U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044d770); break;
+    case 0x0044f4d0U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044f4d0); break;
+    case 0x0044f510U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044f510); break;
+    case 0x0044f520U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044f520); break;
+    case 0x0044f540U: ptr = reinterpret_cast<void*>(CL_Enemy_VA_0044f540); break;
+
     default:
-      ptr = reinterpret_cast<void*>(CL_NoOp_00405ba0); break;
+      break;
+  }
+  return ptr;
+}
+
+// helper: map original 32-bit function VA to portable host callback pointer.
+// Unconditional dispatch tables (init/tick/hit1/hit2/sp/sp_disp: 0x00477a9d, 0x0047d91e,
+// 0x0047881b, 0x0047970d) keep no-op for original 0 slots; NULL-checked callbacks
+// (desc+0x54 dmg_cb: 0x00478e4a test eax,eax; je) pass allow_null=true and receive 0U.
+static uint32_t resolve_va_fn(uint32_t va, const char* table, uint32_t ctx, bool allow_null) {
+  if (va == 0U) {
+    return allow_null ? 0U : cl_ptr32_encode(reinterpret_cast<const void*>(CL_NoOp_00405ba0));
+  }
+  if (CL_IsOriginalNoOpVA(va)) {
+    return cl_ptr32_encode(reinterpret_cast<const void*>(CL_NoOp_00405ba0));
+  }
+  void* ptr = resolve_va_fn_ptr(va);
+  if (ptr == nullptr) {
+    ptr = CL_ResolveMiss(va, table, ctx);
   }
   return cl_ptr32_encode(ptr);
 }
@@ -2405,6 +3846,43 @@ constexpr uint16_t kSoundIdleTimerMax_005d2150[50] = {
 };
 
 }  // namespace
+
+extern "C" uint32_t CL_CDECL CL_Enemy_CountUnresolvedHandlers(uint16_t slot) {
+  ensure_enemy_tables_init();
+  const size_t all_cnt = sizeof(kAllActorDescs) / sizeof(kAllActorDescs[0]);
+  for (size_t i = 0; i < all_cnt; ++i) {
+    if (kAllActorDescs[i].slot != slot) continue;
+    uint32_t missing = 0U;
+    auto check_va = [&](uint32_t va) {
+      if (va != 0U && resolve_va_fn_ptr(va) == nullptr) ++missing;
+    };
+    const uint32_t sp_disp = kAllActorDescs[i].dw[26];
+    check_va(kAllActorDescs[i].dw[20]);
+    check_va(kAllActorDescs[i].dw[21]);
+    check_va(sp_disp);
+    for (size_t j = 0; j < 18U; ++j) {
+      check_va(kAllActorDescs[i].init[j]);
+      check_va(kAllActorDescs[i].tick[j]);
+    }
+    for (size_t j = 0; j < 10U; ++j) {
+      check_va(kAllActorDescs[i].hit1[j]);
+      check_va(kAllActorDescs[i].hit2[j]);
+    }
+    if (sp_disp != 0U) {
+      const size_t sp_cnt = sizeof(kEnemySpDispSpecs) / sizeof(kEnemySpDispSpecs[0]);
+      for (size_t s = 0; s < sp_cnt; ++s) {
+        if (kEnemySpDispSpecs[s].disp_va == sp_disp) {
+          for (uint8_t k = 0; k < kEnemySpDispSpecs[s].count && k < 26U; ++k) {
+            check_va(kEnemySpDispSpecs[s].fn_vas[k]);
+          }
+          break;
+        }
+      }
+    }
+    return missing;
+  }
+  return 0xFFFFFFFFU;
+}
 
 // ============================================================================
 // Shared Enemy State Callees & E009 State Init/Tick Functions
@@ -3072,6 +4550,7 @@ extern "C" void CL_CDECL CL_Enemy_State16_SpTick(void* actor) {
 // @vita: yes
 extern "C" void CL_CDECL CL_Enemy_State17_HitInit(void* actor) {
   uint8_t* act = static_cast<uint8_t*>(actor);
+  // 0x00479720..0x00479736 directly calls the descriptor's hit-entry table.
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
   const uint32_t* hit1 = desc ? cl_ptr32_decode<uint32_t>(rd_u32(desc, 0x60U)) : nullptr;
   const uint8_t sub = act[0x1dfb];
@@ -3122,20 +4601,36 @@ extern "C" void CL_CDECL CL_E009_State16_SpDispatch(void* actor) {
       CL_Player_ZeroVel(act);
     }
     const uint8_t sub = act[0x1df9];
-    const uint16_t mot = (sub < 14U) ? kMots_E009[sub] : 0U;
-    if (mot != 0U) {
-      CL_Cpc_SetMotionClip(act, mot);
+    // 0x0046aaa6: mov ax, word ptr [2*eax + 0x5c58b0]
+    if (!CL_PORT_GUARD(sub >= 14U, "CL_E009_State16_SpDispatch clip index >= 14")) {
+      const uint16_t mot = kMots_E009[sub];
+      if (mot != 0U) {
+        CL_Cpc_SetMotionClip(act, mot);
+      }
     }
   } else if (act[0x1d9] != 1U) {
     return;
   }
-  const EnemyDescHost* dh = reinterpret_cast<const EnemyDescHost*>(
-      cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U)));
+  // 0x0046aac6: call dword ptr [4*ecx + 0x5c587c] (static table shared by slots 0x37 and 0x42)
+  typedef void (CL_CDECL* SpFn)(void*);
+  static const SpFn kSpTbl_005c587c[13] = {
+    CL_Enemy_SpWaitAnimEnd,      // 0:  0x00477900
+    CL_Enemy_SpWaitAnimEnd,      // 1:  0x00477900
+    CL_Enemy_SpWaitAnimEnd,      // 2:  0x00477900
+    CL_Enemy_SpReturnIdle,       // 3:  0x0047dad0
+    CL_Enemy_SpReturnIdle,       // 4:  0x0047dad0
+    CL_E009_Sp5_GrabSlam,        // 5:  0x004699a0
+    CL_E009_Sp6_LeapAttack,      // 6:  0x0046a440
+    CL_E009_Sp7_AimedLeapAttack, // 7:  0x0046a580
+    CL_E009_Sp8_Backhop,         // 8:  0x0046a8b0
+    CL_Enemy_SpWaitAnimEnd,      // 9:  0x00477900
+    CL_Enemy_SpWaitAnimEnd,      // 10: 0x00477900
+    CL_Enemy_SpWaitAnimEnd,      // 11: 0x00477900
+    CL_Enemy_SpReturnIdle,       // 12: 0x0047dad0
+  };
   const uint8_t sub = act[0x1df9];
-  if (dh && sub < 13U && dh->sp_ptrs[sub] != 0U) {
-    typedef void (CL_CDECL* Fn)(void*);
-    reinterpret_cast<Fn>(cl_ptr32_decode<void>(dh->sp_ptrs[sub]))(act);
-  }
+  if (CL_PORT_GUARD(sub >= 13U, "CL_E009_State16_SpDispatch sub >= 13")) return;
+  kSpTbl_005c587c[sub](act);
 }
 
 // 0x00477900 FUN_00477900 (CL_Enemy_SpWaitAnimEnd)
@@ -4140,10 +5635,23 @@ extern "C" void* CL_CDECL CL_Enemy_AllocWork(void) {
 }
 
 // 0x004ef690 FUN_004ef690 (CL_Enemy_FreeWork)
+// Disassembly: 0x004ef690..0x004ef6e2
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Enemy_FreeWork(void* ptr) {
-  if (ptr) CL_VfsPool_Free(ptr, 1);
+  if (!ptr) return;
+  uint8_t* act = static_cast<uint8_t*>(ptr);
+  uint8_t bone_cnt = act[0x71cU]; // 0x004ef699: mov al, byte ptr [ebp+0x71c]
+  for (int32_t i = 0; i < static_cast<int32_t>(bone_cnt); ++i) {
+    const size_t off = 0x2e4U + static_cast<size_t>(i) * 4U;
+    const uint32_t b_h = rd_u32(act, off);
+    if (b_h != 0U) { // 0x004ef6ae: test eax, eax; je 0x4ef6bd
+      CL_VfsPool_Free(cl_ptr32_decode<void>(b_h), 1); // 0x004ef6b5: call 0x4ef5b0
+    }
+    wr_u32(act, off, 0U); // 0x004ef6bf: mov dword ptr [esi], 0
+    bone_cnt = act[0x71cU]; // 0x004ef6c5: mov al, byte ptr [ebx+0x438]
+  }
+  CL_VfsPool_Free(ptr, 1); // 0x004ef6d7: call 0x4ef5b0
 }
 
 // ============================================================================
@@ -4273,6 +5781,17 @@ extern "C" void CL_CDECL CL_Enemy_CheckCleanup(void) {
       uint16_t& cnt = menu_ref<uint16_t>(0x00ad61b8U);
       if (cnt > 0U) --cnt;
       CL_Stage_UnbindActorSlot(act);
+      // 0x005026a2..0x005026c8: clear any dangling target refs (eax+0x1b4 == act) in active actor list 0x00ad6160
+      uint32_t scan_h = menu_ref<uint32_t>(0x00ad6160U);
+      while (scan_h != 0U) {
+        uint8_t* other = cl_ptr32_decode<uint8_t>(scan_h);
+        if (!other) break;
+        if (rd_u32(other, 0x1b4U) == cur_h) {
+          wr_u32(other, 0x158U, 0U);
+          wr_u32(other, 0x1b4U, 0U);
+        }
+        scan_h = rd_u32(other, 0x0cU);
+      }
       CL_Enemy_FreeWork(act);
     }
     cur_h = next_h;
@@ -4460,8 +5979,8 @@ extern "C" void CL_CDECL CL_Enemy_InitActor(
   }
 
   CL_Actor_ResetCombatFlags(act, static_cast<uint8_t>(team));
-  act[0x1e21] = (slot_id >= 0x07U && slot_id <= 0x1fU) ? 0x11U : 1U;
-  act[0x1e33] = 2U;
+  act[0x1e21] = 1U;  // 0x005022e4: unconditional mov byte ptr [ebp+0x1e21], 1
+  act[0x1e33] = 2U;  // 0x005022f4: mov byte ptr [ebp+0x1e33], 2
   wr_u32(act, 0x1e28U, cl_ptr32_encode(reinterpret_cast<uint8_t*>(dh) + 0x70U));
 
   float* pos750 = reinterpret_cast<float*>(act + 0x750U);
@@ -4807,8 +6326,9 @@ extern "C" void CL_CDECL CL_Alg_ClearTarget(void* actor) {
   uint8_t* tgt = reinterpret_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(act, 0x284U)));
   if (tgt != nullptr) { // 0x4fd706: cmp %ecx,%eax; je 0x4fd71f
     const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-    if (desc && desc[0x03] != 0U && tgt[0x2bb] > 0U) {
-      --tgt[0x2bb];
+    // 0x004fd70a..0x004fd714 reads descriptor byte 3 without a null check.
+    if (!CL_PORT_GUARD(!desc, "ALG clear target missing descriptor") && desc[0x03] != 0U) {
+      --tgt[0x2bb]; // 0x4fd719: dec byte ptr [eax+0x2bb] (unconditional 8-bit dec)
     }
   }
   wr_u32(act, 0x284U, 0U);
@@ -4867,9 +6387,9 @@ extern "C" uint32_t CL_CDECL CL_Alg_PickNextState(void* actor) {
     }
     wr_u16(act, 0x1e5cU, 0xffffU);
     uint8_t* prev_tgt = reinterpret_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(act, 0x284U)));
-    if (prev_tgt) {
+    if (prev_tgt) { // 0x4fd89d: cmp eax,ebx; je 0x4fd8b2
       const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-      if (desc && desc[3] != 0U) --prev_tgt[0x2bb];
+      if (desc && desc[3] != 0U) --prev_tgt[0x2bb]; // 0x4fd8ac: dec byte ptr [eax+0x2bb] (unconditional 8-bit dec)
     }
     wr_u32(act, 0x284U, 0U);
     act[0x29b] = 0U;
@@ -4936,7 +6456,9 @@ static inline uint8_t* alg_jump_state(uint8_t* act, uint8_t st) {
   act[0x29b] = st;
   act[0x2c4] = 0U;
   const uint8_t* alg = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2b0U));
-  return alg ? cl_ptr32_decode<uint8_t>(rd_u32(alg, 0x10U + static_cast<size_t>(st) * 4U)) : nullptr;
+  // 0x005000f1..0x00500104 dereferences the ALG table for a state jump.
+  if (CL_PORT_GUARD(!alg, "ALG state jump missing table")) return nullptr;
+  return cl_ptr32_decode<uint8_t>(rd_u32(alg, 0x10U + static_cast<size_t>(st) * 4U));
 }
 
 // 0x004fdd90 (op 0x00, 0x3e) - NOP (2 bytes)
@@ -4984,12 +6506,17 @@ extern "C" uint8_t* CL_CDECL alg_op_04_seek_band(uint8_t* act, uint8_t* pc) {
   }
   const int32_t band = static_cast<int8_t>(pc[2]);
   const uint8_t* hdr = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2b4U));
-  const float lo = (band - 1 < 0 || !hdr) ? 0.0f : rd_f32(hdr, static_cast<size_t>(band - 1) * 4U);
-  const float hi = hdr ? rd_f32(hdr, static_cast<size_t>(band) * 4U) : lo;
+  // 0x004fe61d reads the lower band only when the signed index is positive.
+  if (band >= 1 && CL_PORT_GUARD(!hdr, "ALG seek band missing header")) return pc + 4U;
+  const float lo = band < 1 ? 0.0f : rd_f32(hdr + (band - 1) * 4, 0U);
   act[0x2b9] = pc[1];
   wr_f32(act, 0x280U, (pc[3] == 0U) ? 3.40282347e+38f : static_cast<float>(pc[3]));
   act[0x296] = 1U;
   const uint16_t r = CL_Alg_Rand16();
+  // 0x004fe657..0x004fe680 calls RNG before the upper-band read.
+  if (CL_PORT_GUARD(!hdr, "ALG seek band missing header")) return pc + 4U;
+  // 0x004fe602 sign-extends the band, including for the upper bound.
+  const float hi = rd_f32(hdr + band * 4, 0U);
   wr_u16(act, 0x298U, rd_u16(act, 0x2ceU));
   wr_u32(act, 0x28cU, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbSeekTarget)));
   wr_u32(act, 0x29cU, cl_ptr32_encode(pc + 4U));
@@ -5018,19 +6545,27 @@ extern "C" uint8_t* CL_CDECL alg_op_05_attack(uint8_t* act, uint8_t* pc) {
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_06_seek_rand_pos(uint8_t* act, uint8_t* pc) {
   const uint8_t* gen = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
-  auto axis_coord = [&](size_t pc_off, size_t gen_ext, size_t gen_org, size_t pos_off) -> float {
+  auto axis_coord = [&](size_t pc_off, size_t gen_ext, size_t gen_org, size_t pos_off, size_t dest_off) -> bool {
     if (pc[pc_off] == 0U) {
       const int16_t r = static_cast<int16_t>(CL_Alg_Rand16());
-      return static_cast<float>(static_cast<int32_t>(r)) * 3.051851e-05f * rd_f32(gen, gen_ext) + rd_f32(gen, gen_org);
+      // 0x004ff01c/0x004ff06b/0x004ff0ba call RNG before the generator read.
+      if (CL_PORT_GUARD(!gen, "ALG random position missing generator")) return false;
+      wr_f32(act, dest_off, static_cast<float>(static_cast<int32_t>(r)) * 3.051851e-05f * rd_f32(gen, gen_ext) + rd_f32(gen, gen_org));
+      return true;
     }
     const int16_t r = static_cast<int16_t>(CL_Rand16());
-    return static_cast<float>(static_cast<int32_t>(r) % static_cast<int32_t>(pc[pc_off])) + rd_f32(act, pos_off);
+    wr_f32(act, dest_off, static_cast<float>(static_cast<int32_t>(r) % static_cast<int32_t>(pc[pc_off])) + rd_f32(act, pos_off));
+    return true;
   };
-  wr_f32(act, 0x254U, axis_coord(2U, 0x40U, 0x30U, 0x750U));
-  wr_f32(act, 0x258U, axis_coord(4U, 0x44U, 0x34U, 0x754U));
-  wr_f32(act, 0x25cU, axis_coord(6U, 0x48U, 0x38U, 0x758U));
+  if (!axis_coord(2U, 0x40U, 0x30U, 0x750U, 0x254U)) return pc + 8U;
+  if (!axis_coord(4U, 0x44U, 0x34U, 0x754U, 0x258U)) return pc + 8U;
+  if (!axis_coord(6U, 0x48U, 0x38U, 0x758U, 0x25cU)) return pc + 8U;
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-  wr_f32(act, 0x27cU, desc ? static_cast<float>(desc[5]) : 0.0f);
+  // 0x004ff0d6..0x004ff0e4 reads descriptor byte 5 unconditionally.
+  // Port-only recovery uses the home proximity threshold at 0x004ffb41.
+  const float radius = CL_PORT_GUARD(!desc, "ALG random position missing descriptor")
+                           ? 1.0f : static_cast<float>(desc[5]);
+  wr_f32(act, 0x27cU, radius);
   act[0x296] = 1U;
   act[0x2b9] = pc[1];
   wr_u16(act, 0x298U, rd_u16(act, 0x2ceU));
@@ -5046,8 +6581,12 @@ extern "C" uint8_t* CL_CDECL alg_op_06_seek_rand_pos(uint8_t* act, uint8_t* pc) 
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_07_patrol_seek(uint8_t* act, uint8_t* pc) {
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
+  // 0x004ffe56..0x004ffe5c reads descriptor byte 5 before changing state.
+  // Port-only recovery uses the home seek proximity threshold (0x004ffb41).
+  const float radius = CL_PORT_GUARD(!desc, "ALG patrol seek missing descriptor")
+                           ? 1.0f : static_cast<float>(desc[5]);
   act[0x296] = 1U;
-  wr_f32(act, 0x27cU, desc ? static_cast<float>(desc[5]) : 0.0f);
+  wr_f32(act, 0x27cU, radius);
   act[0x2b9] = pc[1];
   wr_u32(act, 0x29cU, cl_ptr32_encode(pc + 2U));
   wr_u16(act, 0x298U, rd_u16(act, 0x2ceU));
@@ -5220,8 +6759,11 @@ extern "C" uint8_t* CL_CDECL alg_op_12_height_jump(uint8_t* act, uint8_t* pc) {
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_13_self_hp_jump(uint8_t* act, uint8_t* pc) {
   const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
-  const int32_t max_hp = st ? rd_i16(st, 0U) : 1;
-  const int32_t ratio = (max_hp != 0) ? ((static_cast<int32_t>(rd_i16(act, 0x1e0cU)) << 12) / max_hp) : 0;
+  // 0x005003e7..0x00500407 reads the descriptor and performs signed division.
+  if (CL_PORT_GUARD(st == nullptr, "ALG op 0x13 missing health descriptor")) return pc + 4U;
+  const int32_t max_hp = rd_i16(st, 0U);
+  if (CL_PORT_GUARD(max_hp == 0, "ALG op 0x13 zero maximum health")) return pc + 4U;
+  const int32_t ratio = (static_cast<int32_t>(rd_i16(act, 0x1e0cU)) * 4096) / max_hp;
   const int16_t thresh = rd_i16(pc, 2U);
   const bool hit = (thresh < 0) ? (ratio < -static_cast<int32_t>(thresh))
                                 : (ratio > static_cast<int32_t>(thresh));
@@ -5238,8 +6780,11 @@ extern "C" uint8_t* CL_CDECL alg_op_14_tgt_hp_jump(uint8_t* act, uint8_t* pc) {
     return nullptr;
   }
   const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(tgt, 0x1e2cU));
-  const int32_t max_hp = st ? rd_i16(st, 0U) : 1;
-  const int32_t ratio = (max_hp != 0) ? ((static_cast<int32_t>(rd_i16(tgt, 0x1e0cU)) << 12) / max_hp) : 0;
+  // 0x005004af..0x005004ce dereferences the descriptor and divides signed HP.
+  if (CL_PORT_GUARD(st == nullptr, "ALG op 0x14 missing health descriptor")) return pc + 4U;
+  const int32_t max_hp = rd_i16(st, 0U);
+  if (CL_PORT_GUARD(max_hp == 0, "ALG op 0x14 zero maximum health")) return pc + 4U;
+  const int32_t ratio = (static_cast<int32_t>(rd_i16(tgt, 0x1e0cU)) * 4096) / max_hp;
   const int16_t thresh = rd_i16(pc, 2U);
   const bool hit = (thresh < 0) ? (ratio < -static_cast<int32_t>(thresh))
                                 : (ratio > static_cast<int32_t>(thresh));
@@ -5294,9 +6839,12 @@ extern "C" uint8_t* CL_CDECL alg_op_17_18_dist_jump(uint8_t* act, uint8_t* pc) {
   diff[1] = 0.0f;
   const float* rt = reinterpret_cast<const float*>(cl_ptr32_decode<uint8_t>(rd_u32(tgt, 0x1e28U)));
   const float* ra = reinterpret_cast<const float*>(cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e28U)));
-  const float d = CL_Vec3_LengthProxy(diff) - ((rt ? rt[0] : 0.0f) + (ra ? ra[0] : 0.0f));
+  // 0x0050131a..0x0050132c dereferences both radius descriptors directly.
+  if (CL_PORT_GUARD(!rt || !ra, "ALG distance jump missing radius descriptor")) return pc + 4U;
+  const float d = CL_Vec3_LengthProxy(diff) - (rt[0] + ra[0]);
   const float thresh = static_cast<float>(rd_i16(pc, 2U));
-  const uint32_t is_less = (d < thresh) ? 1U : 0U;
+  // 0x0050133d..0x00501346 tests x87 C0, set for both below and unordered.
+  const uint32_t is_less = (d < thresh || std::isunordered(d, thresh)) ? 1U : 0U;
   if ((mode ^ is_less) != 0U) {
     return alg_jump_state(act, pc[1]);
   }
@@ -5349,7 +6897,10 @@ extern "C" uint8_t* CL_CDECL alg_op_1c_rand_orbit(uint8_t* act, uint8_t* pc) {
   act[0x2b9] = static_cast<uint8_t>(mode);
   const uint16_t span = rd_u16(pc, 4U);
   const int16_t base = rd_i16(pc, 2U);
-  const uint16_t extra = (span != 0U) ? static_cast<uint16_t>(CL_Alg_Rand16() % span) : 0U;
+  const uint16_t random = CL_Alg_Rand16();
+  // 0x004fee37..0x004fee47 calls the RNG and divides by the unguarded span.
+  if (CL_PORT_GUARD(span == 0U, "ALG random orbit zero span")) return pc + 6U;
+  const uint16_t extra = static_cast<uint16_t>(random % span);
   act[0x296] = 1U;
   wr_u32(act, 0x28cU, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbOrbitTarget)));
   wr_u32(act, 0x29cU, cl_ptr32_encode(pc + 6U));
@@ -5406,8 +6957,12 @@ extern "C" uint8_t* CL_CDECL alg_op_1f_home_anchor(uint8_t* act, uint8_t* pc) {
       return pc + 2U;
     }
     const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
+    // 0x004ffb61..0x004ffb6f reads descriptor byte 5 before copying the anchor.
+    // With missing port data, use the home proximity threshold from 0x004ffb41.
+    const float radius = CL_PORT_GUARD(!desc, "ALG home seek missing movement descriptor")
+                             ? 1.0f : static_cast<float>(desc[5]);
     std::memcpy(act + 0x254U, act + 0x264U, 16U);
-    wr_f32(act, 0x27cU, desc ? static_cast<float>(desc[5]) : 0.0f);
+    wr_f32(act, 0x27cU, radius);
     act[0x2b9] = mode;
     act[0x296] = 1U;
     wr_u16(act, 0x298U, rd_u16(act, 0x2ceU));
@@ -5426,7 +6981,10 @@ extern "C" uint8_t* CL_CDECL alg_op_1f_home_anchor(uint8_t* act, uint8_t* pc) {
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_20_rand_wait(uint8_t* act, uint8_t* pc) {
   const uint16_t span = rd_u16(pc, 4U);
-  const uint16_t r = (span != 0U) ? static_cast<uint16_t>(CL_Alg_Rand16() % span) : 0U;
+  const uint16_t random = CL_Alg_Rand16();
+  // 0x004fde11..0x004fde24 calls the RNG and divides by the script span.
+  if (CL_PORT_GUARD(span == 0U, "ALG random wait zero span")) return pc + 6U;
+  const uint16_t r = static_cast<uint16_t>(random % span);
   act[0x296] = 0U;
   wr_u32(act, 0x28cU, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbWait)));
   wr_u32(act, 0x29cU, cl_ptr32_encode(pc + 6U));
@@ -5570,7 +7128,10 @@ extern "C" uint8_t* CL_CDECL alg_op_2b_seek_world_pos(uint8_t* act, uint8_t* pc)
   wr_f32(act, 0x258U, static_cast<float>(rd_i16(pc, 4U)));
   wr_f32(act, 0x25cU, static_cast<float>(rd_i16(pc, 6U)));
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-  wr_f32(act, 0x27cU, desc ? static_cast<float>(desc[5]) : 0.0f);
+  // 0x004ff3eb..0x004ff43e reads the descriptor and installs the seek.
+  // If port data is missing, retain the previous radius and still set up the move.
+  if (!CL_PORT_GUARD(!desc, "ALG world seek missing movement descriptor"))
+    wr_f32(act, 0x27cU, static_cast<float>(desc[5]));
   act[0x296] = 1U;
   act[0x2b9] = pc[1];
   wr_u16(act, 0x298U, rd_u16(act, 0x2ceU));
@@ -5603,8 +7164,11 @@ extern "C" uint8_t* CL_CDECL alg_op_2d_flag_jump(uint8_t* act, uint8_t* pc) {
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_2e_hp_group(uint8_t* act, uint8_t* pc) {
   const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
-  const int32_t max_hp = st ? rd_i16(st, 0U) : 1;
-  const int32_t ratio = (max_hp != 0) ? ((static_cast<int32_t>(rd_i16(act, 0x1e0cU)) << 12) / max_hp) : 0;
+  // 0x004fe2f5..0x004fe309 dereferences the descriptor and uses signed idiv.
+  if (CL_PORT_GUARD(!st, "ALG HP group missing health descriptor")) return pc + 4U;
+  const int32_t max_hp = rd_i16(st, 0U);
+  if (CL_PORT_GUARD(max_hp == 0, "ALG HP group zero max HP")) return pc + 4U;
+  const int32_t ratio = (static_cast<int32_t>(rd_i16(act, 0x1e0cU)) * 4096) / max_hp;
   if (ratio > static_cast<int32_t>(rd_u16(pc, 2U))) {
     CL_Alg_SetGroup(act, pc[1]);
   }
@@ -5711,9 +7275,12 @@ extern "C" uint8_t* CL_CDECL alg_op_34_clr_hit_cnt(uint8_t* act, uint8_t* pc) {
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_35_hp_phase(uint8_t* act, uint8_t* pc) {
   const uint8_t* st = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
-  const uint32_t denom = st ? static_cast<uint32_t>(static_cast<int32_t>(rd_i16(st, 0U)) + 1) : 1U;
+  // 0x0050075d..0x0050076d directly reads the descriptor and divides.
+  if (CL_PORT_GUARD(st == nullptr, "ALG health phase missing descriptor")) return pc + 12U;
+  const uint32_t denom = static_cast<uint32_t>(static_cast<int32_t>(rd_i16(st, 0U)) + 1);
+  if (CL_PORT_GUARD(denom == 0U, "ALG health phase zero divisor")) return pc + 12U;
   const uint32_t hp = static_cast<uint32_t>(static_cast<int32_t>(rd_i16(act, 0x1e0cU)));
-  const uint8_t phase = static_cast<uint8_t>(9U - ((hp * 10U) / (denom ? denom : 1U)));
+  const uint8_t phase = static_cast<uint8_t>(9U - ((hp * 10U) / denom));
   if (act[0x2c3] != phase) {
     act[0x2c3] = phase;
   } else if (pc[1] == 0U) {
@@ -5748,6 +7315,8 @@ extern "C" uint8_t* CL_CDECL alg_op_37_flag_1e44(uint8_t* act, uint8_t* pc) {
 extern "C" uint8_t* CL_CDECL alg_op_38_gen_check(uint8_t* act, uint8_t* pc) {
   const uint8_t* gen = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
   const uint8_t arg = pc[2];
+  // 0x0050106c..0x005010a2 dereferences the generator only for selectors 0..3.
+  if (pc[1] <= 3U && CL_PORT_GUARD(!gen, "ALG generator check missing generator")) return pc + 4U;
   bool cond = false;
   switch (pc[1]) {
     case 0U: cond = (gen[0xac] <= arg); break;
@@ -5775,24 +7344,28 @@ extern "C" uint8_t* CL_CDECL alg_op_39_signal_jump(uint8_t* act, uint8_t* pc) {
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_3a_send_signal(uint8_t* act, uint8_t* pc) {
   const uint8_t* gen = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
-  if (gen) {
-    const uint8_t idx = pc[1];
-    const uint8_t val = pc[2];
-    if (idx == 0xffU) {
-      uint32_t rem = gen[0xac];
-      size_t off = 0x58U;
-      while (rem != 0U && off < 0x98U) {
-        uint8_t* member = cl_ptr32_decode<uint8_t>(rd_u32(gen, off));
-        off += 4U;
-        if (member) {
-          member[0x2c5] = val;
-          --rem;
-        }
+  // 0x004fe2a3/0x004fe2cd dereference the generator for either selector.
+  if (CL_PORT_GUARD(!gen, "ALG send signal missing generator")) return pc + 4U;
+  const uint8_t idx = pc[1];
+  const uint8_t val = pc[2];
+  if (idx == 0xffU) {
+    uint32_t rem = gen[0xac];
+    size_t off = 0x58U;
+    // 0x004fe2b3..0x004fe2c5 scans until the recorded member count is reached.
+    while (rem != 0U) {
+      // Port-data guard: +0xac is the count byte, not another pointer slot
+      // (spawner initialization 0x00506e20); never interpret it as a handle.
+      if (CL_PORT_GUARD(off >= 0xacU, "ALG send signal member scan overrun")) break;
+      uint8_t* member = cl_ptr32_decode<uint8_t>(rd_u32(gen, off));
+      off += 4U;
+      if (member) {
+        member[0x2c5] = val;
+        --rem;
       }
-    } else {
-      uint8_t* member = cl_ptr32_decode<uint8_t>(rd_u32(gen, 0x58U + static_cast<size_t>(idx) * 4U));
-      if (member) member[0x2c5] = val;
     }
+  } else {
+    uint8_t* member = cl_ptr32_decode<uint8_t>(rd_u32(gen, 0x58U + static_cast<size_t>(idx) * 4U));
+    if (member) member[0x2c5] = val;
   }
   return pc + 4U;
 }
@@ -5858,19 +7431,25 @@ extern "C" uint8_t* CL_CDECL alg_op_41_mask_197(uint8_t* act, uint8_t* pc) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_42_timed_orbit(uint8_t* act, uint8_t* pc) {
-  auto rand_sym = [&](size_t off) -> float {
+  auto rand_sym = [&](size_t off, float* out) -> bool {
     const uint32_t span = rd_u16(pc, off);
-    if (span == 0U) return 0.0f;
     const uint32_t r = CL_Rand16() & 0xffffU;
-    return static_cast<float>(static_cast<int32_t>(r % (span * 2U)) - static_cast<int32_t>(span));
+    // 0x004ff5e1..0x004ff647 calls RNG before each signed division.
+    if (CL_PORT_GUARD(span == 0U, "ALG timed orbit zero span")) return false;
+    *out = static_cast<float>(static_cast<int32_t>(r % (span * 2U)) - static_cast<int32_t>(span));
+    return true;
   };
-  wr_f32(act, 0x254U, rand_sym(2U));
-  wr_f32(act, 0x258U, rand_sym(4U));
-  wr_f32(act, 0x25cU, rand_sym(6U));
+  for (size_t i = 0; i < 3U; ++i) {
+    float offset;
+    if (!rand_sym(2U + i * 2U, &offset)) return pc + 12U;
+    wr_f32(act, 0x254U + i * 4U, offset);
+  }
   wr_u32(act, 0x2a4U, cl_ptr32_encode(pc));
   wr_u16(act, 0x298U, rd_u16(pc, 8U));
   const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-  wr_f32(act, 0x27cU, desc ? static_cast<float>(desc[5]) : 0.0f);
+  // 0x004ff649..0x004ff678 directly reads descriptor byte +5.
+  if (CL_PORT_GUARD(!desc, "ALG timed orbit missing descriptor")) return pc + 12U;
+  wr_f32(act, 0x27cU, static_cast<float>(desc[5]));
   act[0x296] = 1U;
   act[0x2b9] = pc[1];
   wr_u32(act, 0x28cU, cl_ptr32_encode(reinterpret_cast<void*>(&CL_Alg_CbStrafePoint)));
@@ -5889,7 +7468,8 @@ extern "C" uint8_t* CL_CDECL alg_op_43_target_ctrl(uint8_t* act, uint8_t* pc) {
     if (!new_tgt) return; // 0x5015cd: test %edi,%edi; je 0x501712
     wr_u32(act, 0x284U, rd_u32(new_tgt, 0U));
     const uint8_t* desc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1dc8U));
-    if (desc && desc[3] != 0U) ++new_tgt[0x2bb];
+    // 0x00501587/0x0050161e/0x00501705 read descriptor byte 3.
+    if (!CL_PORT_GUARD(!desc, "ALG assign target missing descriptor") && desc[3] != 0U) ++new_tgt[0x2bb];
   };
   switch (pc[1]) {
     case 0U: act[0x2bc] = 0U; break;
@@ -5911,6 +7491,8 @@ extern "C" uint8_t* CL_CDECL alg_op_43_target_ctrl(uint8_t* act, uint8_t* pc) {
       [[fallthrough]];
     case 5U: {
       const uint8_t* hdr = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x2b4U));
+      // 0x0050165b..0x00501666 dereferences the ALG header directly.
+      if (CL_PORT_GUARD(!hdr, "ALG target acquisition missing header")) return pc + 2U;
       const uint32_t n = CL_Enemy_FindNearestTarget(act, 0.0f, rd_f32(hdr, 0x0cU), -1.0f);
       const uint8_t* vis = enemy_vis_u8(0x00b1db90U);
       for (uint32_t i = 0U; i < n; ++i) {
@@ -6032,14 +7614,14 @@ extern "C" uint8_t* CL_CDECL alg_op_49_dodge(uint8_t* act, uint8_t* pc) {
 // @vita: yes
 extern "C" uint8_t* CL_CDECL alg_op_4a_move_gen(uint8_t* act, uint8_t* pc) {
   uint8_t* gen = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x288U));
-  if (gen) {
-    std::memcpy(gen + 0x00U, act + 0x750U, 16U);
-    wr_f32(gen, 0x00U, rd_f32(gen, 0x00U) + static_cast<float>(rd_i16(pc, 2U)));
-    wr_f32(gen, 0x04U, rd_f32(gen, 0x04U) + static_cast<float>(rd_i16(pc, 4U)));
-    wr_f32(gen, 0x08U, rd_f32(gen, 0x08U) + static_cast<float>(rd_i16(pc, 6U)));
-    std::memcpy(gen + 0x10U, gen + 0x00U, 16U);
-    std::memcpy(gen + 0x30U, gen + 0x00U, 16U);
-  }
+  // 0x00501856..0x00501879 writes through the generator unconditionally.
+  if (CL_PORT_GUARD(!gen, "ALG move generator missing generator")) return pc + 8U;
+  std::memcpy(gen + 0x00U, act + 0x750U, 16U);
+  wr_f32(gen, 0x00U, rd_f32(gen, 0x00U) + static_cast<float>(rd_i16(pc, 2U)));
+  wr_f32(gen, 0x04U, rd_f32(gen, 0x04U) + static_cast<float>(rd_i16(pc, 4U)));
+  wr_f32(gen, 0x08U, rd_f32(gen, 0x08U) + static_cast<float>(rd_i16(pc, 6U)));
+  std::memcpy(gen + 0x10U, gen + 0x00U, 16U);
+  std::memcpy(gen + 0x30U, gen + 0x00U, 16U);
   return pc + 8U;
 }
 
@@ -6192,13 +7774,12 @@ static const AlgOpFn kAlgOpTable_00602bdc[0x4f] = {
 extern "C" void CL_CDECL CL_Alg_RunVm(void* actor) {
   uint8_t* act = static_cast<uint8_t*>(actor);
   uint8_t* pc = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x29cU));
-  int guard = 0;
-  while (pc != nullptr && guard < 256) { // 0x5019db: test %eax,%eax; jne 0x5019cb
-    ++guard;
+  if (CL_PORT_GUARD(pc == nullptr, "ALG VM received a null script pointer")) return;
+  do { // 0x005019cb..0x005019dd: dispatch until the handler returns null.
     const uint8_t op = pc[0];
-    if (op >= 0x4fU) break;
+    if (CL_PORT_GUARD(op >= 0x4fU, "ALG VM opcode outside translated dispatch table")) return;
     pc = kAlgOpTable_00602bdc[op](act, pc);
-  }
+  } while (pc != nullptr);
 }
 
 // 0x00501ba0 FUN_00501ba0 (CL_Alg_ResumeOrPick)
@@ -6454,9 +8035,16 @@ extern "C" void CL_CDECL CL_Enemy_TickCore_004779e0(void* actor) {
     act[0x1f] |= 0x80U;
     CL_Enemy_AiStep(act);
     const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
-    const uint32_t* ticks = cl_ptr32_decode<const uint32_t>(rd_u32(desc, 0x5cU));
-    typedef void (CL_CDECL* StateFn)(void*);
-    reinterpret_cast<StateFn>(cl_ptr32_decode<void>(ticks[act[0x1df7]]))(act);
+    // 0x00477a8b..0x00477a9d indexes the descriptor tick table with the
+    // complete unsigned state byte; the original has no 18-state limit.
+    if (!CL_PORT_GUARD(!desc, "enemy tick missing descriptor")) {
+      const uint32_t* ticks = cl_ptr32_decode<const uint32_t>(rd_u32(desc, 0x5cU));
+      if (!CL_PORT_GUARD(!ticks, "enemy tick missing state table")) {
+        typedef void (CL_CDECL* StateFn)(void*);
+        StateFn fn = reinterpret_cast<StateFn>(cl_ptr32_decode<void>(ticks[act[0x1df7]]));
+        if (!CL_PORT_GUARD(!fn, "enemy tick missing state callback")) fn(act);
+      }
+    }
     if (act[0x1d4] != 0U) {
       act[0x1d3] = act[0x1d4];
       act[0x1d4] = 0U;
@@ -6927,7 +8515,8 @@ extern "C" uint32_t CL_CDECL CL_Player_CheckSwordHit(void* actor) {
         CL_Actor_SetState(act, 0x10U);
         return 1U;
       }
-      CL_Unk004537d0(act, static_cast<int32_t>(static_cast<int8_t>(next_act)));
+      // 0x00453fa6 masks EAX to 0xff before passing the queued action.
+      CL_Unk004537d0(act, static_cast<int32_t>(next_act));
       return 1U;
     }
     if ((static_cast<uint32_t>(frm) - static_cast<uint32_t>(row.strike_start) <=

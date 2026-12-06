@@ -520,11 +520,10 @@ extern "C" void CL_CDECL CL_Msg_InitCache(void) {
   CL_GLOBAL_VAR(int32_t, g_MsgLruSeq, 0x006732ac) = 1;
   CL_GLOBAL_VAR(uint32_t, g_MsgColor, 0x006732b8) = 0x70606060U;
   CL_GLOBAL_VAR(uint8_t, g_MsgDrawActive, 0x006732c0) = 0U;
-  int32_t* ids = CL_GLOBAL_PTR(int32_t, g_MsgSlotIds, 0x006732c4);
-  int32_t* lrus = CL_GLOBAL_PTR(int32_t, g_MsgSlotLru, 0x006732c8);
+  CLMsgSlot* slots = CL_GLOBAL_PTR(CLMsgSlot, g_MsgSlots, 0x006732c4);
   for (int i = 0; i < 8; ++i) {
-    ids[i] = -1;
-    lrus[i] = 0;
+    slots[i].id = -1;
+    slots[i].lru = 0;
   }
   CL_Msg_ResetPos();
   CL_Msg_FreeAllTextures();
@@ -559,23 +558,22 @@ extern "C" uint32_t CL_CDECL CL_Iht_LoadToSlot(int32_t iht_id, int32_t slot) {
 // @vita: yes
 extern "C" int32_t CL_CDECL CL_Msg_GetOrLoadSlot(int32_t iht_id) {
   if (iht_id == -1) return -1;
-  int32_t* ids = CL_GLOBAL_PTR(int32_t, g_MsgSlotIds, 0x006732c4);
-  int32_t* lrus = CL_GLOBAL_PTR(int32_t, g_MsgSlotLru, 0x006732c8);
+  CLMsgSlot* slots = CL_GLOBAL_PTR(CLMsgSlot, g_MsgSlots, 0x006732c4);
   int32_t& seq = CL_GLOBAL_VAR(int32_t, g_MsgLruSeq, 0x006732ac);
   int32_t oldest_idx = 0;
-  int32_t oldest_val = lrus[0];
+  int32_t oldest_val = slots[0].lru;
   for (int i = 0; i < 8; ++i) {
-    if (ids[i] == iht_id) {
-      lrus[i] = seq++;
+    if (slots[i].id == iht_id) {
+      slots[i].lru = seq++;
       return i;
     }
-    if (lrus[i] < oldest_val) {
-      oldest_val = lrus[i];
+    if (slots[i].lru < oldest_val) {
+      oldest_val = slots[i].lru;
       oldest_idx = i;
     }
   }
-  ids[oldest_idx] = iht_id;
-  lrus[oldest_idx] = seq++;
+  slots[oldest_idx].id = iht_id;
+  slots[oldest_idx].lru = seq++;
   if (CL_Iht_LoadToSlot(iht_id, oldest_idx) != 0U) {
     return oldest_idx;
   }
@@ -991,10 +989,20 @@ extern "C" void CL_CDECL CL_Save_CommitWorkToLive(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Save_ApplyLoadedToGame(void) {
+  extern void CL_CDECL CL_Save_UnpackSlot(void);
   const uint8_t* sys = CL_GLOBAL_PTR(uint8_t, g_SaveSysBuf, 0x00ad7528);
   memcpy(CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410), sys + 0x410, 0x30U);
-  memcpy(CL_GLOBAL_PTR(uint32_t, g_OptionData, 0x00afc6c0), sys + 0x450, 0x1200U);
+#if defined(CL_WIN32_HOOK)
+  memcpy(reinterpret_cast<void*>(0x00ad03e8), sys + 0x440, 16U);
+#else
   CL_GLOBAL_VAR(uint8_t, g_SaveFilePresent, 0x00ad03e8) = sys[0x440];
+  CL_GLOBAL_VAR(uint8_t, g_SaveClearArcia, 0x00ad03e9)  = sys[0x441];
+  CL_GLOBAL_VAR(uint8_t, g_SaveClearNorm, 0x00ad03ea)   = sys[0x442];
+  CL_GLOBAL_VAR(uint8_t, g_Slot3LoadedFlag, 0x00ad03eb) = sys[0x443];
+  CL_GLOBAL_VAR(uint8_t, g_ModeUnlockFlag, 0x00ad03ec)  = sys[0x444];
+#endif
+  memcpy(CL_GLOBAL_PTR(uint32_t, g_OptionData, 0x00afc6c0), sys + 0x450, 0x1200U);
+  CL_Save_UnpackSlot();
 }
 
 // 0x00407da0 FUN_00407da0
@@ -1032,6 +1040,9 @@ extern "C" void CL_CDECL CL_McSys_UnloadSprites(void) {
 // @vita: yes
 extern "C" void CL_CDECL CL_McCheck_ResetState(void) {
   CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656) = 0U;
+#if !defined(CL_WIN32_HOOK)
+  CL_GLOBAL_VAR(uint32_t, g_McSlotCursor_00677658, 0x00677658) = 0U;
+#endif
 }
 
 // 0x00428a60 FUN_00428a60
@@ -1506,7 +1517,7 @@ extern "C" uint32_t CL_CDECL CL_McState_Tick(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_McCheck_Tick(void) {
-  uint32_t& st = CL_GLOBAL_VAR(uint32_t, g_McSaveCheckState, 0x00677656);
+  uint16_t& st = CL_GLOBAL_VAR(uint16_t, g_McSaveCheckState, 0x00677656);
   switch (st) {
     case 0:
       CL_Msg_SetPos(0, 0xb0);
@@ -1542,7 +1553,7 @@ extern "C" uint32_t CL_CDECL CL_Sound_ResetStreams(void);
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Title_ResetBgState(void) {
-  CL_Title_StopMovie();
+  CL_Title_StopMovie(); // 0x004194e0 calls 0x00403e20 (jmp 0x00404130)
 #if defined(CL_VITA)
   CL_GLOBAL_VAR(int32_t, g_TitleSubTimer, 0x00673df4) = 8;
 #else
@@ -1566,9 +1577,10 @@ extern "C" void CL_CDECL CL_Title_UnloadSubSprite(void) {
 // @vita: yes
 extern "C" void CL_CDECL CL_Title_LoadSubSprite(const char* path) {
   CL_Title_UnloadSubSprite();
+  if (!path) return;
   if (strlen(path) < 0x100U) {
     if (CL_2DSprite_LoadFile(title_sub_sprite(), path) != 0U) {
-      snprintf(CL_GLOBAL_PTR(char, g_TitleSubPath, 0x00673c80), 260, "%s", path);
+      snprintf(CL_GLOBAL_PTR(char, g_TitleSubPath, 0x00673c80), 0x100U, "%s", path);
       CL_GLOBAL_VAR(uint8_t, g_TitleSubLoaded, 0x00673df1) = 1U;
     }
   }
@@ -1921,11 +1933,17 @@ extern "C" void CL_CDECL CL_Title_ApplyBootConfig(void) {
 }
 
 // 0x0041f4c0 FUN_0041f4c0
+// Disassembly: 0x0041f4c0..0x0041f544
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Option_Enter(void) {
-  CL_GLOBAL_VAR(uint8_t, g_OptScreenDone, 0x00674336) = 0U;
+  uint8_t* opt = reinterpret_cast<uint8_t*>(
+      CL_GLOBAL_PTR(uint32_t, g_OptPageState_00674328, 0x00674328));
+  memset(opt + 0x0e, 0, 10U); // 0x0041f4c3..0x0041f4d2: zero 0x00674336..0x0067433f
+  memset(opt + 0x1a, 0, 2U);  // 0x0041f4d8: zero 0x00674342
   CL_MsgBox_Open(0x0f);
+  memcpy(CL_GLOBAL_PTR(uint32_t, g_CfgSnap_00673f80, 0x00673f80),
+         CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410), 0x0cU * 4U); // 0x0041f4f5..0x0041f504
   return 0U;
 }
 
@@ -2042,6 +2060,7 @@ extern "C" void CL_CDECL CL_Title_MenuState(void) {
   switch (sub) {
     case 0: {
       CL_Mouse_ClearClicks();
+      CL_GLOBAL_VAR(uint8_t, g_TitleEnterPressed, 0x00673df8) = 0U;
       CL_GLOBAL_VAR(int32_t, g_TitleCursorIdx, 0x00673c68) = 0;
       CL_GLOBAL_VAR(int32_t, g_TitleMenuCount, 0x00673c70) = 0;
       CL_GLOBAL_VAR(int32_t, g_TitleScrollOffset, 0x00673c74) = 0;
@@ -2464,6 +2483,7 @@ extern "C" int32_t CL_CDECL CL_Title_DrawNewGameSubMenu(void) {
   uint8_t* t = cur_task_ptr();
   int16_t sub = *reinterpret_cast<int16_t*>(t + 0x18);
   sub = static_cast<int16_t>(static_cast<int32_t>(sub) % 6);
+  if (sub < 0) sub = static_cast<int16_t>(sub + 6);
   *reinterpret_cast<int16_t*>(t + 0x18) = sub;
   const int16_t cur = *reinterpret_cast<int16_t*>(t + 0x1a);
 
@@ -2742,6 +2762,107 @@ extern "C" void CL_CDECL CL_Title_ContinueState(void) {
   }
 }
 
+// 0x0041a640 / case 12 of 0x00419410 (CL_Title_QuitConfirmState)
+// Handles YES/NO confirmation entered via Circle on Title or selecting QUIT GAME,
+// returning cleanly to CL_Title_MenuState case 1 without resetting Title state or movie.
+// @verified: emu_ab
+// @vita: yes
+extern "C" void CL_CDECL CL_Title_QuitConfirmState(void) {
+  extern int32_t   CL_CDECL CL_Title_DrawQuitConfirm0041a910(void);
+  extern uintptr_t CL_CDECL CL_GetMainHwnd(void);
+  extern void      CL_CDECL CL_Bgm_FadeOutThunk(int32_t fade_frames);
+  extern void      CL_CDECL CL_Bgm_StopThunk(void);
+
+  uint8_t* t = cur_task_ptr();
+  uint16_t& step = *reinterpret_cast<uint16_t*>(t + 0x0c);
+  int16_t& cur = *reinterpret_cast<int16_t*>(t + 0x1a);
+  int16_t& wait = *reinterpret_cast<int16_t*>(t + 0x1c);
+  uint32_t* trig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8);
+  const uint32_t* rep = CL_GLOBAL_PTR(uint32_t, g_PadBtnRepeatArr, 0x00ad9cf0);
+
+  if (step == 0U) {
+    cur = 1; // Default to "NO"
+    wait = 4;
+    step = 2U;
+    CL_Mouse_ClearClicks();
+  } else if (step == 3U) {
+    CL_Title_DrawMenu();
+    CL_Title_ClearSubStates();
+    *reinterpret_cast<uint16_t*>(t + 0x0a) = 2U;
+    *reinterpret_cast<uint16_t*>(t + 0x0c) = 1U;
+    return;
+  } else if (step == 4U) {
+    CL_Title_DrawQuitConfirm0041a910();
+    CL_Fade_StartOut(1);
+    CL_Bgm_FadeOutThunk(0x1e0);
+    step = 5U;
+    return;
+  } else if (step == 5U) {
+    CL_Title_DrawQuitConfirm0041a910();
+    if (CL_ScreenFade_RunOutFrame() != 0U) {
+      CL_Title_ResetBgState();
+      CL_Bgm_StopThunk();
+      cl_plat_post_quit_message(reinterpret_cast<void*>(CL_GetMainHwnd()), 0);
+      step = 6U;
+    }
+    return;
+  } else if (step != 2U) {
+    return;
+  }
+
+  const int32_t cnt = CL_Title_DrawQuitConfirm0041a910();
+  if (CL_Mouse_GetRightClick() != 0U) {
+    CL_Mouse_ClearClicks();
+    trig[0] |= 0x20U;
+  }
+  if (CL_Mouse_HasMoved() == 1U) {
+    const int32_t prev_cur = cur;
+    const int32_t hit = CL_Title_MouseHitMenu(0x137);
+    if (hit >= 0 && hit < cnt) {
+      cur = static_cast<int16_t>(hit);
+    }
+    if (static_cast<int32_t>(cur) != prev_cur) {
+      CL_Sfx_PlayStub(0U, 0xffffffffU, 0xffffffffU, 0xffffffffU);
+    }
+  }
+  if (CL_Mouse_GetLeftClick() != 0U) {
+    const int32_t hit = CL_Title_MouseHitMenu(0x137);
+    if (hit >= 0 && hit < cnt) {
+      trig[0] |= 0x880U;
+    }
+    CL_Mouse_ClearClicks();
+  }
+  if (wait > 0) {
+    --wait;
+    return;
+  }
+  if ((rep[0] & 0x1000U) != 0U) {
+    --cur;
+    if (cur < 0) {
+      cur = 0;
+    } else {
+      CL_Sound_PlaySe(0, -1, -1, -1);
+    }
+  }
+  if ((rep[0] & 0x4000U) != 0U) {
+    ++cur;
+    if (static_cast<int32_t>(cur) >= cnt) {
+      cur = static_cast<int16_t>(cnt - 1);
+    } else {
+      CL_Sound_PlaySe(0, -1, -1, -1);
+    }
+  }
+  if ((trig[0] & 0x880U) != 0U) {
+    CL_Sound_PlaySe(0x100, -1, -1, -1);
+    step = (cur == 0) ? 4U : 3U;
+    return;
+  }
+  if ((trig[0] & 0x20U) != 0U) {
+    CL_Sound_PlaySe(0x500, -1, -1, -1);
+    step = 3U;
+  }
+}
+
 // 0x00419410 FUN_00419410 (CL_Title_UpdateFrame)
 // @verified: emu_ab
 // @vita: yes
@@ -2762,6 +2883,7 @@ extern "C" void CL_CDECL CL_Title_UpdateFrame(void) {
     case 9: CL_Title_NewGameMenuState(); break;
     case 10: CL_Title_SubActionReturn(); break;
     case 11: CL_Title_ContinueState(); break;
+    case 12: CL_Title_QuitConfirmState(); break;
     default:
       CL_Title_ClearSubStates();
       *reinterpret_cast<uint16_t*>(t + 0x0a) = 2U;
@@ -2886,6 +3008,7 @@ extern "C" void CL_CDECL CL_Stage_DrawResultHintMsg(int32_t stage_idx) {
     145, 144, 137, 132, 138, 140, 143, 141, 139, 142, 134, 133, 135, 136, 130
   };
   CL_Title_DrawSubSprite();
+  if (stage_idx < 0 || stage_idx >= 15) return;
   CL_Msg_SetId(kStageHintMsg_005ba7c0[stage_idx]);
   CL_Msg_DrawWindow();
 }
@@ -2944,19 +3067,30 @@ extern "C" void CL_CDECL CL_ItemIcon_Unload(void) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_ItemIcon_Draw(int32_t item_id) {
-  static const char* const kItemTexPaths_005ba8b4[8] = {
-    "TIM\\item\\ITM_00.tm2",
-    "TIM\\item\\ITM_01.tm2",
-    "TIM\\item\\ITM_02.tm2",
-    "TIM\\item\\ITM_03.tm2",
-    "TIM\\item\\ITM_04.tm2",
-    "TIM\\item\\ITM_05.tm2",
-    "TIM\\item\\ITM_06.tm2",
-    "TIM\\item\\ITM_07.tm2",
+  static const char* const kItemTexPaths_005ba8b4[64] = {
+    "TIM\\item\\ITM_00.tm2", "TIM\\item\\ITM_01.tm2", "TIM\\item\\ITM_02.tm2", "TIM\\item\\ITM_03.tm2",
+    "TIM\\item\\ITM_04.tm2", "TIM\\item\\ITM_05.tm2", "TIM\\item\\ITM_06.tm2", "TIM\\item\\ITM_07.tm2",
+    "TIM\\item\\ITM_08.tm2", "TIM\\item\\ITM_09.tm2", "TIM\\item\\ITM_10.tm2", "TIM\\item\\ITM_11.tm2",
+    "TIM\\item\\ITM_12.tm2", "TIM\\item\\ITM_13.tm2", "TIM\\item\\ITM_14.tm2", "TIM\\item\\ITM_15.tm2",
+    "TIM\\item\\ITM_16.tm2", "TIM\\item\\ITM_17.tm2", "TIM\\item\\ITM_18.tm2", "TIM\\item\\ITM_19.tm2",
+    "TIM\\item\\ITM_20.tm2", "TIM\\item\\ITM_21.tm2", "TIM\\item\\ITM_22.tm2", "TIM\\item\\ITM_23.tm2",
+    "TIM\\item\\ITM_24.tm2", "TIM\\item\\ITM_25.tm2", "TIM\\item\\ITM_26.tm2", "TIM\\item\\ITM_27.tm2",
+    "TIM\\item\\ITM_28.tm2", "TIM\\item\\ITM_29.tm2", "TIM\\item\\ITM_30.tm2", "TIM\\item\\ITM_31.tm2",
+    "TIM\\item\\ITM_32.tm2", "TIM\\item\\ITM_33.tm2", "TIM\\item\\ITM_34.tm2", "TIM\\item\\ITM_35.tm2",
+    "TIM\\item\\ITM_36.tm2", "TIM\\item\\ITM_37.tm2", "TIM\\item\\ITM_38.tm2", "TIM\\item\\ITM_39.tm2",
+    "TIM\\item\\ITM_40.tm2", "TIM\\item\\ITM_41.tm2", "TIM\\item\\ITM_42.tm2", "TIM\\item\\ITM_43.tm2",
+    "TIM\\item\\ITM_44.tm2", "TIM\\item\\ITM_45.tm2", "TIM\\item\\ITM_46.tm2", "TIM\\item\\ITM_47.tm2",
+    "TIM\\item\\ITM_48.tm2", "TIM\\item\\ITM_49.tm2", "TIM\\item\\ITM_50.tm2", "TIM\\item\\ITM_51.tm2",
+    "TIM\\item\\ITM_52.tm2", "TIM\\item\\ITM_53.tm2", "TIM\\item\\ITM_54.tm2", "TIM\\item\\ITM_55.tm2",
+    "TIM\\item\\ITM_56.tm2", "TIM\\item\\ITM_57.tm2", "TIM\\item\\ITM_58.tm2", "TIM\\item\\ITM_59.tm2",
+    "TIM\\item\\ITM_60.tm2", "TIM\\item\\ITM_61.tm2", "TIM\\item\\ITM_62.tm2", "TIM\\item\\ITM_63.tm2",
   };
   int32_t& cur_id = CL_GLOBAL_VAR(int32_t, g_ItemIconCurId_005ba9b4, 0x005ba9b4);
   if (item_id < 0) {
     cur_id = -1;
+    return;
+  }
+  if (item_id >= 64) {
     return;
   }
   CL2DSprite* spr = &CL_GLOBAL_VAR(CL2DSprite, g_ItemIconSprite_00675c78, 0x00675c78);

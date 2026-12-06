@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(CL_TARGET "vita" CACHE STRING "Build target: vita | win32_hook | host_test")
+option(CL_REFERENCE_TRACE_ONLY "Build original-game trace proxy without translated game code" OFF)
+option(CL_PTR32_CONSISTENCY "Assert pointer token roundtrip/bounds on 64-bit host" OFF)
+option(CL_VITA3K_SOAK_TEST "Build automated Vita3K all-stages soak test" OFF)
 
 if(CL_TARGET STREQUAL "vita")
   if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
@@ -23,6 +26,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CL_DECOMP_CORE_SOURCES
+  src/framework/cl_trace.cpp
+  src/framework/cl_resolve_miss.cpp
   src/cl_globals.cpp
   src/file_vfs/cl_file_io.cpp
   src/file_vfs/cl_file_obj.cpp
@@ -59,7 +64,12 @@ set(CL_DECOMP_CORE_SOURCES
   src/player/cl_player_cloth.cpp
   src/player/cl_player_state.cpp
   src/enemy/cl_enemy_ai.cpp
+  src/enemy/cl_enemy_sp_extra.cpp
+  src/enemy/cl_boss_handlers_a.cpp
+  src/enemy/cl_boss_handlers_b.cpp
+  src/enemy/cl_boss_handlers_c.cpp
   src/legion/cl_legion.cpp
+  src/legion/cl_legion_species.cpp
   src/fx/cl_fx_mgr.cpp
   src/sound/cl_sound.cpp
   src/movie/cl_movie.cpp
@@ -68,13 +78,20 @@ set(CL_DECOMP_CORE_SOURCES
 set_source_files_properties(thirdparty/stb_vorbis.c PROPERTIES COMPILE_FLAGS "-w")
 
 if(CL_TARGET STREQUAL "win32_hook")
+  if(CL_REFERENCE_TRACE_ONLY)
+    set(CL_HOOK_SOURCES src/framework/cl_trace.cpp)
+  else()
+    set(CL_HOOK_SOURCES ${CL_DECOMP_CORE_SOURCES} platform/win32_hook/win32_platform.cpp)
+  endif()
   add_library(dinput8 SHARED
-    ${CL_DECOMP_CORE_SOURCES}
+    ${CL_HOOK_SOURCES}
     platform/win32_hook/dllmain.cpp
     platform/win32_hook/hook_engine.cpp
-    platform/win32_hook/win32_platform.cpp
     platform/win32_hook/dinput8.def
   )
+  if(CL_REFERENCE_TRACE_ONLY)
+    target_compile_definitions(dinput8 PRIVATE CL_REFERENCE_TRACE_ONLY)
+  endif()
   set_target_properties(dinput8 PROPERTIES PREFIX "" OUTPUT_NAME "dinput8" SUFFIX ".dll")
   target_compile_definitions(dinput8 PRIVATE CL_WIN32_HOOK WIN32_LEAN_AND_MEAN)
   target_compile_options(dinput8 PRIVATE -O2 -Wall -Wextra -fno-exceptions -fno-rtti)
@@ -83,14 +100,14 @@ if(CL_TARGET STREQUAL "win32_hook")
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/win32_hook
   )
-  target_link_options(dinput8 PRIVATE -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup)
+  target_link_options(dinput8 PRIVATE -static -static-libgcc -static-libstdc++ -Wl,--enable-stdcall-fixup)
   target_link_libraries(dinput8 PRIVATE kernel32 user32 ole32)
 
 elseif(CL_TARGET STREQUAL "vita")
   add_compile_options(
     -O3 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard
     -ftree-vectorize -fno-math-errno -DNDEBUG
-    -ffunction-sections -fdata-sections
+    -ffunction-sections -fdata-sections -fsigned-char -fno-strict-aliasing
     -Wall -Wextra -fno-exceptions -fno-rtti
   )
   add_executable(${PROJECT_NAME}
@@ -103,6 +120,9 @@ elseif(CL_TARGET STREQUAL "vita")
     ../src/audio/dsound_vita.cpp
   )
   target_compile_definitions(${PROJECT_NAME} PRIVATE CL_VITA)
+  if(CL_VITA3K_SOAK_TEST)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE CL_VITA3K_SOAK_TEST CL_STRICT_VA_MISS)
+  endif()
   target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
@@ -159,12 +179,15 @@ elseif(CL_TARGET STREQUAL "vita")
 
   target_link_options(${PROJECT_NAME} PRIVATE
     -Wl,--defsym=__sce_headroom=0x10000
+    -Wl,-u,sceUserMainThreadStackSize
+    -Wl,-u,_newlib_heap_size_user
     -Wl,--gc-sections
     -Wl,--wrap=memcpy,--wrap=memmove,--wrap=memset
   )
-  vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
+  set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
+  vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE STRIPPED)
   vita_create_vpk(${PROJECT_NAME}.vpk "CHLG00002" ${PROJECT_NAME}.self
-    VERSION "00.01"
+    VERSION "01.10"
     NAME "Chaos Legion Vita"
     FILE "${LIVEAREA_DIR}/icon0.png" sce_sys/icon0.png
     FILE "${LIVEAREA_DIR}/pic0.png" sce_sys/pic0.png
@@ -178,9 +201,20 @@ elseif(CL_TARGET STREQUAL "host_test")
     ${CL_DECOMP_CORE_SOURCES}
     unit_tests/test_decomp.cpp
   )
-  target_compile_definitions(test_decomp PRIVATE CL_HOST_TEST)
-  target_compile_options(test_decomp PRIVATE -O2 -Wall -Wextra -Werror)
+  target_compile_definitions(test_decomp PRIVATE CL_HOST_TEST CL_STRICT_VA_MISS CL_STRICT_HITBOX_GUARD)
+  target_compile_options(test_decomp PRIVATE -O2 -Wall -Wextra -Werror -fsigned-char)
   target_include_directories(test_decomp PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+  )
+
+  add_executable(test_all_stages
+    ${CL_DECOMP_CORE_SOURCES}
+    unit_tests/test_all_stages.cpp
+  )
+  target_compile_definitions(test_all_stages PRIVATE CL_HOST_TEST CL_STRICT_VA_MISS CL_STRICT_HITBOX_GUARD)
+  target_compile_options(test_all_stages PRIVATE -O2 -Wall -Wextra -Werror -fsigned-char)
+  target_include_directories(test_all_stages PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
   )
@@ -189,10 +223,71 @@ elseif(CL_TARGET STREQUAL "host_test")
     ${CL_DECOMP_CORE_SOURCES}
     unit_tests/emu_host_bridge.cpp
   )
-  target_compile_definitions(cl_decomp_host PRIVATE CL_HOST_TEST)
-  target_compile_options(cl_decomp_host PRIVATE -O2 -Wall -Wextra -Werror)
+  target_compile_definitions(cl_decomp_host PRIVATE CL_HOST_TEST CL_STRICT_VA_MISS)
+  target_compile_options(cl_decomp_host PRIVATE -O2 -Wall -Wextra -Werror -fsigned-char)
   target_include_directories(cl_decomp_host PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
   )
+endif()
+
+if(CL_TARGET STREQUAL "host_test")
+  add_executable(test_audit_infra unit_tests/test_audit_infra.cpp src/framework/cl_resolve_miss.cpp)
+  target_include_directories(test_audit_infra PRIVATE include)
+  target_compile_definitions(test_audit_infra PRIVATE CL_HOST_TEST CL_STRICT_VA_MISS)
+  target_compile_options(test_audit_infra PRIVATE -Wall -Wextra -Werror)
+endif()
+
+if(CL_TARGET STREQUAL "host_test")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  enable_testing()
+  add_test(NAME audit_infra COMMAND test_audit_infra)
+  add_test(NAME determinism
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_determinism.py
+      $<TARGET_FILE:test_decomp> --output ${CMAKE_CURRENT_BINARY_DIR}/determinism --runs 20)
+  set_tests_properties(determinism PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+  add_test(NAME unaligned_puns COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_unaligned_puns.py)
+  add_test(NAME unaligned_puns_lint_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_unaligned_puns.py)
+  add_test(NAME trace_diff_format COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_trace_diff.py)
+  add_test(NAME data_tables
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_data_tables.py --check)
+  add_test(NAME data_tables_scanner_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_data_tables.py)
+  set_tests_properties(data_tables PROPERTIES TIMEOUT 120)
+  add_test(NAME va_table_coverage
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/scan_va_tables.py --check)
+  add_test(NAME global_overlaps
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_global_overlaps.py)
+  add_test(NAME dropped_calls
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_dropped_calls.py)
+  set_tests_properties(dropped_calls PROPERTIES TIMEOUT 120)
+  add_custom_target(check_va_tables
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/scan_va_tables.py --check
+    VERBATIM)
+endif()
+
+if(CL_TARGET STREQUAL "host_test" AND CL_PTR32_CONSISTENCY)
+  foreach(t test_decomp test_all_stages cl_decomp_host)
+    target_compile_definitions(${t} PRIVATE CL_PTR32_CONSISTENCY)
+  endforeach()
+endif()
+
+if(CL_TARGET STREQUAL "host_test")
+  add_executable(cl_trace_host EXCLUDE_FROM_ALL ${CL_DECOMP_CORE_SOURCES} unit_tests/test_all_stages.cpp)
+  target_compile_definitions(cl_trace_host PRIVATE CL_HOST_TEST CL_STRICT_VA_MISS CL_TRACE_RUNNER)
+  target_compile_options(cl_trace_host PRIVATE -O2 -Wall -Wextra -Werror -fsigned-char)
+  target_include_directories(cl_trace_host PRIVATE include thirdparty)
+endif()
+
+if(CL_TARGET STREQUAL "host_test")
+  add_executable(test_st03_render EXCLUDE_FROM_ALL ${CL_DECOMP_CORE_SOURCES} unit_tests/test_st03_render.cpp)
+  target_compile_definitions(test_st03_render PRIVATE CL_HOST_TEST CL_STRICT_VA_MISS)
+  target_compile_options(test_st03_render PRIVATE -O2 -Wall -Wextra -Werror -fsigned-char)
+  target_include_directories(test_st03_render PRIVATE include thirdparty)
+endif()
+
+if(CL_TARGET STREQUAL "host_test")
+  foreach(t test_decomp test_all_stages cl_decomp_host cl_trace_host test_st03_render)
+    target_link_libraries(${t} PRIVATE ${CMAKE_DL_LIBS})
+  endforeach()
 endif()

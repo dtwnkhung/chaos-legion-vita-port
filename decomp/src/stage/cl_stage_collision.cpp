@@ -1,7 +1,10 @@
+#include "cl_port_guard.h"
 #include "cl_types.h"
 #include "cl_globals.h"
 
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -21,6 +24,7 @@ extern "C" void CL_CDECL CL_Vec4_Sub(float* out, const float* a, const float* b)
 extern "C" void CL_CDECL CL_Vec4_Scale(float* out, const float* v, float scale);
 extern "C" void CL_CDECL CL_Vec4_AddProxy(float* out, const float* a, const float* b);
 extern "C" void CL_CDECL CL_Vec4_SubProxy(float* out, const float* a, const float* b);
+extern "C" uint32_t CL_CDECL CL_Fx_RandVec3Range(float* out4, float range); // 0x004fd350
 extern "C" void CL_CDECL CL_Vec3_ScaleKeepW(float* out4, const float* in4, float s);
 extern "C" float CL_CDECL CL_Vec3_SetLen(float* out4, const float* in4, float target_len);
 extern "C" float CL_CDECL CL_Math_Fmin(float a, float b);
@@ -229,8 +233,12 @@ extern "C" void CL_CDECL CL_Actors_SyncPrevPos(void) {
   uint32_t cur_h = *reinterpret_cast<const uint32_t*>(menu_slot_u8(0x00ad6160U));
   while (cur_h != 0U) {
     uint8_t* act = cl_ptr32_decode<uint8_t>(cur_h);
+    // 0x00502a4c..0x00502a7c: compute frame displacement +0x1e4 = sub(+0x750, +0x224), then copy +0x750 -> +0x224
+    CL_Vec4_SubProxy(reinterpret_cast<float*>(act + 0x1e4U),
+                     reinterpret_cast<const float*>(act + 0x750U),
+                     reinterpret_cast<const float*>(act + 0x224U));
     CL_Vec4_Copy(act + 0x224U, act + 0x750U);
-    wr_u32(act, 0x1dd0U, rd_u32(act, 0x744U));
+    // 0x00502a7d..0x00502ac2: extract floor surface tag16 (+0x1e24) and lookup surface table (+0x1de0)
     const uint32_t fl_h = rd_u32(act, 0x1de8U);
     if (fl_h != 0U) {
       const uint8_t* tri = cl_ptr32_decode<uint8_t>(fl_h);
@@ -239,42 +247,65 @@ extern "C" void CL_CDECL CL_Actors_SyncPrevPos(void) {
         const uint32_t shift = ((rd_u32(act, 0x1decU) & 2U) != 0U) ? 0x30U : 0x20U;
         const uint16_t tag16 = static_cast<uint16_t>((f64 >> shift) & 0xffffU);
         wr_u16(act, 0x1e24U, tag16);
+        const uint32_t surf_idx = (static_cast<uint32_t>(tag16) >> 8U) & 0xfU;
+        uint32_t surf_val = 0U;
+        memcpy(&surf_val, menu_slot_u8(0x00ad61e8U + surf_idx * 4U), 4U);
+        wr_u32(act, 0x1de0U, surf_val);
       }
     }
-    if ((act[0x185] & 2U) != 0U) {
-      act[0x185] = static_cast<uint8_t>(act[0x185] & 0xfdU);
-      act[0x18e] = static_cast<uint8_t>(act[0x18e] + 1U);
-    }
-    if ((act[0x185] & 1U) != 0U) {
-      act[0x185] = static_cast<uint8_t>(act[0x185] & 0xfeU);
-      CL_Combat_ResolveHitAndTrigger(act);
-      wr_u32(act, 0x19cU, 0U);
-      const uint8_t* hit_tbl = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
-      if (hit_tbl) {
-        wr_u16(act, 0x1e3eU, rd_u16(hit_tbl, 0x0eU));
+    // 0x00502ac3..0x00502acb: skip collision-counter/hit/timer updates when act[0x1d3] != 0
+    if (act[0x1d3] == 0U) {
+      // 0x00502ad1..0x00502ae7: wall-contact stuck counter (+0x1e02) driven by wall-hit byte (+0x186)
+      if (act[0x186] != 0U) {
+        wr_u16(act, 0x1e02U, static_cast<uint16_t>(rd_u16(act, 0x1e02U) + 1U));
+      } else {
+        wr_u16(act, 0x1e02U, 0U);
+      }
+      // 0x00502aee..0x00502b12: actor-push stuck counter (+0x1e04) driven by (+0x187)
+      if (act[0x187] != 0U) {
+        wr_u16(act, 0x1e04U, static_cast<uint16_t>(rd_u16(act, 0x1e04U) + 1U));
+      } else {
+        wr_u16(act, 0x1e04U, 0U);
+      }
+      // 0x00502b06..0x00502b34: latch +0x187 into +0x195 and clear +0x186, +0x187
+      act[0x195] = static_cast<uint8_t>(act[0x195] | act[0x187]);
+      act[0x186] = 0U;
+      act[0x187] = 0U;
+      // 0x00502b35..0x00502b50
+      if ((act[0x185] & 2U) != 0U) {
+        act[0x185] = static_cast<uint8_t>(act[0x185] & 0xfdU);
+        act[0x18e] = static_cast<uint8_t>(act[0x18e] + 1U);
+      }
+      // 0x00502b50..0x00502b85
+      if ((act[0x185] & 1U) != 0U) {
+        act[0x185] = static_cast<uint8_t>(act[0x185] & 0xfeU);
+        CL_Combat_ResolveHitAndTrigger(act);
+        wr_u32(act, 0x19cU, 0U);
+        const uint8_t* hit_tbl = cl_ptr32_decode<uint8_t>(rd_u32(act, 0x1e2cU));
+        if (hit_tbl) {
+          wr_u16(act, 0x1e3eU, rd_u16(hit_tbl, 0x0eU));
+        }
+      }
+      // 0x00502b85..0x00502bab
+      wr_u32(act, 0x1e18U, 0U);
+      uint16_t t_flash = rd_u16(act, 0x1e3eU);
+      if (t_flash != 0U) {
+        --t_flash;
+        wr_u16(act, 0x1e3eU, t_flash);
+        if (t_flash == 0U) wr_u16(act, 0x1dfeU, 0U);
+      }
+      // 0x00502bab..0x00502bcd
+      uint16_t t_1e06 = rd_u16(act, 0x1e06U);
+      if (t_1e06 != 0U) {
+        --t_1e06;
+        wr_u16(act, 0x1e06U, t_1e06);
+        if (t_1e06 == 0U) wr_u16(act, 0x1e08U, 0xffffU);
       }
     }
-    wr_u32(act, 0x1e18U, 0U);
-    uint16_t t_flash = rd_u16(act, 0x1e3eU);
-    if (t_flash != 0U) {
-      --t_flash;
-      wr_u16(act, 0x1e3eU, t_flash);
-      if (t_flash == 0U) wr_u16(act, 0x1dfeU, 0U);
-    }
-    uint16_t t_1e06 = rd_u16(act, 0x1e06U);
-    if (t_1e06 != 0U) {
-      --t_1e06;
-      wr_u16(act, 0x1e06U, t_1e06);
-      if (t_1e06 == 0U) wr_u16(act, 0x1e08U, 0xffffU);
-    }
+    // 0x00502bcd..0x00502c36: hit-shake offset (+0x214) via CL_Fx_RandVec3Range(0.55f)
     if (act[0x1e20] != 0U) {
       act[0x1e20] = static_cast<uint8_t>(act[0x1e20] - 1U);
-      for (uint32_t j = 0U; j < 4U; ++j) {
-        float kbv = 0.0f;
-        memcpy(&kbv, act + 0x214U + j * 4U, 4U);
-        kbv *= 0.55f;
-        memcpy(act + 0x214U + j * 4U, &kbv, 4U);
-      }
+      CL_Fx_RandVec3Range(reinterpret_cast<float*>(act + 0x214U), 0.55f);
     } else {
       memset(act + 0x214U, 0, 16U);
     }
@@ -406,22 +437,30 @@ extern "C" int32_t CL_CDECL CL_Actors_CheckAttackOverlap(void* act_a, void* act_
       if ((ca[1] + rd_f32(sa, 4U)) > (cb[1] + rd_f32(sb, 8U))) continue;
 
       const float pen = sum_r - xz_dist;
+      // 0x0050358e..0x005035a4: no penetration/distance epsilon branch;
+      // original always normalizes the full XYZ difference, then clears Y.
       float dir[4] = {};
-      CL_Vec3_Normalize(dir, diff);
-      dir[1] = 0.0f;
-      float wa = rd_f32(sa, 0x0cU);
-      float wb = rd_f32(sb, 0x0cU);
-      if (wa + wb <= 0.0f) {
-        wa = rd_f32(sa, 0U);
-        wb = rd_f32(sb, 0U);
-      }
-      const float push_a = (wb / (wb + wa)) * pen;
-      const float push_b = (wa / (wb + wa)) * pen;
+      CL_Vec3_Normalize(dir, diff); // 0x005035a4 -> 0x00543f70
+      dir[1] = 0.0f;             // 0x005035a9
+      const float wa = rd_f32(sa, 0x0cU);
+      const float wb = rd_f32(sb, 0x0cU);
+      const float wsum = wb + wa;
+      // Port-only: prevent zero-denominator NaNs reaching the GPU. Original
+      // 0x005035b4..0x005035c5 divides directly; never substitute sphere radii.
+      if (CL_PORT_GUARD(wsum == 0.0f, "overlap zero weight sum would produce nonfinite geometry")) continue;
+      const float push_a = (wb / wsum) * pen;
+      const float push_b = (wa / wsum) * pen;
       float va[4];
       CL_Vec3_ScaleRaw(va, dir, push_a);
       CL_Vec3_Add(reinterpret_cast<float*>(a + 0x750U), reinterpret_cast<const float*>(a + 0x750U), va);
       CL_Vec3_ScaleRaw(va, dir, push_b);
       CL_Vec3_Sub(reinterpret_cast<float*>(b + 0x750U), reinterpret_cast<const float*>(b + 0x750U), va);
+#if defined(CL_HOST_TEST)
+      if (getenv("CL_AUDIT_SWEEP") && (a == reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf) || b == reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf))) {
+        uint8_t* other = a == reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf) ? b : a;
+        fprintf(stderr, "R2 PUSH other_slot=%u state=%u sub=%u desc=%08x pen=%f dir=%f,%f,%f a=%f,%f b=%f,%f\n", rd_u16(other,0x1ce),other[0x1df7],other[0x1df9],rd_u32(other,0x1dc8),pen,dir[0],dir[1],dir[2],pos_a[0],pos_a[2],pos_b[0],pos_b[2]);
+      }
+#endif
       any_hit = 1;
     }
   }
@@ -965,6 +1004,9 @@ extern "C" void CL_CDECL CL_Physics_StepAllActors(void) {
 
       const int32_t hit = CL_Stage_CheckWall(
           pos, reinterpret_cast<const float*>(act + 0x224U), pos, wall_params);
+#if defined(CL_HOST_TEST)
+      if (getenv("CL_AUDIT_SWEEP") && act == reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf) && hit) fprintf(stderr,"R2 WALL before=%f,%f after=%f,%f\n",saved_pos[0],saved_pos[2],pos[0],pos[2]);
+#endif
       act[0x186] = static_cast<uint8_t>(hit);
       if (hit != 0) {
         float dir[4];
@@ -1060,6 +1102,57 @@ inline const float* actor_bone_world_mat(const uint8_t* act, int8_t bone_idx) {
   return reinterpret_cast<const float*>(act + 0x1f4U + static_cast<size_t>(static_cast<int32_t>(bone_idx)) * 0x40U);
 }
 
+// Port-only validation of built hitbox prim lists (called at build time, never in hot test).
+// Catches empty tag=1 headers (cnt==0) and null/invalid matrix pointers at payload+0x1c.
+inline void validate_hitbox_prim_list(const void* buf, const void* end_buf, bool is_hurt) {
+  const uint8_t* cur = static_cast<const uint8_t*>(buf);
+  const uint8_t* end = static_cast<const uint8_t*>(end_buf);
+  if (cur == end) return;
+  bool expect_prim = false;
+  while (cur < end) {
+    const uint16_t tag = rd_u16(cur, 0U);
+    if (tag == 1U) {
+      if (CL_PORT_GUARD(expect_prim, "hitbox prim list has empty tag=1 header before next header")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+        abort();
+#endif
+      }
+      expect_prim = true;
+    } else if (tag == 0U) {
+      expect_prim = false;
+      const uint8_t ptype = cur[2];
+      if (is_hurt || ptype == 0U) {
+        const uint32_t mat_h = rd_u32(cur, 0x2cU);
+        const float* mat = cl_ptr32_decode<float>(mat_h);
+        const bool bad_mat = (mat == nullptr) || !isfinite(mat[0]) || !isfinite(mat[5]) || !isfinite(mat[10]);
+        if (CL_PORT_GUARD(bad_mat, "hitbox prim has null or non-finite matrix pointer at +0x1c")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+          abort();
+#endif
+        }
+      }
+    } else {
+      if (CL_PORT_GUARD(true, "hitbox prim list has unexpected tag before end_buf")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+        abort();
+#endif
+      }
+      break;
+    }
+    cur += 0x30U;
+  }
+  if (CL_PORT_GUARD(expect_prim, "hitbox prim list has empty tag=1 header before tag=2 terminator")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+    abort();
+#endif
+  }
+  if (CL_PORT_GUARD(rd_u16(end, 0U) != 2U, "hitbox prim list missing tag=2 terminator at end_buf")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+    abort();
+#endif
+  }
+}
+
 }  // namespace
 
 // 0x005036d0 FUN_005036d0 (CL_Hitbox_EnableAtkSlot)
@@ -1071,6 +1164,11 @@ extern "C" void CL_CDECL CL_Hitbox_EnableAtkSlot(
   const uint32_t prim_h = entry[0];
   const uint8_t* prim = cl_ptr32_decode<uint8_t>(prim_h);
   const uint8_t count = static_cast<uint8_t>((entry[1] >> 24U) & 0xffU);
+  if (CL_PORT_GUARD(prim_h != 0U && count == 0U, "CL_Hitbox_EnableAtkSlot: prim!=null with count==0")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+    abort();
+#endif
+  }
   uint32_t trail_mask = 0U;
   uint8_t shift = 0U;
   if (has_trail != 0 && count != 0U) {
@@ -1122,6 +1220,12 @@ extern "C" void CL_CDECL CL_Hitbox_DisableAtkSlot(void* actor_obj, int32_t slot)
 extern "C" void CL_CDECL CL_Hitbox_EnableHurtSlot(
     void* actor_obj, const uint32_t* entry, int32_t slot) {
   uint8_t* act = static_cast<uint8_t*>(actor_obj);
+  if (CL_PORT_GUARD(entry[0] != 0U && ((entry[1] >> 24U) & 0xffU) == 0U,
+                    "CL_Hitbox_EnableHurtSlot: prim!=null with count==0")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+    abort();
+#endif
+  }
   wr_u32(act, 0x114U + static_cast<size_t>(slot) * 8U, entry[0]);
   wr_u32(act, 0x118U + static_cast<size_t>(slot) * 8U, entry[1]);
 }
@@ -1360,56 +1464,63 @@ extern "C" void* CL_CDECL CL_Hitbox_CollectAtkPrims(void* actor_obj, void* out_b
           prim += 0x20U;
         }
       } else {
-        uint8_t* hdr = cur_out;
-        cur_out += 0x30U;
-        for (uint8_t k = 0U; k < cnt; ++k) {
-          const float* mat = actor_bone_world_mat(act, static_cast<int8_t>(prim[0x0c]));
-          CL_TempMat_Load(mat);
-          uint8_t* payload = cur_out + 0x10U;
-          const uint8_t ptype = prim[0x0d];
-          switch (ptype) {
-            case 0U:
-              CL_TempMat_TransformVec3Mat(
-                  reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
-              memcpy(payload + 0x10U, prim + 0x10U, 16U);
-              wr_u32(payload, 0x1cU, cl_ptr32_encode(mat));
-              break;
-            case 1U:
-              CL_TempMat_TransformVec3Mat(
-                  reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
-              CL_TempMat_TransformVec3Mat(
-                  reinterpret_cast<float*>(payload + 0x10U), reinterpret_cast<const float*>(prim + 0x10U));
-              break;
-            case 2U: {
-              CL_TempMat_TransformVec3Mat(
-                  reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
-              uint8_t* prev_p = act + 0x14U + static_cast<size_t>(trail_bits & 7U) * 0x10U;
-              memcpy(payload + 0x10U, prev_p, 16U);
-              memcpy(prev_p, payload, 16U);
-              trail_bits >>= 4U;
-              break;
-            }
-            case 3U:
-              CL_TempMat_TransformVec3Mat(
-                  reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
-              wr_u32(payload, 0x0cU, rd_u32(prim, 0x1cU));
-              break;
-            default:
-              break;
-          }
-          wr_u16(cur_out, 0U, 0U);
-          cur_out[2] = ptype;
+        if (CL_PORT_GUARD(cnt == 0U, "CL_Hitbox_CollectAtkPrims: active slot has cnt==0")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+          abort();
+#endif
+        } else {
+          uint8_t* hdr = cur_out;
           cur_out += 0x30U;
-          prim += 0x20U;
+          for (uint8_t k = 0U; k < cnt; ++k) {
+            const float* mat = actor_bone_world_mat(act, static_cast<int8_t>(prim[0x0c]));
+            CL_TempMat_Load(mat);
+            uint8_t* payload = cur_out + 0x10U;
+            const uint8_t ptype = prim[0x0d];
+            switch (ptype) {
+              case 0U:
+                CL_TempMat_TransformVec3Mat(
+                    reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
+                memcpy(payload + 0x10U, prim + 0x10U, 16U);
+                wr_u32(payload, 0x1cU, cl_ptr32_encode(mat));
+                break;
+              case 1U:
+                CL_TempMat_TransformVec3Mat(
+                    reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
+                CL_TempMat_TransformVec3Mat(
+                    reinterpret_cast<float*>(payload + 0x10U), reinterpret_cast<const float*>(prim + 0x10U));
+                break;
+              case 2U: {
+                CL_TempMat_TransformVec3Mat(
+                    reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
+                uint8_t* prev_p = act + 0x14U + static_cast<size_t>(trail_bits & 7U) * 0x10U;
+                memcpy(payload + 0x10U, prev_p, 16U);
+                memcpy(prev_p, payload, 16U);
+                trail_bits >>= 4U;
+                break;
+              }
+              case 3U:
+                CL_TempMat_TransformVec3Mat(
+                    reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
+                wr_u32(payload, 0x0cU, rd_u32(prim, 0x1cU));
+                break;
+              default:
+                break;
+            }
+            wr_u16(cur_out, 0U, 0U);
+            cur_out[2] = ptype;
+            cur_out += 0x30U;
+            prim += 0x20U;
+          }
+          wr_u16(hdr, 0U, 1U);
+          wr_u32(hdr, 4U, cl_ptr32_encode(slot_p));
+          wr_u32(hdr, 0x0cU, cl_ptr32_encode(cur_out));
         }
-        wr_u16(hdr, 0U, 1U);
-        wr_u32(hdr, 4U, cl_ptr32_encode(slot_p));
-        wr_u32(hdr, 0x0cU, cl_ptr32_encode(cur_out));
       }
     }
     mask >>= 1U;
   }
   wr_u16(cur_out, 0U, 2U);
+  validate_hitbox_prim_list(out_buf, cur_out, false);
   return cur_out;
 }
 
@@ -1430,28 +1541,35 @@ extern "C" void* CL_CDECL CL_Hitbox_CollectHurtPrims(void* actor_obj, void* out_
     const uint8_t* prim = cl_ptr32_decode<uint8_t>(rd_u32(slot_p, 0U));
     if (prim != nullptr && (mask & 1U) == 0U) { // 0x504b5a: test %edi,%edi; je 0x504c20
       const uint8_t cnt = slot_p[7];
-      uint8_t* hdr = cur_out;
-      cur_out += 0x30U;
-      for (uint8_t k = 0U; k < cnt; ++k) {
-        const float* mat = actor_bone_world_mat(act, static_cast<int8_t>(prim[0x0c]));
-        CL_TempMat_Load(mat);
-        uint8_t* payload = cur_out + 0x10U;
-        CL_TempMat_TransformVec3Mat(
-            reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
-        memcpy(payload + 0x10U, prim + 0x10U, 16U);
-        wr_u32(payload, 0x1cU, cl_ptr32_encode(mat));
-        wr_u16(cur_out, 0U, 0U);
+      if (CL_PORT_GUARD(cnt == 0U, "CL_Hitbox_CollectHurtPrims: active slot has cnt==0")) {
+#ifdef CL_STRICT_HITBOX_GUARD
+        abort();
+#endif
+      } else {
+        uint8_t* hdr = cur_out;
         cur_out += 0x30U;
-        prim += 0x20U;
+        for (uint8_t k = 0U; k < cnt; ++k) {
+          const float* mat = actor_bone_world_mat(act, static_cast<int8_t>(prim[0x0c]));
+          CL_TempMat_Load(mat);
+          uint8_t* payload = cur_out + 0x10U;
+          CL_TempMat_TransformVec3Mat(
+              reinterpret_cast<float*>(payload), reinterpret_cast<const float*>(prim));
+          memcpy(payload + 0x10U, prim + 0x10U, 16U);
+          wr_u32(payload, 0x1cU, cl_ptr32_encode(mat));
+          wr_u16(cur_out, 0U, 0U);
+          cur_out += 0x30U;
+          prim += 0x20U;
+        }
+        wr_u16(hdr, 0U, 1U);
+        hdr[3] = si;
+        wr_u32(hdr, 4U, cl_ptr32_encode(slot_p));
+        wr_u32(hdr, 0x0cU, cl_ptr32_encode(cur_out));
       }
-      wr_u16(hdr, 0U, 1U);
-      hdr[3] = si;
-      wr_u32(hdr, 4U, cl_ptr32_encode(slot_p));
-      wr_u32(hdr, 0x0cU, cl_ptr32_encode(cur_out));
     }
     mask >>= 1U;
   }
   wr_u16(cur_out, 0U, 2U);
+  validate_hitbox_prim_list(out_buf, cur_out, true);
   return cur_out;
 }
 

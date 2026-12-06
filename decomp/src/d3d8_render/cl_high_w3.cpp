@@ -7,6 +7,15 @@
 #include "cl_platform.h"
 #include "cl_types.h"
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+#include <map>
+#include <memory>
+#include <mutex>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -16,14 +25,40 @@
 // ============================================================================
 // File-scope globals owned by W3 high-range (0x00510000..0x0057ffff)
 // ============================================================================
+namespace cl_decomp {
+extern "C" uint32_t CL_CDECL CL_D3DX_InitBoxArgb00517840(void*,const void*,int32_t,uint32_t,int32_t,int32_t);
+extern "C" uint32_t CL_CDECL CL_D3DX_InitBoxXrgb00517878(void*,const void*,int32_t,uint32_t,int32_t,int32_t);
+extern "C" void* CL_THISCALL CL_DShow_ObjDelete005706b0(void*,uint32_t);
+extern "C" void* CL_THISCALL CL_DShow_RendererDelete00571740(void*,uint32_t);
+extern "C" void* CL_THISCALL CL_DShow_StreamDelete00571bb0(void*,uint32_t);
+extern "C" uint32_t CL_THISCALL CL_DShow_Notify0056ffe0(void*,uint32_t);
+#if !defined(CL_VITA)
+static void audit_critical_init(void*);
+#endif
+}
 namespace cl_globals {
+int32_t g_D3DXMmxCache_00604318 = -1;
+uint32_t g_DShowNotifyDelay_01c734bc = 0;
+// Last slot of the preceding class table; preserve the slot address separately
+// from the unrelated adjacent HetimaMovie vtable starting0059ed9c.
+#if !defined(CL_VITA)
+uint32_t g_DShowNotifySlot_0059ed98 = cl_decomp::cl_ptr32_encode(reinterpret_cast<void*>(&cl_decomp::CL_DShow_Notify0056ffe0));
+#else
+uint32_t g_DShowNotifySlot_0059ed98 = 0;
+#endif
+uint32_t g_SndVtbl_0059ea00[12] = {};
 extern uint32_t g_Unk01c7339c;               // 0x01c7339c (defined in cl_high_w1.cpp)
 uint32_t g_D3DXAsmCur_00b4dac8 = 0U;         // 0x00b4dac8
 uint32_t g_D3DXDebugMuteD_00b4dacc = 0U;     // 0x00b4dacc
 uint32_t g_D3DXDebugMute_00b4dad0 = 0U;      // 0x00b4dad0
 uint32_t g_D3DXSavedFpuCw_00b4dad8 = 0U;     // 0x00b4dad8
-uint32_t g_D3DXBlitFn0_00604888 = 0U;        // 0x00604888
-uint32_t g_D3DXBlitFn1_0060488c = 0U;        // 0x0060488c
+#if !defined(CL_VITA)
+uint32_t g_D3DXBlitFn0_00604888 = cl_decomp::cl_ptr32_encode(reinterpret_cast<void*>(&cl_decomp::CL_D3DX_InitBoxArgb00517840));        // 0x00604888
+uint32_t g_D3DXBlitFn1_0060488c = cl_decomp::cl_ptr32_encode(reinterpret_cast<void*>(&cl_decomp::CL_D3DX_InitBoxXrgb00517878));
+#else
+uint32_t g_D3DXBlitFn0_00604888 = 0U;
+uint32_t g_D3DXBlitFn1_0060488c = 0U;
+#endif        // 0x0060488c
 uint32_t g_D3DXGuidFont_0059b5ec[4] = {0x89fad6a5U, 0x49af024dU, 0x11f5e78fU, 0x255eb823U}; // 0x0059b5ec
 uint32_t g_D3DXGuidSprite_0059b5dc[4] = {0x13d69d15U, 0x4e0ff9b0U, 0x1ec99eb3U, 0xe76c3fb3U}; // 0x0059b5dc
 uint32_t g_D3DXGuidUnk_0059e620[4] = {0x00000000U, 0x00000000U, 0x000000c0U, 0x46000000U}; // 0x0059e620
@@ -37,7 +72,7 @@ uint32_t g_VorbisFlag_01c734b8 = 0U;         // 0x01c734b8
 uint32_t g_D3DXFpuCw2_00b4dae0 = 0U;         // 0x00b4dae0
 uint32_t g_D3DXVtblBuf_0059b63c[8] = {};     // 0x0059b63c
 uint32_t g_SndVtbl_0059e6d8[8] = {};         // 0x0059e6d8
-uint32_t g_SoundObj_01c73330[28] = {};       // 0x01c73330
+uint32_t g_SoundObj_01c73330[22] = {};       // 0x01c73330..0x01c73387 (0x58 B, ctor 0x005580e0)
 uint32_t g_SndVtbl_0059e7b0[8] = {};         // 0x0059e7b0
 uint32_t g_SndVtbl_0059e890[8] = {};         // 0x0059e890
 uint32_t g_SndVtbl_0059e8e0[8] = {};         // 0x0059e8e0
@@ -106,7 +141,7 @@ int16_t  g_DShowPinName_0062ec28[8] = { 'I', 'n', 0 }; // 0x0062ec28
 uint32_t g_SndVtbl_0059eb64[8] = {};         // 0x0059eb64
 uintptr_t g_SndVtbl_0059e9b8[8] = {};        // 0x0059e9b8
 uint32_t g_SndVtbl_0059e9dc[8] = {};         // 0x0059e9dc
-uint32_t g_SndVtbl_0059eb10[8] = {};         // 0x0059eb10
+uint32_t g_SndVtbl_0059eb10[21] = {};         // 0x0059eb10
 uintptr_t g_DShowVtbl_0059ed9c[8] = {};      // 0x0059ed9c
 uint32_t g_DShowVtbl_0059f12c[8] = {};       // 0x0059f12c
 uint32_t g_DShowVtbl_0059f158[8] = {};       // 0x0059f158
@@ -166,6 +201,18 @@ extern "C" int32_t CL_CDECL CL_D3DX_MapFourCCFormat_0051011b(int32_t fmt) {
   return fmt;
 }
 
+// 0x005115a9 Shared D3DX IUnknown::AddRef (inc dword [self+4]).
+extern "C" uint32_t CL_STDCALL CL_D3DX_AddRef005115a9(void* self) {
+  return ++static_cast<uint32_t*>(self)[1];
+}
+
+// Portable four-byte COM slot access; EXE objects and these tables store handles.
+static uint32_t d3dx_query_addref(void* self) {
+  const uint32_t* table = cl_ptr32_decode<uint32_t>(*static_cast<uint32_t*>(self));
+  using Fn = uint32_t (CL_STDCALL*)(void*);
+  return reinterpret_cast<Fn>(cl_ptr32_decode<void>(table[1]))(self);
+}
+
 // 0x005114f2 FUN_005114f2 (CL_D3DX_Font_QueryInterface_005114f2)
 // D3DX original in exe
 // @verified: emu_ab
@@ -178,16 +225,7 @@ extern "C" uint32_t CL_STDCALL CL_D3DX_Font_QueryInterface_005114f2(
     return 0x80004002U;
   }
   *ppv_out = cl_ptr32_encode(self_v);
-  uintptr_t vt = 0U;
-  std::memcpy(&vt, self_v, sizeof(uintptr_t));
-  if (vt != 0U) {
-    uintptr_t fn_addr = 0U;
-    std::memcpy(&fn_addr, reinterpret_cast<const uintptr_t*>(vt) + 1U, sizeof(uintptr_t));
-    using AddRefFn = uint32_t (CL_STDCALL*)(void*);
-    if (fn_addr != 0U) {
-      reinterpret_cast<AddRefFn>(fn_addr)(self_v);
-    }
-  }
+  d3dx_query_addref(self_v); // original call [vtable+4], no null guard
   return 0U;
 }
 
@@ -196,6 +234,10 @@ extern "C" uint32_t CL_STDCALL CL_D3DX_Font_QueryInterface_005114f2(
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_D3DX_Font_Ctor_0051154e(void* self_v) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_D3DXVtblFont_0059abbc[0] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_D3DX_Font_QueryInterface_005114f2));
+  cl_globals::g_D3DXVtblFont_0059abbc[1] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_D3DX_AddRef005115a9));
+#endif
   uint32_t* self = static_cast<uint32_t*>(self_v);
   self[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_D3DXVtblFont_0059abbc, 0x0059abbc));
   self[1] = 1U;
@@ -349,16 +391,7 @@ extern "C" uint32_t CL_STDCALL CL_D3DX_Sprite_QueryInterface_005116c0(
     return 0x80004002U;
   }
   *ppv_out = cl_ptr32_encode(self_v);
-  uintptr_t vt = 0U;
-  std::memcpy(&vt, self_v, sizeof(uintptr_t));
-  if (vt != 0U) {
-    uintptr_t fn_addr = 0U;
-    std::memcpy(&fn_addr, reinterpret_cast<const uintptr_t*>(vt) + 1U, sizeof(uintptr_t));
-    using AddRefFn = uint32_t (CL_STDCALL*)(void*);
-    if (fn_addr != 0U) {
-      reinterpret_cast<AddRefFn>(fn_addr)(self_v);
-    }
-  }
+  d3dx_query_addref(self_v); // original call [vtable+4], no null guard
   return 0U;
 }
 
@@ -367,6 +400,10 @@ extern "C" uint32_t CL_STDCALL CL_D3DX_Sprite_QueryInterface_005116c0(
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_D3DX_Sprite_Ctor_00512002(void* self_v) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_D3DXVtblSprite_0059abe8[0] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_D3DX_Sprite_QueryInterface_005116c0));
+  cl_globals::g_D3DXVtblSprite_0059abe8[1] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_D3DX_AddRef005115a9));
+#endif
   uint32_t* self = static_cast<uint32_t*>(self_v);
   self[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_D3DXVtblSprite_0059abe8, 0x0059abe8));
   self[1] = 1U;
@@ -1073,11 +1110,28 @@ extern "C" uint32_t CL_CDECL CL_SndStream_SetSource_0055c060(void* self_v, uint3
   return 1U;
 }
 
+// 0x00520d66 ID3DXBuffer::QueryInterface; clears output before IID tests.
+extern "C" uint32_t CL_STDCALL CL_D3DX_Buffer_QueryInterface00520d66(
+    void* self, const uint32_t* iid, uint32_t* out) {
+  // Original IID at 0059b5fc, and IUnknown at 0059e620.
+  static const uint32_t buffer_iid[4] = {0x932e6a7eU, 0x45ddc68eU, 0xd153bfa7U, 0x1fdb869cU};
+  *out = 0U;
+  if (std::memcmp(iid, CL_GLOBAL_PTR(uint32_t, g_D3DXGuidUnk_0059e620, 0x0059e620), 16U) != 0 &&
+      std::memcmp(iid, buffer_iid, 16U) != 0) return 0x80004002U;
+  *out = cl_ptr32_encode(self);
+  d3dx_query_addref(self); // 00520d9b call [eax+4]
+  return 0U;
+}
+
 // 0x00520dad FUN_00520dad (CL_D3DX_Buf_Ctor_00520dad)
 // D3DX original in exe
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_D3DX_Buf_Ctor_00520dad(void* self_v) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_D3DXVtblBuf_0059b63c[0] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_D3DX_Buffer_QueryInterface00520d66));
+  cl_globals::g_D3DXVtblBuf_0059b63c[1] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_D3DX_AddRef005115a9));
+#endif
   uint32_t* self = static_cast<uint32_t*>(self_v);
   self[3] = 0U;
   self[2] = 0U;
@@ -2984,10 +3038,23 @@ extern "C" void CL_CDECL CL_CD3DApplication_Cleanup3D_0053ffe0(void* self_v) {
   reinterpret_cast<VoidFn>(f24)(self_v);
 }
 
+extern "C" void CL_CDECL CL_SndFade_Ctor1_0055b9c0(void*);
+
+// 0x0055bcf0 Scalar deleting destructor: 0055bcf3 calls 0055b9c0;
+// 0055bcf8 tests only bit 0, and 0055bd08 returns the original this pointer.
+extern "C" void* CL_THISCALL CL_SndFade_Delete0055bcf0(void* self, uint32_t flags) {
+  CL_SndFade_Ctor1_0055b9c0(self);
+  if ((flags & 1U) != 0U) std::free(self);
+  return self;
+}
+
 // 0x0055b990 FUN_0055b990 (CL_SndFade_Ctor0_0055b990)
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_SndFade_Ctor0_0055b990(void* self_v) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_SndVtbl_0059e9b8[0] = reinterpret_cast<uintptr_t>(&CL_SndFade_Delete0055bcf0);
+#endif
   uint32_t* self = static_cast<uint32_t*>(self_v);
   uint8_t* self_b = static_cast<uint8_t*>(self_v);
   self[1] = 0U;
@@ -3022,10 +3089,74 @@ extern "C" void CL_CDECL CL_SndFade_Ctor1_0055b9c0(void* self_v) {
   self[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_SndVtbl_0059e9dc, 0x0059e9dc));
 }
 
+extern "C" void* CL_CDECL CL_IKSound_GetInstance(void);
+
+// 0x0055da60 Last slot of the 0059eb10 table, not an adjacency exemption.
+extern "C" uint8_t CL_THISCALL CL_SndTask_Query0055da60(void* self) {
+  void* mgr = CL_IKSound_GetInstance(); // 0055da63
+  const uintptr_t* vt = cl_ptr32_decode<uintptr_t>(*static_cast<uint32_t*>(mgr));
+  using Query = int32_t (CL_THISCALL*)(void*);
+  const int32_t status = reinterpret_cast<Query>(vt[0x18])(mgr); // 0055da6c +0x60
+  if (status == -1) return 0U;
+  if (status == 0xff) return 1U;
+  return (static_cast<uint32_t>(status) & (static_cast<uint32_t*>(self)[0x0c] == 0U ? 2U : 1U)) != 0U;
+}
+
+// 0x0055d650 Destructor, byte ownership flag at +4; final base vtable 0059e964.
+extern "C" void CL_THISCALL CL_SndTask_Dtor0055d650(void* self) {
+  uint32_t* p = static_cast<uint32_t*>(self);
+  p[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_SndVtbl_0059eb10, 0x0059eb10));
+  if (static_cast<uint8_t*>(self)[4] != 0U) std::free(cl_ptr32_decode<void>(p[2]));
+  static_cast<uint8_t*>(self)[4] = 0U;
+  p[2] = p[3] = p[4] = p[5] = p[7] = p[8] = p[0xb] = p[0xc] = 0U;
+  p[9] = 1U;
+  p[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_SndVtbl_0059e964, 0x0059e964));
+}
+
+// 0x0055daa0 Scalar deleting destructor, call0055d650 + flags bit0.
+extern "C" void* CL_THISCALL CL_SndTask_Delete0055daa0(void* self, uint32_t flags) {
+  CL_SndTask_Dtor0055d650(self);
+  if ((flags & 1U) != 0U) std::free(self);
+  return self;
+}
+
+// 0x0055dae0 Destructor: optional stream release, twelve dwords zeroed.
+extern "C" void CL_THISCALL CL_SndStreamTask_Dtor0055dae0(void* self) {
+  uint32_t* p = static_cast<uint32_t*>(self);
+  p[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_SndVtbl_0059eb64, 0x0059eb64));
+  if (p[1] != 0U) CL_SndStream_Release_0055c9f0(cl_ptr32_decode<void>(p[1]));
+  p[1] = p[0xe] = 0U;
+  std::memset(p + 2, 0, 12U * 4U);
+  p[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_SndVtbl_0059e964, 0x0059e964));
+}
+
+// 0x0055df30 Scalar deleting destructor, call0055dae0 + flags bit0.
+extern "C" void* CL_THISCALL CL_SndStreamTask_Delete0055df30(void* self, uint32_t flags) {
+  CL_SndStreamTask_Dtor0055dae0(self);
+  if ((flags & 1U) != 0U) std::free(self);
+  return self;
+}
+
+// 0x0055dac0 Constructor (0055dacd..0055dad9); bind original slot0.
+extern "C" void* CL_THISCALL CL_SndStreamTask_Ctor0055dac0(void* self) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_SndVtbl_0059eb64[0] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_SndStreamTask_Delete0055df30));
+#endif
+  uint32_t* p = static_cast<uint32_t*>(self);
+  p[1] = p[0xe] = 0U;
+  std::memset(p + 2, 0, 12U * 4U);
+  p[0] = cl_ptr32_encode(CL_GLOBAL_PTR(uint32_t, g_SndVtbl_0059eb64, 0x0059eb64));
+  return self;
+}
+
 // 0x0055d620 FUN_0055d620 (CL_SndTask_Ctor_0055d620)
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_SndTask_Ctor_0055d620(void* self_v) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_SndVtbl_0059eb10[0] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_SndTask_Delete0055daa0));
+  cl_globals::g_SndVtbl_0059eb10[20] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_SndTask_Query0055da60));
+#endif
   uint32_t* self = static_cast<uint32_t*>(self_v);
   uint8_t* self_b = static_cast<uint8_t*>(self_v);
   self_b[4] = 0U;
@@ -3045,6 +3176,9 @@ extern "C" void CL_CDECL CL_SndTask_Ctor_0055d620(void* self_v) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_DShow_ObjCtor_00570240(void* self_v) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_DShowVtbl_0059ed9c[0] = reinterpret_cast<uintptr_t>(&CL_DShow_ObjDelete005706b0);
+#endif
   uint32_t* self = static_cast<uint32_t*>(self_v);
   self[1] = 0U;
   self[2] = 0U;
@@ -3057,6 +3191,11 @@ extern "C" void CL_CDECL CL_DShow_ObjCtor_00570240(void* self_v) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_DShow_RendererCtor_00571190(void* self_v) {
+#if !defined(CL_WIN32_HOOK)
+  cl_globals::g_DShowVtbl_0059f12c[0] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_DShow_RendererDelete00571740));
+  cl_globals::g_DShowVtbl_0059f12c[1] = cl_ptr32_encode(reinterpret_cast<void*>(&CL_DShow_StreamDelete00571bb0));
+#endif
+  audit_critical_init(static_cast<uint8_t*>(self_v)+0x24); // original005711b2
   uint32_t* self = static_cast<uint32_t*>(self_v);
   self[1] = 0U;
   self[2] = 0U;
@@ -3221,6 +3360,7 @@ extern "C" int32_t CL_CDECL CL_DShow_TransInCheckMediaType_00578050(void* self_v
   }
   return hr;
 }
+#include "cl_audit_dispatch.inc"
 #endif  // !defined(CL_VITA)
 
 }  // namespace cl_decomp

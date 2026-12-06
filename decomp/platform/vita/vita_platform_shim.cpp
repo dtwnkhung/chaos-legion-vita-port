@@ -156,6 +156,11 @@ void cl_plat_log(const char* fmt, ...) {
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
   sceClibPrintf("%s", buf);
+  // Persist audit diagnostics on device, including before abort().
+  if (FILE* log = fopen("ux0:data/chaos_legion/audit.log", "ab")) {
+    fputs(buf, log);
+    fclose(log);
+  }
 }
 
 static uint32_t g_vita_crt_rand_seed = 1U;
@@ -180,6 +185,34 @@ void* cl_plat_file_open_read(const char* path) {
   if (fd < 0) return nullptr;
   auto* h = new VitaFileHandle{ fd };
   return h;
+}
+
+FILE* cl_plat_file_open_read_stdio(const char* path) {
+  if (!path || path[0] == '\0') return nullptr;
+  char vpath[512]{};
+  vita_translate_path(path, vpath, sizeof(vpath));
+  if (FILE* f = fopen(vpath, "rb")) return f;
+
+  const char* prefix = "ux0:data/chaos_legion/";
+  const size_t plen = strlen(prefix);
+  if (strncmp(vpath, prefix, plen) == 0) {
+    char alt[512]{};
+    snprintf(alt, sizeof(alt), "%s", vpath);
+    const char* last_slash = strrchr(alt + plen, '/');
+    char* fname = last_slash ? const_cast<char*>(last_slash + 1) : (alt + plen);
+    char* dot = strrchr(fname, '.');
+    for (char* c = alt + plen; *c; ++c) {
+      if (dot && c >= dot) break;
+      *c = static_cast<char>(toupper(static_cast<unsigned char>(*c)));
+    }
+    if (FILE* f = fopen(alt, "rb")) return f;
+
+    char resolved[512]{};
+    if (vita_resolve_case_insensitive("ux0:data/chaos_legion", vpath + plen, resolved, sizeof(resolved))) {
+      if (FILE* f = fopen(resolved, "rb")) return f;
+    }
+  }
+  return nullptr;
 }
 
 void* cl_plat_file_open_write(const char* path) {
@@ -259,7 +292,7 @@ int32_t cl_plat_get_system_metrics(int32_t index) {
 
 void cl_plat_post_quit_message(void* hwnd, int32_t exit_code) {
   (void)hwnd;
-  (void)exit_code;
+  sceKernelExitProcess(exit_code);
 }
 
 void cl_plat_trainer_open(void) {

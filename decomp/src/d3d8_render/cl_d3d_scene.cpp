@@ -380,16 +380,15 @@ extern "C" void CL_CDECL CL_D3D_SoftwareSkinAndXform(
     }
 
     if (v < 10000) {
-      if (is_indexed) {
-        pos_buf[v * 3 + 0] = xp[0];
-        pos_buf[v * 3 + 1] = xp[1];
-        pos_buf[v * 3 + 2] = xp[2];
-        if (sn) {
-          bin_buf[v * 3 + 0] = xn[0];
-          bin_buf[v * 3 + 1] = xn[1];
-          bin_buf[v * 3 + 2] = xn[2];
-        }
-      } else {
+      pos_buf[v * 3 + 0] = xp[0];
+      pos_buf[v * 3 + 1] = xp[1];
+      pos_buf[v * 3 + 2] = xp[2];
+      if (sn) {
+        bin_buf[v * 3 + 0] = xn[0];
+        bin_buf[v * 3 + 1] = xn[1];
+        bin_buf[v * 3 + 2] = xn[2];
+      }
+      if (!is_indexed) {
         float* dp = reinterpret_cast<float*>(CL_Fvf_GetFieldPtr(dcur, dst_fvf, 2U));
         if (dp) { dp[0] = xp[0]; dp[1] = xp[1]; dp[2] = xp[2]; }
         if (sn) {
@@ -399,6 +398,13 @@ extern "C" void CL_CDECL CL_D3D_SoftwareSkinAndXform(
       }
       if (st) {
         memcpy(tan_out + v * 9, xt, 36U);
+      }
+    } else if (!is_indexed) {
+      float* dp = reinterpret_cast<float*>(CL_Fvf_GetFieldPtr(dcur, dst_fvf, 2U));
+      if (dp) { dp[0] = xp[0]; dp[1] = xp[1]; dp[2] = xp[2]; }
+      if (sn) {
+        float* dn = reinterpret_cast<float*>(CL_Fvf_GetNormalPtr(dcur, dst_fvf));
+        if (dn) { dn[0] = xn[0]; dn[1] = xn[1]; dn[2] = xn[2]; }
       }
     }
 
@@ -414,12 +420,13 @@ extern "C" void CL_CDECL CL_D3D_SoftwareSkinAndXform(
 extern "C" void CL_CDECL CL_D3D_WriteShadowMeshVerts(
     void* dst_vb, uint32_t dst_fvf, uint32_t dst_stride,
     const void*, uint32_t, uint32_t, int32_t n_verts) {
+  const int32_t lim = (n_verts < 10000) ? n_verts : 10000;
   const int32_t write_nrm = (dst_fvf & 0x10U) ? 1 : 0;
   uint8_t* dst_p = reinterpret_cast<uint8_t*>(CL_Fvf_GetPosPtr(dst_vb, dst_fvf));
   const float* src_pos = CL_GLOBAL_PTR(float, g_SkinTransformedPos, 0x01bfdc08);
   if (!write_nrm) { // 0x54a5e8: test %ebp,%ebp; je 0x54a64d
     uint8_t* d = dst_p;
-    for (int32_t i = 0; i < n_verts; ++i) {
+    for (int32_t i = 0; i < lim; ++i) {
       memcpy(d, src_pos + i * 3, 12U);
       d += dst_stride;
     }
@@ -427,7 +434,7 @@ extern "C" void CL_CDECL CL_D3D_WriteShadowMeshVerts(
   }
   uint8_t* dst_n = reinterpret_cast<uint8_t*>(CL_Fvf_GetNormalPtr(dst_vb, dst_fvf));
   const float* src_nrm = reinterpret_cast<const float*>(CL_GLOBAL_PTR(uint32_t, g_BumpBinormalFallback, 0x01be0740));
-  for (int32_t i = 0; i < n_verts; ++i) {
+  for (int32_t i = 0; i < lim; ++i) {
     memcpy(dst_p + i * dst_stride, src_pos + i * 3, 12U);
     memcpy(dst_n + i * dst_stride, src_nrm + i * 3, 12U);
   }
@@ -1215,7 +1222,7 @@ extern "C" void CL_CDECL CL_Scene_DrawPrimGroup(
   float mvp_t[16]{};
   float wvp[16]{};
   float bone_t[64 * 16]{};
-  int32_t last_soft_xform = -1;
+  int32_t last_xform_mode = -1;
 
   const uint8_t* mats = reinterpret_cast<const uint8_t*>(mat_arr);
   const uint32_t* tptrs = reinterpret_cast<const uint32_t*>(tex_cache_ptrs);
@@ -1323,7 +1330,8 @@ extern "C" void CL_CDECL CL_Scene_DrawPrimGroup(
         env_slot);
 
     const int32_t soft_xform = static_cast<int32_t>(pm[0x10] & 1U);
-    if (soft_xform != last_soft_xform) {
+    const int32_t xform_mode = (soft_xform != 0) ? 2 : ((is_skinned != 0U) ? 1 : 0);
+    if (xform_mode != last_xform_mode) {
       void** dvt = *reinterpret_cast<void***>(dev);
       typedef int32_t (CL_STDCALL *PFN_SetXform)(void*, uint32_t, const float*);
       if (soft_xform != 0) {
@@ -1352,7 +1360,7 @@ extern "C" void CL_CDECL CL_Scene_DrawPrimGroup(
           CL_Mat4_Transpose(bone_t + b * 16, bone_mats + b * 16);
         }
       }
-      last_soft_xform = soft_xform;
+      last_xform_mode = xform_mode;
     }
 
     if (use_bump_pipe != 0U) {

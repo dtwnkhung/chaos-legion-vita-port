@@ -8,7 +8,7 @@
 
 namespace cl_decomp {
 
-static constexpr int kTrainerTabCount = 5;
+static constexpr int kTrainerTabCount = 6;
 
 enum CLTrainerTab {
   kTrainerTabMain  = 0,
@@ -16,6 +16,7 @@ enum CLTrainerTab {
   kTrainerTabSieg1 = 2,
   kTrainerTabSieg2 = 3,
   kTrainerTabArcia = 4,
+  kTrainerTabQa    = 5,
 };
 
 struct CLTrainerByteItem {
@@ -33,6 +34,7 @@ struct CLTrainerState {
   bool menu_open = false;
   bool freeze_health = false;
   bool freeze_soul = false;
+  bool one_hit_kill = false;
   bool suppress_game_pad = false;
   int tab = 0;
   int cursor = 0;
@@ -53,6 +55,7 @@ inline CLTrainerState& cl_trainer_state() {
 inline void cl_trainer_reset_default() {
   CLTrainerState& s = cl_trainer_state();
   s = CLTrainerState{};
+  cl_globals::g_TrainerOneHitKill = 0U;
 }
 
 inline void cl_trainer_open_from_menu() {
@@ -83,6 +86,8 @@ static constexpr uint8_t  kTrainerMaxItemCount    = 99U;
 static constexpr uint32_t kTrainerThanatosChipVa  = 0x00ad9c23U;
 static constexpr uint8_t  kTrainerMaxThanatosChip = 9U;
 static constexpr uint8_t  kTrainerOwnedLegionsMask = 0xf7U; // bits 0,1,2,4,5,6,7 (no bit 3)
+static constexpr uint32_t kTrainerStageReplayVa    = 0x00ad9c3fU; // mc + 0x10f (cleared campaign flag)
+static constexpr uint8_t  kTrainerMaxStageUnlock   = 0x0eU;       // Stage 14 (Final Stage)
 
 static constexpr uint8_t kTrainerLegionIds[7] = {
   0U, 1U, 2U, 4U, 5U, 6U, 7U
@@ -192,8 +197,26 @@ inline int cl_trainer_tab_row_count(int tab) {
     case kTrainerTabSieg1: return 10; // row 0 + 9 items
     case kTrainerTabSieg2: return 10; // row 0 + 9 items
     case kTrainerTabArcia: return 3;  // row 0 + 2 items
+    case kTrainerTabQa:    return 5;  // row 0 + 4 QA actions
     default:               return 1;
   }
+}
+
+inline uint8_t* cl_trainer_unlock_ptr() {
+  return reinterpret_cast<uint8_t*>(cl_globals::g_StageUnlockSlot);
+}
+
+inline bool cl_trainer_are_all_stages_unlocked() {
+  const uint8_t* unlock = cl_trainer_unlock_ptr();
+  const uint8_t* replay = cl_trainer_mc_byte(kTrainerStageReplayVa);
+  return unlock[0x31U] >= kTrainerMaxStageUnlock && replay != nullptr && *replay != 0U;
+}
+
+inline bool cl_trainer_are_extra_modes_unlocked() {
+  return cl_globals::g_SaveClearNorm != 0U &&
+         cl_globals::g_Slot3LoadedFlag != 0U &&
+         cl_globals::g_ModeUnlockFlag != 0U &&
+         cl_globals::g_SaveClearArcia != 0U;
 }
 
 inline bool cl_trainer_refill_health() {
@@ -330,9 +353,45 @@ inline void cl_trainer_adjust_byte_item(uint32_t va, int delta, bool set_max) {
 
 inline void cl_trainer_apply_frame() {
   const CLTrainerState& s = cl_trainer_state();
+  cl_globals::g_TrainerOneHitKill = (s.enabled && s.one_hit_kill) ? 1U : 0U;
   if (!s.enabled) return;
   if (s.freeze_health) cl_trainer_refill_health();
   if (s.freeze_soul)   cl_trainer_refill_soul();
+}
+
+inline void cl_trainer_unlock_all_stages() {
+  if (!cl_trainer_state().enabled) return;
+  uint8_t* unlock = cl_trainer_unlock_ptr();
+  unlock[0x31U] = kTrainerMaxStageUnlock;
+  unlock[0x75U] = kTrainerMaxStageUnlock;
+  uint8_t* replay = cl_trainer_mc_byte(kTrainerStageReplayVa);
+  if (replay) *replay = 1U;
+  if (cl_globals::g_SaveFilePresent < kTrainerMaxStageUnlock) {
+    cl_globals::g_SaveFilePresent = kTrainerMaxStageUnlock;
+  }
+}
+
+inline void cl_trainer_unlock_extra_modes() {
+  if (!cl_trainer_state().enabled) return;
+  cl_globals::g_SaveClearNorm = 1U;
+  cl_globals::g_Slot3LoadedFlag = 1U;
+  cl_globals::g_ModeUnlockFlag = 1U;
+  cl_globals::g_SaveClearArcia = 1U;
+}
+
+inline void cl_trainer_apply_qa_preset() {
+  CLTrainerState& s = cl_trainer_state();
+  if (!s.enabled) return;
+  s.freeze_health = true;
+  s.freeze_soul = true;
+  s.one_hit_kill = true;
+  cl_trainer_unlock_all_legions();
+  for (int i = 0; i < 7; ++i) {
+    cl_trainer_adjust_exp(i, 0, true);
+  }
+  cl_trainer_unlock_all_stages();
+  cl_trainer_unlock_extra_modes();
+  cl_trainer_apply_frame();
 }
 
 inline uint32_t cl_trainer_norm_buttons(uint32_t raw_buttons, bool is_ext2) {
@@ -438,8 +497,8 @@ inline bool cl_trainer_step_input(uint32_t raw_buttons, bool is_ext2, uint32_t f
   if (s.cursor == 0) {
     if (act_cross || act_left || act_right) {
       s.enabled = !s.enabled;
+      cl_trainer_apply_frame();
       if (s.enabled) {
-        cl_trainer_apply_frame();
         cl_trainer_set_toast("TRAINER MODE ENABLED", 90U);
       } else {
         cl_trainer_set_toast("TRAINER DISABLED", 90U);
@@ -524,6 +583,23 @@ inline bool cl_trainer_step_input(uint32_t raw_buttons, bool is_ext2, uint32_t f
       } else if (act_left || act_right) {
         const int step = held_sq ? 10 : 1;
         cl_trainer_adjust_byte_item(va, act_left ? -step : step, false);
+      }
+      break;
+    }
+    case kTrainerTabQa: {
+      if (s.cursor == 1 && (act_cross || act_left || act_right)) {
+        s.one_hit_kill = !s.one_hit_kill;
+        cl_trainer_apply_frame();
+        cl_trainer_set_toast(s.one_hit_kill ? "ONE-HIT KILL: ON" : "ONE-HIT KILL: OFF", 75U);
+      } else if (s.cursor == 2 && act_cross) {
+        cl_trainer_unlock_all_stages();
+        cl_trainer_set_toast("ALL STAGES UNLOCKED (2..14)", 90U);
+      } else if (s.cursor == 3 && act_cross) {
+        cl_trainer_unlock_extra_modes();
+        cl_trainer_set_toast("ARCIA + HARD/SUPER UNLOCKED", 90U);
+      } else if (s.cursor == 4 && act_cross) {
+        cl_trainer_apply_qa_preset();
+        cl_trainer_set_toast("QA PRESET APPLIED!", 90U);
       }
       break;
     }

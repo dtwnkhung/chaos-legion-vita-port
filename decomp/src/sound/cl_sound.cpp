@@ -42,6 +42,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -58,6 +59,9 @@ namespace cl_decomp {
 
 extern "C" uint32_t CL_CDECL CL_VfsGetFileSize(const char* path);
 extern "C" int32_t  CL_CDECL CL_VfsReadFile(const char* path, void* dst_buf);
+#if defined(CL_VITA)
+extern FILE* cl_plat_file_open_read_stdio(const char* path);
+#endif
 
 namespace {
 
@@ -126,16 +130,18 @@ static const GsdBankSpec kGsdBankSpecs[kNumGsdBanks] = {
   { 51,  3, "sound\\se\\st16_am.gsd" },
 };
 
-// 0x005ce9c4: actor slot (0..0x59) -> SE bank id (0xff = none)
+// 0x005ce9c4: actor slot (0..0x7f) -> SE bank id (0xff = none)
+// Original 00481b3b / 00481c25 index 005ce9c4 directly; retain slots
+// 0x5c..0x7f as well (previous port filled these live entries with 0xff).
 static const uint8_t kActorSoundBankMap[128] = {
   0x04,0x06,0xff,0xff,0xff,0xff,0xff,0x12,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
   0x08,0x08,0x0a,0x0b,0x0d,0x0e,0x2a,0x10,0x11,0x12,0xff,0xff,0x0e,0x0f,0x10,0xff,
   0x13,0x14,0x15,0xff,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c,0xff,0xff,0xff,0xff,0xff,
   0xff,0x1d,0x1e,0x1f,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x1d,0x1e,0x1f,0x20,
   0x21,0x22,0x23,0x24,0x28,0xff,0xff,0xff,0xff,0xff,0x29,0x2a,0x2a,0xff,0xff,0xff,
-  0x2b,0x2b,0x2b,0x1d,0xff,0x1e,0xff,0x1f,0xff,0x20,0xff,0xff,0xff,0xff,0xff,0xff,
-  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
-  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff
+  0x2b,0x2b,0x2b,0x1d,0xff,0x1e,0xff,0x1f,0xff,0x20,0xff,0xff,0x24,0x2c,0x2d,0x2e,
+  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x2f,0x2f,0x30,0x30,
+  0xff,0xff,0x31,0x31,0x31,0xff,0x32,0x32,0x32,0xff,0x27,0x27,0xff,0xff,0xff,0xff,
 };
 
 // 0x005cea44: stage_id (0..39) -> ambient GSD bank id (0xff = none)
@@ -567,29 +573,51 @@ extern "C" int32_t CL_CDECL CL_Sound_LoadBank(int32_t bank_id) {
 
   (void)CL_IKSound_GetInstance();
   const uint32_t sz = CL_VfsGetFileSize(spec.rel_path);
-  if (sz < 0x40U) {
+  if (sz == 0xffffffffU || sz < 0x40U || sz > 32U * 1024U * 1024U) {
 #if defined(CL_VITA)
-    sceClibPrintf("[CL-AUDIO] GSD missing: %s (bank=%d grp=%d)\n", spec.rel_path, bank_id, grp);
+    sceClibPrintf("[CL-AUDIO] GSD missing/invalid: %s (bank=%d grp=%d sz=0x%x)\n",
+                  spec.rel_path, bank_id, grp, static_cast<unsigned>(sz));
 #endif
     return -1;
   }
-  std::vector<uint8_t> raw(sz);
-  if (CL_VfsReadFile(spec.rel_path, raw.data()) <= 0) {
+  struct RawGuard {
+    uint8_t* p;
+    ~RawGuard() { std::free(p); }
+  } raw_guard{ static_cast<uint8_t*>(std::malloc(sz)) };
+  uint8_t* raw_buf = raw_guard.p;
+  if (!raw_buf) {
+#if defined(CL_VITA)
+    sceClibPrintf("[CL-AUDIO] OOM reading %s (%u bytes)\n",
+                  spec.rel_path, static_cast<unsigned>(sz));
+#endif
+    return -1;
+  }
+  if (CL_VfsReadFile(spec.rel_path, raw_buf) <= 0) {
     return -1;
   }
 
-  if (std::memcmp(raw.data(), "GSD\0", 4U) != 0 ||
-      CL_Gsd_RelocateBuffer(raw.data(), static_cast<uint32_t>(raw.size())) == 0U) {
+  if (std::memcmp(raw_buf, "GSD\0", 4U) != 0 ||
+      CL_Gsd_RelocateBuffer(raw_buf, sz) == 0U) {
 #if defined(CL_VITA)
     sceClibPrintf("[CL-AUDIO] GSD relocate failed: %s\n", spec.rel_path);
 #endif
     return -1;
   }
 
-  const uint32_t n_cues  = rd_u32_le(raw.data() + 0x14U);
-  const uint32_t n_waves = rd_u32_le(raw.data() + 0x1cU);
-  const uint8_t* c_tbl   = cl_ptr32_decode<uint8_t>(rd_u32_le(raw.data() + 0x10U));
-  const uint8_t* w_tbl   = cl_ptr32_decode<uint8_t>(rd_u32_le(raw.data() + 0x18U));
+  if (g_LoadedBanks[grp].loaded) {
+#if defined(CL_VITA)
+    cl_vita::audio_stop_group_voices(grp);
+#endif
+    g_LoadedBanks[grp] = LoadedGsdBank{};
+    lmap[grp]   = -1;
+    gbanks[grp] = 0;
+    cmax[grp]   = 0;
+  }
+
+  const uint32_t n_cues  = rd_u32_le(raw_buf + 0x14U);
+  const uint32_t n_waves = rd_u32_le(raw_buf + 0x1cU);
+  const uint8_t* c_tbl   = cl_ptr32_decode<uint8_t>(rd_u32_le(raw_buf + 0x10U));
+  const uint8_t* w_tbl   = cl_ptr32_decode<uint8_t>(rd_u32_le(raw_buf + 0x18U));
 
   LoadedGsdBank parsed;
   parsed.waves.resize(n_waves);
@@ -599,8 +627,8 @@ extern "C" int32_t CL_CDECL CL_Sound_LoadBank(int32_t bank_id) {
     const uint32_t w_sz  = rd_u32_le(we + 8U);
     if (w_h != 0U) {
       const uint8_t* w_ptr = cl_ptr32_decode<uint8_t>(w_h);
-      if (w_ptr >= raw.data() &&
-          static_cast<size_t>(w_ptr - raw.data()) + w_sz <= raw.size()) {
+      if (w_ptr >= raw_buf &&
+          static_cast<size_t>(w_ptr - raw_buf) + w_sz <= sz) {
 #if defined(CL_VITA)
         if (cl_vita::audio_decode_wav(w_ptr, w_sz, parsed.waves[wi].clip) == false) {
           parsed.waves[wi].clip = cl_vita::AudioClip{};
@@ -620,7 +648,7 @@ extern "C" int32_t CL_CDECL CL_Sound_LoadBank(int32_t bank_id) {
     const uint8_t* s_ptr = cl_ptr32_decode<uint8_t>(s_h);
     for (uint32_t si = 0U; si < s_cnt; ++si) {
       const uint8_t* step = s_ptr + static_cast<size_t>(si) * 0x14U;
-      if (step + 0x14U > raw.data() + raw.size()) break;
+      if (step + 0x14U > raw_buf + sz) break;
       const uint32_t kind = rd_u32_le(step);
       if (kind == 2U) {
         const uint32_t w_id = rd_u32_le(step + 8U);
@@ -719,7 +747,6 @@ extern "C" uint32_t CL_CDECL CL_Pad_SetVibration(int32_t a, int32_t b, int32_t c
 // helper: unload non-system GSD PCM banks no longer needed by the next stage
 static void unload_unused_stage_banks(uint64_t new_mask) {
   const uint64_t keep_banks = new_mask | 0x7ULL | (1ULL << 0x18U);
-  bool stopped = false;
   for (uint32_t grp = 3U; grp < kNumSoundGroups; ++grp) {
     if (!g_LoadedBanks[grp].loaded) continue;
     const int32_t b = g_LoadedBanks[grp].bank_id;
@@ -727,14 +754,24 @@ static void unload_unused_stage_banks(uint64_t new_mask) {
       continue;
     }
 #if defined(CL_VITA)
-    if (!stopped) {
-      cl_vita::audio_stop_all_voices();
-      stopped = true;
-    }
-#else
-    (void)stopped;
+    cl_vita::audio_stop_group_voices(static_cast<int32_t>(grp));
 #endif
     g_LoadedBanks[grp] = LoadedGsdBank{};
+  }
+}
+
+// helper: eagerly unload per-stage GSD PCM banks during stage reset before next stage loads
+extern "C" void CL_CDECL CL_Sound_ReleaseStageBanks(void) {
+  unload_unused_stage_banks(0ULL);
+  int32_t* lmap   = CL_GLOBAL_PTR(int32_t, g_SoundGroupLoaded, 0x006326a0);
+  int32_t* gbanks = CL_GLOBAL_PTR(int32_t, g_SoundGroupBank, 0x0066f6c0);
+  int32_t* cmax   = CL_GLOBAL_PTR(int32_t, g_SoundGroupCueMax, 0x0066ffa4);
+  for (uint32_t grp = 3U; grp < kNumSoundGroups; ++grp) {
+    if (!g_LoadedBanks[grp].loaded) {
+      lmap[grp]   = -1;
+      gbanks[grp] = 0;
+      cmax[grp]   = 0;
+    }
   }
 }
 
@@ -795,7 +832,6 @@ static void ensure_se_group_ready(int32_t grp) {
 // @vita: yes
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Sound_PlaySeCore(int32_t se_id, int32_t vol, int32_t pan, int32_t prio) {
-  (void)prio;
   const uint32_t u_id = static_cast<uint32_t>(se_id);
   const int32_t grp   = static_cast<int32_t>((u_id >> 16U) & 0x7fU);
   const int32_t cue   = static_cast<int32_t>((u_id >> 8U) & 0x7fU);
@@ -823,10 +859,11 @@ extern "C" int32_t CL_CDECL CL_Sound_PlaySeCore(int32_t se_id, int32_t vol, int3
     const float gain = base_g * ((layer_scale > 0.0f) ? layer_scale : 1.0f);
 #if defined(CL_VITA)
     if (w.clip.samples.empty() == false) {
-      cl_vita::audio_play_clip(&w.clip, gain, false);
+      cl_vita::audio_play_clip(&w.clip, gain, false, prio, grp);
     }
     g_TestLastWaveSamples = static_cast<int32_t>(w.clip.samples.size());
 #else
+    (void)prio;
     (void)gain;
     g_TestLastWaveSamples = static_cast<int32_t>(w.samples.size());
 #endif
@@ -1040,13 +1077,17 @@ extern "C" uint32_t CL_CDECL CL_Sound_CatBoneHandler_00480e50(
   int32_t bone_idx = -1;
   std::memcpy(&bone_idx, entry + 8U, 4U);
   float local_pos[4]{};
-  if (bone_idx == -1) {
-    std::memcpy(local_pos, pos, 16U);
+  if (bone_idx == -1 || actor_obj == nullptr || bone_idx < 0 || bone_idx >= 64) {
+    if (pos) std::memcpy(local_pos, pos, 16U);
   } else {
     uint32_t bn_h = 0U;
     std::memcpy(&bn_h, reinterpret_cast<const uint8_t*>(actor_obj) + 0x2e4U + static_cast<size_t>(bone_idx) * 4U, 4U);
     const uint8_t* bn = cl_ptr32_decode<uint8_t>(bn_h);
-    std::memcpy(local_pos, bn + 0xf0U, 16U);
+    if (bn != nullptr) {
+      std::memcpy(local_pos, bn + 0xf0U, 16U);
+    } else if (pos) {
+      std::memcpy(local_pos, pos, 16U);
+    }
   }
   int32_t vol = 0, pan = 0;
   uint16_t flg = 0U;
@@ -1071,16 +1112,18 @@ extern "C" uint32_t CL_CDECL CL_Sound_Cat2Handler_00480f30(
     uint32_t cat, int32_t idx, const float* pos, void* actor_obj) {
   (void)cat;
   int32_t actor_id = 0;
+  uint16_t slot_id = 0U;
   if (actor_obj != nullptr) { /* 0x480f38: test %ebx,%ebx; je 0x480f47 */
     uint16_t s = 0U;
     std::memcpy(&s, reinterpret_cast<const uint8_t*>(actor_obj) + 0x1ccU, 2U);
     actor_id = static_cast<int32_t>(s);
+    std::memcpy(&slot_id, reinterpret_cast<const uint8_t*>(actor_obj) + 0x1ceU, 2U);
   }
-  uint16_t slot_id = 0U;
-  std::memcpy(&slot_id, reinterpret_cast<const uint8_t*>(actor_obj) + 0x1ceU, 2U);
   const int32_t row = CL_Sound_ActorSlotToTableIdx(static_cast<int32_t>(slot_id));
+  const int32_t off = 4 + row * 7 + idx;
+  if (row < 0 || off < 0 || off >= 384) return 0U;
   const uint32_t* tbl = CL_GLOBAL_PTR(uint32_t, g_Unk005d1754, 0x005d1754);
-  const uint8_t* entry = cl_ptr32_decode<uint8_t>(tbl[4 + row * 7 + idx]);
+  const uint8_t* entry = cl_ptr32_decode<uint8_t>(tbl[off]);
   if (entry == nullptr) return 0U; /* 0x480f71: test %esi,%esi; jne 0x480f7c */
   int32_t vol = 0, pan = 0;
   uint16_t flg = 0U;
@@ -1522,6 +1565,9 @@ static const StageBgmDesc kStageBgmDescs[40] = {
 
 struct BgmStreamSlot {
   std::vector<uint8_t> raw;
+#if defined(CL_VITA)
+  std::vector<char>    io_buf; // 64 KiB stdio read buffer for streamed Vorbis (freed AFTER stb_vorbis_close)
+#endif
   stb_vorbis*          vorbis = nullptr;
   int32_t              sample_rate = 44100;
   int32_t              channels = 2;
@@ -1536,7 +1582,14 @@ struct BgmStreamSlot {
   bool                 active = false;
 };
 
-BgmStreamSlot g_BgmStreams[2];
+// Two independent BGM channels (ch=0 main stage, ch=1 secondary/demo; selected by g_SoundActiveCh 0x00670978),
+// each with 2 streams (slot 0 = main/-1, slot 1 = alt/-2), matching 0x004062bc [8*ch + 0x66ff78].
+BgmStreamSlot g_BgmStreams[2][2];
+
+static inline int32_t active_bgm_ch() {
+  const int32_t ch = CL_GLOBAL_VAR(int32_t, g_SoundActiveCh, 0x00670978);
+  return (ch >= 0 && ch < 2) ? ch : 0;
+}
 #if defined(CL_VITA)
 SceUID g_BgmMutex = -1;
 #endif
@@ -1555,10 +1608,132 @@ void bgm_unlock() {
 }
 
 // helper: open OGG/IKM Vorbis stream into BGM mixer slot
-bool open_bgm_vorbis_slot(int32_t slot, const char* rel_path) {
-  if (slot < 0 || slot >= 2 || !rel_path || rel_path[0] == '\0') return false;
+bool open_bgm_vorbis_slot(int32_t ch, int32_t slot, const char* rel_path) {
+  if (ch < 0 || ch >= 2 || slot < 0 || slot >= 2 || !rel_path || rel_path[0] == '\0') return false;
   const uint32_t sz = CL_VfsGetFileSize(rel_path);
   if (sz < 0x38U) return false;
+
+#if defined(CL_VITA)
+  // Stream directly from ux0: via buffered FILE* + stb_vorbis_open_file_section (saves ~9-19 MiB RAM)
+  if (FILE* f = cl_plat_file_open_read_stdio(rel_path)) {
+    uint8_t hdr[512]{};
+    const size_t hdr_read = fread(hdr, 1U, (sz < sizeof(hdr)) ? sz : sizeof(hdr), f);
+    if (hdr_read < 0x38U) {
+      fclose(f);
+      return false;
+    }
+
+    size_t ogg_off = 0U;
+    uint32_t loop_s = 0U;
+    uint32_t loop_e = 0U;
+    bool is_ikm = false;
+    if (std::memcmp(hdr, "IKM\0", 4U) == 0) {
+      is_ikm = true;
+      loop_s = rd_u32_le(hdr + 0x14U);
+      loop_e = rd_u32_le(hdr + 0x18U);
+      bool found = false;
+      for (size_t i = 0x10U; i + 4U <= hdr_read && i < 0x100U; ++i) {
+        if (std::memcmp(hdr + i, "OggS", 4U) == 0) {
+          ogg_off = i;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        fclose(f);
+        return false;
+      }
+    } else if (std::memcmp(hdr, "OggS", 4U) != 0) {
+      fclose(f);
+      return false;
+    }
+
+    int32_t hdr_ch = 2;
+    int32_t hdr_sr = 44100;
+    if (ogg_off + 28U + 16U <= hdr_read) {
+      const uint8_t nsegs = hdr[ogg_off + 26U];
+      const size_t pay_off = ogg_off + 27U + nsegs;
+      if (pay_off + 16U <= hdr_read &&
+          hdr[pay_off] == 1U && std::memcmp(hdr + pay_off + 1U, "vorbis", 6U) == 0) {
+        hdr_ch = static_cast<int32_t>(hdr[pay_off + 11U]);
+        hdr_sr = static_cast<int32_t>(rd_u32_le(hdr + pay_off + 12U));
+      }
+    }
+
+    std::vector<char> io_buf(64U * 1024U);
+    setvbuf(f, io_buf.data(), _IOFBF, io_buf.size());
+    if (fseek(f, static_cast<long>(ogg_off), SEEK_SET) != 0) {
+      fclose(f);
+      return false;
+    }
+
+    int err = 0;
+    const unsigned int sec_len = static_cast<unsigned int>(sz - static_cast<uint32_t>(ogg_off));
+    stb_vorbis* v = stb_vorbis_open_file_section(f, 1, &err, nullptr, sec_len);
+    if (!v && is_ikm) {
+      // Check if stripped/zeroed rip using a small 16 KiB probe instead of loading whole file
+      const size_t chk_s = (sz > 0x1000U) ? 0x1000U : (ogg_off + 0x80U);
+      const size_t chk_len = (chk_s + 0x4000U < sz) ? 0x4000U : (sz > chk_s ? (sz - chk_s) : 0U);
+      bool has_payload = false;
+      if (chk_len > 0U && fseek(f, static_cast<long>(chk_s), SEEK_SET) == 0) {
+        uint8_t probe[512];
+        size_t rem = chk_len;
+        while (rem > 0U && !has_payload) {
+          const size_t n = fread(probe, 1U, (rem < sizeof(probe)) ? rem : sizeof(probe), f);
+          if (n == 0U) break;
+          for (size_t i = 0; i < n; ++i) {
+            if (probe[i] != 0U) {
+              has_payload = true;
+              break;
+            }
+          }
+          rem -= n;
+        }
+      }
+      fclose(f);
+      if (has_payload) return false;
+      BgmStreamSlot& s = g_BgmStreams[ch][slot];
+      if (s.vorbis) {
+        stb_vorbis_close(s.vorbis);
+        s.vorbis = nullptr;
+      }
+      std::vector<char>().swap(s.io_buf);
+      std::vector<uint8_t>().swap(s.raw);
+      s.sample_rate = hdr_sr;
+      s.channels    = hdr_ch;
+      s.loop_start  = loop_s;
+      s.loop_end    = loop_e;
+      s.sample_pos  = 0ULL;
+      s.paused      = false;
+      s.loop        = true;
+      s.active      = true;
+      return true;
+    }
+    if (!v) {
+      fclose(f);
+      return false;
+    }
+
+    const stb_vorbis_info info = stb_vorbis_get_info(v);
+    BgmStreamSlot& s = g_BgmStreams[ch][slot];
+    if (s.vorbis) {
+      stb_vorbis_close(s.vorbis);
+      s.vorbis = nullptr;
+    }
+    std::vector<uint8_t>().swap(s.raw);
+    s.io_buf      = std::move(io_buf);
+    s.vorbis      = v;
+    s.sample_rate = info.sample_rate;
+    s.channels    = info.channels;
+    s.loop_start  = loop_s;
+    s.loop_end    = loop_e;
+    s.sample_pos  = 0ULL;
+    s.paused      = false;
+    s.loop        = true;
+    s.active      = true;
+    return true;
+  }
+#endif
 
   std::vector<uint8_t> buf(sz);
   if (CL_VfsReadFile(rel_path, buf.data()) <= 0) return false;
@@ -1612,7 +1787,7 @@ bool open_bgm_vorbis_slot(int32_t slot, const char* rel_path) {
       }
     }
     if (has_payload) return false;
-    BgmStreamSlot& s = g_BgmStreams[slot];
+    BgmStreamSlot& s = g_BgmStreams[ch][slot];
     if (s.vorbis) {
       stb_vorbis_close(s.vorbis);
       s.vorbis = nullptr;
@@ -1631,7 +1806,7 @@ bool open_bgm_vorbis_slot(int32_t slot, const char* rel_path) {
   if (!v) return false;
 
   const stb_vorbis_info info = stb_vorbis_get_info(v);
-  BgmStreamSlot& s = g_BgmStreams[slot];
+  BgmStreamSlot& s = g_BgmStreams[ch][slot];
   if (s.vorbis) {
     stb_vorbis_close(s.vorbis);
     s.vorbis = nullptr;
@@ -1650,15 +1825,19 @@ bool open_bgm_vorbis_slot(int32_t slot, const char* rel_path) {
 }
 
 // helper: close BGM stream slot
-void close_bgm_slot(int32_t slot) {
-  if (slot < 0 || slot >= 2) return;
-  BgmStreamSlot& s = g_BgmStreams[slot];
+void close_bgm_slot(int32_t ch, int32_t slot) {
+  if (ch < 0 || ch >= 2 || slot < 0 || slot >= 2) return;
+  BgmStreamSlot& s = g_BgmStreams[ch][slot];
   s.active = false;
   s.paused = false;
+  s.gain_step_per_frame = 0.0f;
   if (s.vorbis) {
     stb_vorbis_close(s.vorbis);
     s.vorbis = nullptr;
   }
+#if defined(CL_VITA)
+  std::vector<char>().swap(s.io_buf);
+#endif
   std::vector<uint8_t>().swap(s.raw);
   s.sample_pos = 0ULL;
 }
@@ -1673,8 +1852,9 @@ void mix_bgm_streams(int16_t* dst_interleaved, int32_t frames) {
   std::memset(accum, 0, static_cast<size_t>(frames) * 2U * sizeof(int32_t));
 
   bgm_lock();
+  for (int32_t ch = 0; ch < 2; ++ch) {
   for (int32_t si = 0; si < 2; ++si) {
-    BgmStreamSlot& s = g_BgmStreams[si];
+    BgmStreamSlot& s = g_BgmStreams[ch][si];
     if (!s.active || s.paused || !s.vorbis) continue;
 
     // Advance smooth volume fade (1024 samples at 44.1kHz ~= 1.39 game frames at 60fps)
@@ -1712,8 +1892,12 @@ void mix_bgm_streams(int16_t* dst_interleaved, int32_t frames) {
       if (got < want || (s.loop && s.loop_end > s.loop_start && s.sample_pos >= s.loop_end)) {
         if (s.loop) {
           const unsigned int target = (s.loop_end > s.loop_start) ? s.loop_start : 0U;
-          stb_vorbis_seek(s.vorbis, target);
-          s.sample_pos = target;
+          if (stb_vorbis_seek(s.vorbis, target) != 0) {
+            s.sample_pos = target;
+          } else {
+            stb_vorbis_seek_start(s.vorbis);
+            s.sample_pos = 0ULL;
+          }
         } else {
           break;
         }
@@ -1743,6 +1927,7 @@ void mix_bgm_streams(int16_t* dst_interleaved, int32_t frames) {
         }
       }
     }
+  }
   }
   bgm_unlock();
 
@@ -1823,26 +2008,26 @@ extern "C" int32_t CL_CDECL CL_Bgm_TrackToBankId(uint32_t packed_id) {
 // Ghidra: analysis/decompiled_core/functions/0x405f20.c
 // @verified: emu_ab
 // @vita: yes
-extern "C" void CL_CDECL CL_Bgm_CloseSlotRaw(int32_t slot, int32_t sub) {
+extern "C" void CL_CDECL CL_Bgm_CloseSlotRaw(int32_t ch, int32_t sub) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return;
-  if (slot < 0 || slot >= 2 || sub < 0 || sub >= 2) return;
-  (void)CL_Bgm_TrackToBankId(static_cast<uint32_t>(slot));
+  if (ch < 0 || ch >= 2 || sub < 0 || sub >= 2) return;
+  (void)CL_Bgm_TrackToBankId(static_cast<uint32_t>(ch));
   (void)CL_IKSound_GetInstance();
-  close_bgm_slot(slot);
+  close_bgm_slot(ch, sub);
 }
 
 // 0x00406180 FUN_00406180 (CL_Bgm_OpenSlotRaw)
 // Ghidra: analysis/decompiled_core/functions/0x406180.c
 // @verified: emu_ab
 // @vita: yes
-extern "C" int32_t CL_CDECL CL_Bgm_OpenSlotRaw(int32_t slot, int32_t sub, int32_t track_id) {
+extern "C" int32_t CL_CDECL CL_Bgm_OpenSlotRaw(int32_t ch, int32_t sub, int32_t track_id) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 1;
-  if (slot < 0 || slot >= 2 || sub < 0 || sub >= 2) return 0;
-  CL_Bgm_CloseSlotRaw(slot, sub);
+  if (ch < 0 || ch >= 2 || sub < 0 || sub >= 2) return 0;
+  CL_Bgm_CloseSlotRaw(ch, sub);
   (void)CL_Bgm_TrackToBankId(static_cast<uint32_t>(track_id));
   (void)CL_IKSound_GetInstance();
-  const char* path = (slot == 0) ? kBgmMainPaths[track_id] : kBgmAltPaths[track_id];
-  return open_bgm_vorbis_slot(slot, path) ? 1 : 0;
+  const char* path = (sub == 0) ? kBgmMainPaths[track_id] : kBgmAltPaths[track_id];
+  return open_bgm_vorbis_slot(ch, sub, path) ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1852,11 +2037,12 @@ extern "C" int32_t CL_CDECL CL_Bgm_OpenSlotRaw(int32_t slot, int32_t sub, int32_
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Bgm_Stop(void) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 0;
-  if (!g_BgmStreams[0].active) return -1; // 0x4062c8: test %ecx,%ecx; jne 0x4062d0
+  const int32_t ch = active_bgm_ch(); // 0x4062bc: mov eax, [0x670978]
+  if (!g_BgmStreams[ch][0].active) return -1; // 0x4062c8: test %ecx,%ecx; jne 0x4062d0
   bgm_lock();
-  CL_Bgm_CloseSlotRaw(0, 0);
-  CL_Bgm_CloseSlotRaw(1, 0);
-  CL_GLOBAL_PTR(uint32_t, g_BgmPausedFlag, 0x006327a4)[0] = 0U;
+  CL_Bgm_CloseSlotRaw(ch, 0); // 0x4062e8: CL_Bgm_CloseSlotRaw(ch, 0)
+  CL_Bgm_CloseSlotRaw(ch, 1); // 0x406312: CL_Bgm_CloseSlotRaw(ch, 1)
+  CL_GLOBAL_PTR(uint32_t, g_BgmPausedFlag, 0x006327a4)[ch] = 0U;
   bgm_unlock();
   return 0;
 }
@@ -1881,13 +2067,13 @@ extern "C" int32_t CL_CDECL CL_Bgm_PauseAll(int32_t ch) {
 extern "C" int32_t CL_CDECL CL_Bgm_ResumeAll(void) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 0;
   const int32_t ch = CL_GLOBAL_VAR(int32_t, g_SoundActiveCh, 0x00670978);
-  if (ch < 0 || ch >= 2 || !g_BgmStreams[0].active) return -1; // 0x40664d: test %esi,%esi; je 0x4066c6
-  const int32_t cur = static_cast<int32_t>(CL_GLOBAL_PTR(uint32_t, g_BgmCurrentTrack, 0x00670960)[0]);
+  if (ch < 0 || ch >= 2 || !g_BgmStreams[ch][0].active) return -1; // 0x40664d: test %esi,%esi; je 0x4066c6
+  const int32_t cur = static_cast<int32_t>(CL_GLOBAL_PTR(uint32_t, g_BgmCurrentTrack, 0x00670960)[ch]);
   (void)CL_Bgm_TrackHasAlt(cur);
   bgm_lock();
-  g_BgmStreams[0].paused = false;
-  g_BgmStreams[1].paused = false;
-  CL_GLOBAL_PTR(uint32_t, g_BgmPausedFlag, 0x006327a4)[0] = 0U;
+  g_BgmStreams[ch][0].paused = false;
+  g_BgmStreams[ch][1].paused = false;
+  CL_GLOBAL_PTR(uint32_t, g_BgmPausedFlag, 0x006327a4)[ch] = 0U;
   bgm_unlock();
   return 0;
 }
@@ -1899,21 +2085,22 @@ extern "C" int32_t CL_CDECL CL_Bgm_ResumeAll(void) {
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Bgm_SetStreamVol(int32_t stream_idx, int32_t vol) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 0;
+  const int32_t ch = active_bgm_ch();
   const uint8_t sidx = static_cast<uint8_t>(stream_idx & 0xff);
   int32_t slot = -1;
   if (sidx == 0U) slot = 0;
   else if (sidx == 2U) slot = 1;
   else return 0;
-  if (!g_BgmStreams[slot].active) return -1; // 0x4067a5: test %edi,%edi; jne 0x4067b1
+  if (!g_BgmStreams[ch][slot].active) return -1; // 0x4067a5: test %edi,%edi; jne 0x4067b1
   const int32_t scaled = CL_Bgm_CalcScaledVol(vol & 0xff);
   CL_GLOBAL_PTR(int32_t, g_BgmStreamVol, 0x006327b4)[slot] = scaled;
   bgm_lock();
   const uint32_t master = CL_GLOBAL_VAR(uint32_t, g_BgmMasterVol, 0x0066ffa0);
   const uint32_t eff = (static_cast<uint32_t>(scaled) * master) >> 8U;
   const float g = CL_Sound_VolToFloat(static_cast<int32_t>(eff));
-  g_BgmStreams[slot].cur_gain = g;
-  g_BgmStreams[slot].target_gain = g;
-  g_BgmStreams[slot].gain_step_per_frame = 0.0f;
+  g_BgmStreams[ch][slot].cur_gain = g;
+  g_BgmStreams[ch][slot].target_gain = g;
+  g_BgmStreams[ch][slot].gain_step_per_frame = 0.0f;
   bgm_unlock();
   return 0;
 }
@@ -1925,25 +2112,27 @@ extern "C" int32_t CL_CDECL CL_Bgm_SetStreamVol(int32_t stream_idx, int32_t vol)
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Bgm_FadeStreamVol(int32_t stream_idx, int32_t vol, int32_t fade_frames) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 0;
-  if (static_cast<int16_t>(fade_frames) == 0) {
+  const uint16_t f16 = static_cast<uint16_t>(fade_frames);
+  if (f16 == 0U) {
     return CL_Bgm_SetStreamVol(stream_idx, vol);
   }
+  const int32_t ch = active_bgm_ch();
   const uint8_t sidx = static_cast<uint8_t>(stream_idx & 0xff);
   int32_t slot = -1;
   if (sidx == 0U) slot = 0;
   else if (sidx == 2U) slot = 1;
   else return 0;
-  if (!g_BgmStreams[slot].active) return -1; // 0x4068d6: test %edi,%edi; jne 0x4068e2
+  if (!g_BgmStreams[ch][slot].active) return -1; // 0x4068d6: test %edi,%edi; jne 0x4068e2
   const int32_t scaled = CL_Bgm_CalcScaledVol(vol & 0xff);
   CL_GLOBAL_PTR(int32_t, g_BgmStreamVol, 0x006327b4)[slot] = scaled;
-  (void)CL_Sound_Vol240ToFloat(static_cast<int32_t>(static_cast<uint16_t>(fade_frames)));
+  (void)CL_Sound_Vol240ToFloat(static_cast<int32_t>(f16));
   bgm_lock();
   const uint32_t master = CL_GLOBAL_VAR(uint32_t, g_BgmMasterVol, 0x0066ffa0);
   const uint32_t eff = (static_cast<uint32_t>(scaled) * master) >> 8U;
   const float tgt = CL_Sound_VolToFloat(static_cast<int32_t>(eff));
-  BgmStreamSlot& s = g_BgmStreams[slot];
+  BgmStreamSlot& s = g_BgmStreams[ch][slot];
   s.target_gain = tgt;
-  s.gain_step_per_frame = (tgt - s.cur_gain) / static_cast<float>(fade_frames);
+  s.gain_step_per_frame = (tgt - s.cur_gain) / static_cast<float>(f16);
   bgm_unlock();
   return 0;
 }
@@ -1955,17 +2144,18 @@ extern "C" int32_t CL_CDECL CL_Bgm_FadeStreamVol(int32_t stream_idx, int32_t vol
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Bgm_SetMasterVol(int32_t vol) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 0;
+  const int32_t ch = active_bgm_ch();
   const uint32_t m = static_cast<uint32_t>(vol & 0xff);
   CL_GLOBAL_VAR(uint32_t, g_BgmMasterVol, 0x0066ffa0) = m;
-  if (!g_BgmStreams[0].active) return -1; // 0x40634d: test %ebx,%ebx; jne 0x406359
+  if (!g_BgmStreams[ch][0].active) return -1; // 0x40634d: test %ebx,%ebx; jne 0x406359
   bgm_lock();
   const int32_t* sv = CL_GLOBAL_PTR(int32_t, g_BgmStreamVol, 0x006327b4);
   for (int32_t i = 0; i < 2; ++i) {
     const uint32_t eff = (static_cast<uint32_t>(sv[i]) * m) >> 8U;
     const float g = CL_Sound_VolToFloat(static_cast<int32_t>(eff));
-    g_BgmStreams[i].cur_gain = g;
-    g_BgmStreams[i].target_gain = g;
-    g_BgmStreams[i].gain_step_per_frame = 0.0f;
+    g_BgmStreams[ch][i].cur_gain = g;
+    g_BgmStreams[ch][i].target_gain = g;
+    g_BgmStreams[ch][i].gain_step_per_frame = 0.0f;
   }
   bgm_unlock();
   return 0;
@@ -1978,16 +2168,18 @@ extern "C" int32_t CL_CDECL CL_Bgm_SetMasterVol(int32_t vol) {
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Bgm_FadeOut(int32_t fade_frames) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 0;
-  if (static_cast<int16_t>(fade_frames) == 0) {
+  const uint16_t f16 = static_cast<uint16_t>(fade_frames);
+  if (f16 == 0U) {
     return CL_Bgm_Stop();
   }
-  if (!g_BgmStreams[0].active) return -1; // 0x406460: test %esi,%esi; jne 0x40646c
-  (void)CL_Sound_Vol240ToFloat(static_cast<int32_t>(static_cast<uint16_t>(fade_frames)));
+  const int32_t ch = active_bgm_ch();
+  if (!g_BgmStreams[ch][0].active) return -1; // 0x406460: test %esi,%esi; jne 0x40646c
+  (void)CL_Sound_Vol240ToFloat(static_cast<int32_t>(f16));
   const float zero_g = CL_Sound_VolToFloat(0);
   bgm_lock();
   for (int32_t i = 0; i < 2; ++i) {
-    g_BgmStreams[i].target_gain = zero_g;
-    g_BgmStreams[i].gain_step_per_frame = (zero_g - g_BgmStreams[i].cur_gain) / static_cast<float>(fade_frames);
+    g_BgmStreams[ch][i].target_gain = zero_g;
+    g_BgmStreams[ch][i].gain_step_per_frame = (zero_g - g_BgmStreams[ch][i].cur_gain) / static_cast<float>(f16);
   }
   bgm_unlock();
   return 0;
@@ -2000,20 +2192,22 @@ extern "C" int32_t CL_CDECL CL_Bgm_FadeOut(int32_t fade_frames) {
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Bgm_FadeAll(int32_t master_vol, int32_t fade_frames) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) return 0;
-  if (static_cast<int16_t>(fade_frames) == 0) {
+  const uint16_t f16 = static_cast<uint16_t>(fade_frames);
+  if (f16 == 0U) {
     return CL_Bgm_SetMasterVol(master_vol);
   }
+  const int32_t ch = active_bgm_ch();
   const uint32_t m = static_cast<uint32_t>(master_vol & 0xff);
   CL_GLOBAL_VAR(uint32_t, g_BgmMasterVol, 0x0066ffa0) = m;
-  if (!g_BgmStreams[0].active) return -1; // 0x40655b: test %ebx,%ebx; jne 0x406568
-  (void)CL_Sound_Vol240ToFloat(static_cast<int32_t>(static_cast<uint16_t>(fade_frames)));
+  if (!g_BgmStreams[ch][0].active) return -1; // 0x40655b: test %ebx,%ebx; jne 0x406568
+  (void)CL_Sound_Vol240ToFloat(static_cast<int32_t>(f16));
   bgm_lock();
   const int32_t* sv = CL_GLOBAL_PTR(int32_t, g_BgmStreamVol, 0x006327b4);
   for (int32_t i = 0; i < 2; ++i) {
     const uint32_t eff = (static_cast<uint32_t>(sv[i]) * m) >> 8U;
     const float tgt = CL_Sound_VolToFloat(static_cast<int32_t>(eff));
-    g_BgmStreams[i].target_gain = tgt;
-    g_BgmStreams[i].gain_step_per_frame = (tgt - g_BgmStreams[i].cur_gain) / static_cast<float>(fade_frames);
+    g_BgmStreams[ch][i].target_gain = tgt;
+    g_BgmStreams[ch][i].gain_step_per_frame = (tgt - g_BgmStreams[ch][i].cur_gain) / static_cast<float>(f16);
   }
   bgm_unlock();
   return 0;
@@ -2030,17 +2224,18 @@ extern "C" int32_t CL_CDECL CL_Bgm_PlayTrack(int32_t track_id) {
     return -1;
   }
   bgm_init_lock_and_callback();
+  const int32_t ch = active_bgm_ch();
 
   bgm_lock();
-  const bool ok0 = (CL_Bgm_OpenSlotRaw(0, 0, track_id) != 0);
+  const bool ok0 = (CL_Bgm_OpenSlotRaw(ch, 0, track_id) != 0);
   bool ok1 = false;
   if (ok0 && CL_Bgm_TrackHasAlt(track_id) != 0U) {
-    ok1 = (CL_Bgm_OpenSlotRaw(1, 0, track_id) != 0);
+    ok1 = (CL_Bgm_OpenSlotRaw(ch, 1, track_id) != 0);
   } else {
-    close_bgm_slot(1);
+    close_bgm_slot(ch, 1);
   }
   if (ok0) {
-    CL_GLOBAL_PTR(uint32_t, g_BgmCurrentTrack, 0x00670960)[0] = static_cast<uint32_t>(track_id);
+    CL_GLOBAL_PTR(uint32_t, g_BgmCurrentTrack, 0x00670960)[ch] = static_cast<uint32_t>(track_id);
     int32_t* sv = CL_GLOBAL_PTR(int32_t, g_BgmStreamVol, 0x006327b4);
     sv[0] = 0x100;
     sv[1] = 0;
@@ -2048,18 +2243,18 @@ extern "C" int32_t CL_CDECL CL_Bgm_PlayTrack(int32_t track_id) {
     for (int32_t i = 0; i < 2; ++i) {
       const uint32_t eff = (static_cast<uint32_t>(sv[i]) * m) >> 8U;
       const float g = CL_Sound_VolToFloat(static_cast<int32_t>(eff));
-      g_BgmStreams[i].cur_gain = g;
-      g_BgmStreams[i].target_gain = g;
-      g_BgmStreams[i].gain_step_per_frame = 0.0f;
+      g_BgmStreams[ch][i].cur_gain = g;
+      g_BgmStreams[ch][i].target_gain = g;
+      g_BgmStreams[ch][i].gain_step_per_frame = 0.0f;
     }
   }
   bgm_unlock();
 
 #if defined(CL_VITA)
-  sceClibPrintf("[CL-BGM] PlayTrack id=%d (%s) ok0=%d ok1=%d ls=%u le=%u\n",
-                track_id, kBgmMainPaths[track_id], ok0 ? 1 : 0, ok1 ? 1 : 0,
-                static_cast<unsigned>(g_BgmStreams[0].loop_start),
-                static_cast<unsigned>(g_BgmStreams[0].loop_end));
+  sceClibPrintf("[CL-BGM] PlayTrack ch=%d id=%d (%s) ok0=%d ok1=%d ls=%u le=%u\n",
+                ch, track_id, kBgmMainPaths[track_id], ok0 ? 1 : 0, ok1 ? 1 : 0,
+                static_cast<unsigned>(g_BgmStreams[ch][0].loop_start),
+                static_cast<unsigned>(g_BgmStreams[ch][0].loop_end));
 #else
   (void)ok1;
 #endif
@@ -2087,7 +2282,8 @@ extern "C" int32_t CL_CDECL CL_Bgm_PlayTrackWithVol(int32_t track_id, int32_t vo
 // @vita: yes
 extern "C" int32_t CL_CDECL CL_Bgm_IsStreamPlayingRaw(void) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) != 0U) {
-    if (!g_BgmStreams[0].active) return -1; // 0x4069d5: test %ecx,%ecx; jne 0x4069dd
+    const int32_t ch = active_bgm_ch();
+    if (!g_BgmStreams[ch][0].active) return -1; // 0x4069d5: test %ecx,%ecx; jne 0x4069dd
   }
   return 0;
 }
@@ -2328,7 +2524,7 @@ extern "C" void CL_CDECL CL_Bgm_FadeOut60(void) {
 extern "C" int32_t CL_CDECL CL_Sound_CheckStreamPlaying(void) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) != 0U) {
     const int32_t ch = CL_GLOBAL_VAR(int32_t, g_SoundActiveCh, 0x00670978);
-    if (ch < 0 || ch >= 2 || !g_BgmStreams[ch].active) { // 0x4069d5: test %ecx,%ecx; jne 0x4069dd
+    if (ch < 0 || ch >= 2 || !g_BgmStreams[ch][0].active) { // 0x4069d5: test %ecx,%ecx; jne 0x4069dd
       return -1;
     }
   }
@@ -2411,6 +2607,7 @@ extern "C" void CL_CDECL CL_Bgm_PlayStageTrack(int32_t stage_idx) {
     0x18, 0x20, 0x19, 0x21, 0x1a, 0x22, 0x1b, 0x23
   };
   CL_Bgm_StopThunk();
+  if (stage_idx < 0 || stage_idx >= 32) return;
   const uint8_t trk = kStageTrackTbl_005d3054[stage_idx];
   if (trk != 0xffU) {
     CL_Bgm_PlayTrackThunk(static_cast<uint32_t>(trk));
@@ -2538,13 +2735,16 @@ extern "C" void CL_CDECL CL_Bgm_FadeOutWrap(int32_t fade_frames) {
 extern "C" int32_t CL_CDECL CL_Bgm_SetStreamVolPair(uint32_t vol_raw) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) != 0U) {
     (void)CL_IKSound_GetInstance();
+    const int32_t ch = active_bgm_ch();
     const uint32_t scaled = (vol_raw & 0xffffU) >> 6U;
     const float g = CL_Sound_VolToFloat(static_cast<int32_t>(scaled));
     bgm_lock();
-    g_BgmStreams[0].cur_gain = g;
-    g_BgmStreams[0].target_gain = g;
-    g_BgmStreams[1].cur_gain = g;
-    g_BgmStreams[1].target_gain = g;
+    g_BgmStreams[ch][0].cur_gain = g;
+    g_BgmStreams[ch][0].target_gain = g;
+    g_BgmStreams[ch][0].gain_step_per_frame = 0.0f;
+    g_BgmStreams[ch][1].cur_gain = g;
+    g_BgmStreams[ch][1].target_gain = g;
+    g_BgmStreams[ch][1].gain_step_per_frame = 0.0f;
     bgm_unlock();
   }
   return 0;
@@ -2631,17 +2831,17 @@ extern "C" void CL_CDECL CL_Bgm_TestMixSamples(
     uint32_t* out_loop_end, uint32_t* out_sample_pos) {
   int16_t tmp[1024 * 2]{};
   mix_bgm_streams(tmp, 1024);
-  if (out_active0) *out_active0 = g_BgmStreams[0].active ? 1 : 0;
-  if (out_active1) *out_active1 = g_BgmStreams[1].active ? 1 : 0;
-  if (out_sample_rate) *out_sample_rate = g_BgmStreams[0].sample_rate;
-  if (out_loop_start)  *out_loop_start  = g_BgmStreams[0].loop_start;
-  if (out_loop_end)    *out_loop_end    = g_BgmStreams[0].loop_end;
-  if (out_sample_pos)  *out_sample_pos  = static_cast<uint32_t>(g_BgmStreams[0].sample_pos);
+  if (out_active0) *out_active0 = g_BgmStreams[0][0].active ? 1 : 0;
+  if (out_active1) *out_active1 = g_BgmStreams[0][1].active ? 1 : 0;
+  if (out_sample_rate) *out_sample_rate = g_BgmStreams[0][0].sample_rate;
+  if (out_loop_start)  *out_loop_start  = g_BgmStreams[0][0].loop_start;
+  if (out_loop_end)    *out_loop_end    = g_BgmStreams[0][0].loop_end;
+  if (out_sample_pos)  *out_sample_pos  = static_cast<uint32_t>(g_BgmStreams[0][0].sample_pos);
 }
 
 // helper: unit-test stream gain getter
 extern "C" float CL_CDECL CL_Bgm_TestGetGain(int32_t slot) {
-  return (slot >= 0 && slot < 2) ? g_BgmStreams[slot].cur_gain : 0.0f;
+  return (slot >= 0 && slot < 2) ? g_BgmStreams[0][slot].cur_gain : 0.0f;
 }
 
 // 0x00406d00 FUN_00406d00 (CL_Sound_SetAllSeVol00406d00)

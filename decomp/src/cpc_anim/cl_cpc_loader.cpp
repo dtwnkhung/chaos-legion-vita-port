@@ -8,6 +8,8 @@
 
 namespace cl_decomp {
 
+extern "C" void* CL_CDECL CL_VfsPool_Alloc(uint32_t size, int32_t list_idx);
+
 namespace {
 
 // On 32-bit targets (Win32 / PS Vita), Chaos Legion stores direct 32-bit pointers
@@ -1150,7 +1152,7 @@ extern "C" void* CL_CDECL CL_Fvf_GetTexCoordPtr(const void* vert, uint32_t fvf, 
 // @vita: yes
 extern "C" void CL_CDECL CL_Vert_PackPosAndWeights(
     void* dst_vert, uint32_t dst_fvf, const void* src_vert, uint32_t src_fvf) {
-  if ((dst_fvf & 0x1000U) == 0U) {
+  if ((dst_fvf & 0x1000U) == 0U || (dst_fvf & 0x0eU) != 0x0eU) {
     const int32_t sz = CL_Fvf_GetVertexSize(dst_fvf & 0xeU);
     if (sz > 0) memcpy(dst_vert, src_vert, static_cast<size_t>(sz));
     return;
@@ -1341,7 +1343,7 @@ extern "C" uint32_t CL_CDECL CL_MatGroup_HasDiffuseFlag(
 // @vita: yes
 extern "C" int32_t CL_CDECL CL_Mesh_GetMaxBoneIndexCount(
     const void* verts, int32_t vert_cnt, int32_t vert_stride, uint32_t fvf) {
-  if ((fvf & 0x1000U) == 0U) return 0;
+  if ((fvf & 0x1000U) == 0U || verts == nullptr || vert_cnt <= 0 || vert_stride <= 0) return 0;
   const uint32_t pt = fvf & 0xeU;
   int32_t w = 0;
   if (pt == 6U) w = 1;
@@ -1352,7 +1354,12 @@ extern "C" int32_t CL_CDECL CL_Mesh_GetMaxBoneIndexCount(
   uint32_t max_b = 0U;
   const uint8_t* p = reinterpret_cast<const uint8_t*>(verts) + 8 + w * 4;
   for (int32_t i = 0; i < vert_cnt; ++i) {
-    if (max_b < *p) max_b = *p;
+    uint32_t packed = 0U;
+    memcpy(&packed, p, 4U);
+    for (int32_t k = 0; k < w; ++k) {
+      const uint32_t b = (packed >> (k * 8)) & 0xffU;
+      if (max_b < b) max_b = b;
+    }
     p += vert_stride;
   }
   return static_cast<int32_t>(max_b + 1U);
@@ -1893,9 +1900,16 @@ extern "C" void CL_CDECL CL_Mesh_ComputeTangents(void* mesh_src, const void* mat
     }
   }
   free(sm_tbn);
+#if defined(CL_WIN32_HOOK)
   float* final_uv = reinterpret_cast<float*>(malloc(static_cast<size_t>(uv_cnt) * 12U));
+#else
+  float* final_uv = (uv_cnt > 0)
+      ? reinterpret_cast<float*>(CL_VfsPool_Alloc(static_cast<uint32_t>(uv_cnt) * 12U, 1))
+      : nullptr;
+#endif
   if (final_uv && pool) memcpy(final_uv, pool, static_cast<size_t>(uv_cnt) * 12U);
   free(pool);
+  if (!final_uv) return;
 
   const uint32_t new_uv_h = cl_ptr32_encode(final_uv);
   const uint32_t new_uv_c = static_cast<uint32_t>(uv_cnt);

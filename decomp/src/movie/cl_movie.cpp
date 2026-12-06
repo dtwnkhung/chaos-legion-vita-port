@@ -44,6 +44,7 @@ extern "C" uint32_t CL_CDECL CL_Title_IsMenuVisible(void);
 extern void cl_plat_draw_movie_rgba(uint32_t w, uint32_t h, const uint8_t* rgba,
                                     int32_t movie_clip_id, uint32_t frame_num,
                                     bool new_frame);
+extern void cl_plat_release_movie_texture(void);
 #endif
 
 namespace {
@@ -100,8 +101,10 @@ bool                 g_av_has_video_frame = false;
 uint32_t             g_av_vid_w = 0U;
 uint32_t             g_av_vid_h = 0U;
 std::vector<uint8_t> g_av_rgba;
-uint32_t             g_av_failed_clip_mask = 0U;
-uint32_t             g_av_title_restarts = 0U;
+uint32_t             g_av_missing_clip_mask = 0U;
+uint32_t             g_av_title_fail_streak = 0U;
+bool                 g_av_want_loop = false;
+volatile bool        g_av_need_loop_apply = false;
 int32_t              g_av_alloc_live = 0;
 int32_t              g_av_tex_live = 0;
 
@@ -211,6 +214,11 @@ void av_free_tex(void*, void* ptr) {
 
 // helper: SceAvPlayer lifecycle event logger
 void av_event_cb(void*, int32_t event_id, int32_t source_id, void* event_data) {
+  if (event_id == 0x3 && g_av_want_loop) {
+    // Re-apply looping from the main thread once the source reaches READY state
+    // (avoids re-entering SceAvPlayer APIs from inside its internal event thread).
+    g_av_need_loop_apply = true;
+  }
   sceClibPrintf("[CL-MOVIE] Event id=0x%x src=%d data=%p clip=%d\n",
                 static_cast<unsigned>(event_id), static_cast<int>(source_id),
                 event_data, g_av_clip_id);
@@ -361,6 +369,7 @@ int av_audio_thread(SceSize, void*) {
   int64_t pos_q16 = 0;
   uint32_t last_in_rate = 0U;
   bool logged_open_err = false;
+  bool logged_first_aud = false;
 
   while (g_av_audio_run) {
     const SceAvPlayerHandle h = g_av_handle;
@@ -377,6 +386,12 @@ int av_audio_thread(SceSize, void*) {
     const uint32_t in_rate = ainfo.details.audio.sampleRate;
     const uint16_t ch = (ainfo.details.audio.channelCount == 1U) ? 1U : 2U;
     const uint32_t bytes = ainfo.details.audio.size;
+    if (!logged_first_aud) {
+      logged_first_aud = true;
+      sceClibPrintf("[CL-MOVIE] First audio pkt clip=%d rate=%u ch=%u bytes=%u\n",
+                   g_av_clip_id, static_cast<unsigned>(in_rate),
+                   static_cast<unsigned>(ch), static_cast<unsigned>(bytes));
+    }
     const uint32_t frame_bytes = static_cast<uint32_t>(ch) * 2U;
     const uint32_t in_frames = (bytes >= frame_bytes) ? (bytes / frame_bytes) : kGrain;
     if (in_frames == 0U) continue;
@@ -453,6 +468,7 @@ void stop_avplayer_only() {
     g_av_audio_ch = 0U;
   }
   std::vector<uint8_t>().swap(g_av_rgba);
+  cl_plat_release_movie_texture();
   if (had_handle) {
     SceKernelFreeMemorySizeInfo fmem{};
     fmem.size = sizeof(fmem);
@@ -465,6 +481,8 @@ void stop_avplayer_only() {
   g_av_clip_id = -1;
   g_av_frame_cnt = 0U;
   g_av_has_video_frame = false;
+  g_av_want_loop = false;
+  g_av_need_loop_apply = false;
   g_av_vid_w = 0U;
   g_av_vid_h = 0U;
 }
@@ -577,6 +595,7 @@ extern "C" void CL_CDECL CL_Title_StopMovie(void) {
   }
 #if defined(CL_VITA)
   stop_avplayer_only();
+  g_av_title_fail_streak = 0U;
   g_SeqActive = false;
   g_SeqRemMask = 0U;
   g_SeqCurClip = -1;
@@ -589,7 +608,7 @@ extern "C" int32_t CL_CDECL CL_Movie_StartClip(int32_t clip_idx, uint8_t loop) {
   stop_avplayer_only();
   if (CL_GLOBAL_VAR(uint8_t, g_Title3DLogoEnabled, 0x006324d8) == 0U) return 0;
   if (clip_idx >= 0 && clip_idx < 32 &&
-      (g_av_failed_clip_mask & (1U << static_cast<uint32_t>(clip_idx))) != 0U) {
+      (g_av_missing_clip_mask & (1U << static_cast<uint32_t>(clip_idx))) != 0U) {
     return 0;
   }
   char full_path[256]{};
@@ -600,7 +619,7 @@ extern "C" int32_t CL_CDECL CL_Movie_StartClip(int32_t clip_idx, uint8_t loop) {
   if (sceIoGetstat(full_path, &st) < 0 || st.st_size <= 0) {
     sceClibPrintf("[CL-MOVIE] MP4 missing: %s\n", full_path);
     if (clip_idx >= 0 && clip_idx < 32) {
-      g_av_failed_clip_mask |= (1U << static_cast<uint32_t>(clip_idx));
+      g_av_missing_clip_mask |= (1U << static_cast<uint32_t>(clip_idx));
     }
     return 0;
   }
@@ -622,22 +641,24 @@ extern "C" int32_t CL_CDECL CL_Movie_StartClip(int32_t clip_idx, uint8_t loop) {
     sceClibPrintf("[CL-MOVIE] sceAvPlayerInit failed: 0x%08x\n",
                   static_cast<unsigned>(g_av_handle));
     g_av_handle = 0;
-    if (clip_idx >= 0 && clip_idx < 32) {
-      g_av_failed_clip_mask |= (1U << static_cast<uint32_t>(clip_idx));
-    }
     return 0;
   }
-  const int lp_rc = sceAvPlayerSetLooping(g_av_handle, (loop != 0U) ? SCE_TRUE : SCE_FALSE);
+  // SetLooping MUST be called AFTER AddSource (calling before AddSource returns 0x806a0002).
+  g_av_want_loop = (loop != 0U);
+  g_av_need_loop_apply = g_av_want_loop;
   const int add_rc = sceAvPlayerAddSource(g_av_handle, full_path);
   if (add_rc < 0) {
     sceClibPrintf("[CL-MOVIE] sceAvPlayerAddSource(%s) failed: 0x%08x\n",
                   full_path, static_cast<unsigned>(add_rc));
     sceAvPlayerClose(g_av_handle);
     g_av_handle = 0;
-    if (clip_idx >= 0 && clip_idx < 32) {
-      g_av_failed_clip_mask |= (1U << static_cast<uint32_t>(clip_idx));
-    }
+    g_av_want_loop = false;
+    g_av_need_loop_apply = false;
     return 0;
+  }
+  const int lp_rc = sceAvPlayerSetLooping(g_av_handle, g_av_want_loop ? SCE_TRUE : SCE_FALSE);
+  if (lp_rc >= 0) {
+    g_av_need_loop_apply = false;
   }
   g_av_clip_id = clip_idx;
   g_av_frame_cnt = 0U;
@@ -671,6 +692,7 @@ extern "C" int32_t CL_CDECL CL_Movie_StartClip(int32_t clip_idx, uint8_t loop) {
 extern "C" uint8_t CL_CDECL CL_Movie_IsPlaying(void) {
 #if defined(CL_VITA)
   if (!is_valid_av_handle(g_av_handle) || g_av_clip_id < 0) return 0U;
+  if (!g_av_has_video_frame && g_av_frame_cnt >= 180U) return 0U;
   if (!g_av_has_video_frame && g_av_frame_cnt < 120U) return 1U;
   return sceAvPlayerIsActive(g_av_handle) ? 1U : 0U;
 #else
@@ -682,18 +704,27 @@ extern "C" uint8_t CL_CDECL CL_Movie_IsPlaying(void) {
 extern "C" uint8_t CL_CDECL CL_Movie_StepAndDraw(void) {
 #if defined(CL_VITA)
   if (!is_valid_av_handle(g_av_handle)) return 0U;
+  if (g_av_need_loop_apply && g_av_want_loop) {
+    g_av_need_loop_apply = false;
+    const int lp_rc = sceAvPlayerSetLooping(g_av_handle, SCE_TRUE);
+    sceClibPrintf("[CL-MOVIE] READY setLoop(1) clip=%d rc=0x%x\n",
+                 g_av_clip_id, static_cast<unsigned>(lp_rc));
+  }
   const int act = sceAvPlayerIsActive(g_av_handle);
   if (g_av_frame_cnt == 0U || g_av_frame_cnt == 15U || g_av_frame_cnt == 45U ||
-      g_av_frame_cnt == 90U || g_av_frame_cnt == 120U) {
+      g_av_frame_cnt == 90U || g_av_frame_cnt == 120U || g_av_frame_cnt == 180U) {
     sceClibPrintf("[CL-MOVIE] Poll f=%u clip=%d active=%d has_vid=%d\n",
                   static_cast<unsigned>(g_av_frame_cnt), g_av_clip_id,
                   act, g_av_has_video_frame ? 1 : 0);
   }
-  if ((g_av_has_video_frame && !act) || (!act && g_av_frame_cnt >= 120U)) {
-    if (!g_av_has_video_frame && g_av_clip_id >= 0 && g_av_clip_id < 32) {
-      sceClibPrintf("[CL-MOVIE] Clip=%d timed out without video (f=%u) — latching fallback\n",
-                    g_av_clip_id, static_cast<unsigned>(g_av_frame_cnt));
-      g_av_failed_clip_mask |= (1U << static_cast<uint32_t>(g_av_clip_id));
+  const bool no_video_timeout = (!g_av_has_video_frame && g_av_frame_cnt >= 180U);
+  if ((g_av_has_video_frame && !act) || (!act && g_av_frame_cnt >= 120U) || no_video_timeout) {
+    if (!g_av_has_video_frame && g_av_clip_id >= 0) {
+      sceClibPrintf("[CL-MOVIE] Clip=%d timed out without video (f=%u active=%d)\n",
+                    g_av_clip_id, static_cast<unsigned>(g_av_frame_cnt), act);
+      if (g_av_clip_id == 0x0f) {
+        ++g_av_title_fail_streak;
+      }
     }
     stop_avplayer_only();
     return 0U;
@@ -708,6 +739,9 @@ extern "C" uint8_t CL_CDECL CL_Movie_StepAndDraw(void) {
       if (!g_av_has_video_frame) {
         sceClibPrintf("[CL-MOVIE] First video frame clip=%d (%ux%u)\n",
                       g_av_clip_id, static_cast<unsigned>(vw), static_cast<unsigned>(vh));
+      }
+      if (g_av_clip_id == 0x0f) {
+        g_av_title_fail_streak = 0U;
       }
       g_av_vid_w = vw;
       g_av_vid_h = vh;
@@ -1026,24 +1060,32 @@ extern "C" uint32_t CL_CDECL CL_Movie_RenderFrame004041c0(
 // ---------------------------------------------------------------------------
 extern "C" int32_t CL_CDECL CL_Title_Movie_Tick(int32_t state) {
   extern uint32_t CL_CDECL CL_Sound_ResetStreams(void);
-  if (CL_GLOBAL_VAR(uint8_t, g_Title3DLogoEnabled, 0x006324d8) == 0U) {
-    return 10;
-  }
 #if defined(CL_VITA)
   (void)state;
-  if (CL_Movie_IsPlaying() == 0U || g_av_clip_id != 0x0f) {
-    if ((g_av_failed_clip_mask & (1U << 0x0fU)) == 0U && g_av_title_restarts < 2U) {
-      ++g_av_title_restarts;
-      CL_Movie_StartClip(0x0f, 1U);
+  CL_Fade_AccelerateEnd();
+  if (CL_GLOBAL_VAR(uint8_t, g_Title3DLogoEnabled, 0x006324d8) != 0U) {
+    if (CL_Movie_IsPlaying() == 0U || g_av_clip_id != 0x0f) {
+      if ((g_av_missing_clip_mask & (1U << 0x0fU)) == 0U && g_av_title_fail_streak < 2U) {
+        if (CL_Movie_StartClip(0x0f, 1U) == 0) {
+          ++g_av_title_fail_streak;
+        }
+      }
     }
-  }
-  const uint8_t st = CL_Movie_StepAndDraw();
-  CL_GLOBAL_VAR(uint8_t, g_MoviePlayedFlag, 0x006324f1) = 1U;
-  if (st != 1U) {
+    const uint8_t st = CL_Movie_StepAndDraw();
+    CL_GLOBAL_VAR(uint8_t, g_MoviePlayedFlag, 0x006324f1) = 1U;
+    if (st != 1U) {
+      CL_Title_DrawFallbackBg();
+    }
+  } else {
+    // Never deadlock CL_Title_MenuState case 2 (which waits for g_MoviePlayedFlag != 0).
+    CL_GLOBAL_VAR(uint8_t, g_MoviePlayedFlag, 0x006324f1) = 1U;
     CL_Title_DrawFallbackBg();
   }
   return 8;
 #else
+  if (CL_GLOBAL_VAR(uint8_t, g_Title3DLogoEnabled, 0x006324d8) == 0U) {
+    return 10;
+  }
   switch (state) {
     case 0:
       break;
@@ -1102,6 +1144,8 @@ extern "C" int32_t CL_CDECL CL_Movie_StepState(
   const uint32_t trig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8)[0];
   if (g_SeqActive == false || g_SeqId != s8) {
     CL_Bgm_Stop();
+    CL_Pad_SetVibration(2, 0, 0, 0, 0);
+    CL_Fade_AccelerateEnd();
     g_SeqActive   = true;
     g_SeqId       = s8;
     g_SeqRemMask  = (seq_id >= 0 && seq_id < static_cast<int32_t>(kNumMovieSeqs))

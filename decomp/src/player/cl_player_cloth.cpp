@@ -19,6 +19,7 @@ extern "C" float  CL_CDECL CL_Vec3_DotRaw(const float* a, const float* b);
 extern "C" void   CL_CDECL CL_Vec3_Cross(float* out, const float* a, const float* b);
 extern "C" void   CL_CDECL CL_Vec3_TransformCoordMatFirst(float* out, const float* m, const float* v);
 extern "C" void   CL_CDECL CL_Mat4_InvRigid(float* out, const float* m);
+extern "C" void   CL_CDECL CL_Mat4_MulRevProxy(float* out, const float* a, const float* b); // 0x004eb2e0
 extern "C" void   CL_CDECL CL_Color_LerpRgba(float* out, const float* c0, const float* c1, float t); // 0x004f6c60
 extern "C" int32_t CL_CDECL CL_Math_Imin(int32_t a, int32_t b); // 0x004ebfb0
 extern "C" void   CL_CDECL CL_Vec4_Add(float* out, const float* a, const float* b); // 0x005440e0
@@ -42,6 +43,8 @@ extern "C" uintptr_t CL_CDECL CL_D3D_SetActiveTexture(uintptr_t tex_entry_handle
 extern "C" uint32_t CL_CDECL CL_Scene_SetTransformMode(int32_t mode, const float* mat); // 0x005454a0
 extern "C" int32_t CL_CDECL CL_Gs_WriteReg(uint32_t reg_id, int32_t ctxt, uint32_t val_lo, uint32_t val_hi, uintptr_t pkt_addr); // 0x00484e30
 extern "C" void CL_CDECL CL_Gs_CacheReg(uint32_t val, int32_t idx); // 0x00483950
+extern "C" void CL_CDECL CL_Gs_InvalidateRegCache(void); // 0x00483930
+extern "C" void CL_CDECL CL_Actor_LogIds(void* actor, uint32_t arg); // 0x004e7e80
 extern "C" void CL_CDECL CL_NoOp_00405ba0(void); // 0x00405ba0
 extern "C" uint32_t CL_CDECL CL_Fx_SetupSceneTransformAndLights004866a0(const float* world_mat, uint32_t unused_p2, const void* lights_ctx, uint32_t flags); // 0x004866a0
 extern "C" uint32_t CL_CDECL CL_Gs_BuildVifPrimHeader(uint32_t* out_pkt, uint32_t mode); // 0x00486630
@@ -249,6 +252,93 @@ inline void vec3_lerp(float* out, const float* a, const float* b, float t) {
   out[3] = b[3];
 }
 
+// 0x004f2afb..0x004f2c3a: select the first two complete normal-neighbor pairs.
+// Indices represent the original node pointers in the host-port UV structure.
+extern "C" void CL_CDECL CL_Cloth_SelectNormalPairs_004f2620(
+    int32_t count, int32_t segs, int32_t i, int32_t j, int32_t out[4]) {
+  static const int32_t pairs[4][4] = {
+    {0, -1, -1, 0}, {0, 1, 1, 0}, {1, 0, 0, -1}, {-1, 0, 0, 1},
+  };
+  int32_t found = 0;
+  for (int32_t t = 0; t < 4 && found < 2; ++t) {
+    const int32_t x0 = i + pairs[t][0], y0 = j + pairs[t][1];
+    const int32_t x1 = i + pairs[t][2], y1 = j + pairs[t][3];
+    if (x0 >= 0 && y0 >= 0 && x0 < count && y0 <= segs &&
+        x1 >= 0 && y1 >= 0 && x1 < count && y1 <= segs) {
+      out[2 * found] = x0 * (segs + 1) + y0;
+      out[2 * found + 1] = x1 * (segs + 1) + y1;
+      ++found;
+    }
+  }
+  if (found < 2) { out[2] = out[0]; out[3] = out[1]; }
+}
+
+// 0x004f2620: build the cloth grid and its anchor bindings.
+extern "C" void CL_CDECL CL_Cloth_BuildGrid_004f2620(
+    void* grid_v, void* anchors_v, const void* cfg_v, const void* defs_v, const void* actor_v) {
+  auto* grid = static_cast<CLClothGrid*>(grid_v);
+  auto* anchors = static_cast<CLClothAnchors*>(anchors_v);
+  const auto* cfg = static_cast<const CLClothGridCfg*>(cfg_v);
+  const auto* defs = static_cast<const CLClothAnchorDef*>(defs_v);
+  const auto* actor = static_cast<const uint8_t*>(actor_v);
+  anchors->cfg = cfg;
+  anchors->defs = defs;
+  float arc = 0.0f;
+  for (int32_t i = 1; i < cfg->count0; ++i)
+    arc += CL_Vec3_Dist3D(defs[i - 1].pos, defs[i].pos);
+  const float lateral = (cfg->total_w - 1.0f) * arc / (cfg->segs - 1) / cfg->count0;
+  const float segment = cfg->total_len / cfg->segs;
+  // 0x004f26b9: only one texture coordinate advances, chosen by a strict comparison.
+  const float du = cfg->u_end > cfg->v_end ? (cfg->u_end - defs[0].u) / cfg->segs : 0.0f;
+  const float dv = cfg->u_end > cfg->v_end ? 0.0f : (cfg->v_end - defs[0].v) / cfg->segs;
+  int32_t max_index = -1;
+  for (int32_t i = 0; i < cfg->count0; ++i) {
+    const int32_t prev = wrap_idx(i - 1, cfg->count0);
+    const int32_t next = wrap_idx(i + 1, cfg->count0);
+    anchors->rt[i].node_idx = static_cast<uint16_t>(i * (cfg->segs + 1));
+    uint32_t bone_ptr;
+    memcpy(&bone_ptr, actor + 0x2e4U + defs[i].bone_idx * 4U, sizeof(bone_ptr));
+    const uint8_t* bone = cl_ptr32_decode<uint8_t>(bone_ptr);
+    const float* matrix = reinterpret_cast<const float*>(bone + 0xc0U);
+    anchors->rt[i].bone_world_mat = matrix;
+    float pos[4];
+    CL_Fx_Vec3TransformCoordMat(pos, matrix, defs[i].pos);
+    const float left = (i > 0 || cfg->wrap_flag == 1U) ? CL_Vec3_Dist3D(defs[prev].pos, defs[i].pos) : 0.0f;
+    const float right = (i < cfg->count0 - 1 || cfg->wrap_flag == 1U) ? CL_Vec3_Dist3D(defs[next].pos, defs[i].pos) : 0.0f;
+    for (int32_t j = 0; j <= cfg->segs; ++j) {
+      const int32_t index = i * (cfg->segs + 1) + j;
+      if (index > max_index) max_index = index;
+      CLClothNode& node = grid->nodes[index];
+      vec4_copy(node.pos, pos);
+      vec4_copy(node.prev, pos);
+      vec4_copy(node.vel, pos);
+      int32_t n = 0;
+      if (j > 0) { node.nbr[n] = static_cast<int16_t>(index - 1); node.rest_len[n++] = segment; }
+      // 0x004f2982..0x004f298c excludes the final segment from the forward link.
+      if (j < cfg->segs - 1) { node.nbr[n] = static_cast<int16_t>(index + 1); node.rest_len[n++] = segment; }
+      if (j != 0 && (i > 0 || cfg->wrap_flag == 1U)) {
+        node.nbr[n] = static_cast<int16_t>(prev * (cfg->segs + 1) + j);
+        node.rest_len[n++] = left + j * lateral;
+      }
+      if (j != 0 && (i < cfg->count0 - 1 || cfg->wrap_flag == 1U)) {
+        node.nbr[n] = static_cast<int16_t>(next * (cfg->segs + 1) + j);
+        node.rest_len[n++] = right + j * lateral;
+      }
+      node.nbr[n] = -1;
+      CLClothUVNode& uv = grid->uvs[index];
+      uv.u = defs[i].u + j * du;
+      uv.v = defs[i].v + j * dv;
+      uv.w1 = 1.0f;
+      uv.pad0 = 0U;
+      int32_t pairs[4] = {uv.nbr0_a, uv.nbr0_b, uv.nbr1_a, uv.nbr1_b};
+      CL_Cloth_SelectNormalPairs_004f2620(cfg->count0, cfg->segs, i, j, pairs);
+      uv.nbr0_a = pairs[0]; uv.nbr0_b = pairs[1]; uv.nbr1_a = pairs[2]; uv.nbr1_b = pairs[3];
+      pos[1] += segment;
+    }
+  }
+  grid->n_nodes = static_cast<uint16_t>(max_index + 1);
+}
+
 // 0x004f38a0 FUN_004f38a0 (CL_Cloth_VerletStep)
 // @verified: emu_ab
 // @vita: yes
@@ -429,7 +519,7 @@ extern "C" void CL_CDECL CL_Cloth_SnapToPose(
 
       if (w > 0.0f) {
         const int32_t idx = wi * n_rows + j;
-        if (idx >= 0 && idx < static_cast<int32_t>(g->n_nodes)) {
+        { // 0x004f2f95..0x004f30a4 address the full descriptor grid, including the final node.
           CLClothNode& nd = g->nodes[idx];
           CL_Color_LerpRgba(target, target, nd.pos, w);
           if (mode >= 5 && mode <= 8) {
@@ -537,6 +627,34 @@ extern "C" uint32_t CL_CDECL CL_Cloth_AddConstraint(void* g_v, int32_t a, int32_
   return (static_cast<uint32_t>(slot_b) << 16U) | (static_cast<uint32_t>(slot_a) & 0xffffU);
 }
 
+// 0x004f2550: update the rest length of existing links in both directions.
+extern "C" uint32_t CL_CDECL CL_Cloth_SetConstraintLength_004f2550(
+    void* g_v, int32_t a, int32_t b, float len_override) {
+  CLClothGrid* g = static_cast<CLClothGrid*>(g_v);
+  const float length = !(len_override >= 0.0f)
+      ? CL_Vec3_Dist3D(g->nodes[a].pos, g->nodes[b].pos) : len_override;
+  // 0x004f25b5/0x004f25e9 retain the low word of the input float when a link is absent.
+  uint32_t input_bits;
+  memcpy(&input_bits, &len_override, sizeof(input_bits));
+  uint32_t slot_a = input_bits & 0xffffU;
+  uint32_t slot_b = input_bits & 0xffffU;
+  for (uint32_t i = 0; i < 8U; ++i) {
+    if (g->nodes[a].nbr[i] == b) {
+      g->nodes[a].rest_len[i] = length;
+      slot_a = i;
+      break;
+    }
+  }
+  for (uint32_t i = 0; i < 8U; ++i) {
+    if (g->nodes[b].nbr[i] == a) {
+      g->nodes[b].rest_len[i] = length;
+      slot_b = i;
+      break;
+    }
+  }
+  return (slot_b << 16U) | slot_a;
+}
+
 // 0x004f3cb0 FUN_004f3cb0 (CL_Cloth_InitCapsuleRig)
 // Disassembly: 0x004f3cb0..0x004f3d33
 // @verified: emu_ab
@@ -623,10 +741,50 @@ extern "C" uint32_t CL_CDECL CL_Cloth_CapsulePushPoint(
   return 1U;
 }
 
+// 0x004f3ec0: test the midpoint for long motions before testing the current point.
+extern "C" uint32_t CL_CDECL CL_Cloth_CapsuleSweep_004f3ec0(
+    const float* a, const float* b, float radius, float length,
+    const float* previous, const float* current, float* out) {
+  // 0x004f3ed1..0x004f3ee8 compares distance with radius squared.
+  if (!(radius * radius > CL_Vec3_Dist3D(previous, current))) {
+    float midpoint[4];
+    CL_Color_LerpRgba(midpoint, previous, current, 0.5f);
+    if (CL_Cloth_CapsulePushPoint(out, midpoint, a, b, radius, length) != 0U) return 1U;
+  }
+  return CL_Cloth_CapsulePushPoint(out, current, a, b, radius, length);
+}
+
+// 0x004f3d40: collide unpinned grid nodes against each moving capsule.
+extern "C" void CL_CDECL CL_Cloth_CollideCapsules_004f3d40(void* grid_v, void* rig_v, float blend) {
+  auto* grid = static_cast<CLClothGrid*>(grid_v);
+  auto* rig = static_cast<CLClothCapsuleRig*>(rig_v);
+  for (int32_t c = 0; c < rig->count; ++c) {
+    const CLClothCapsuleDef& def = rig->defs[c];
+    CLClothCapsuleRt& rt = rig->rt[c];
+    float a[4], b[4], relative[16];
+    CL_Fx_Vec3TransformCoordMat(a, rt.bone_world_mat, def.v0);
+    CL_Fx_Vec3TransformCoordMat(b, rt.bone_world_mat, def.v1);
+    CL_Mat4_InvRigid(relative, rt.inv_mat);
+    CL_Mat4_MulRevProxy(relative, rt.bone_world_mat, relative);
+    for (uint16_t i = 0; i < grid->n_nodes; ++i) {
+      CLClothNode& node = grid->nodes[i];
+      if (node.nbr[0] < 0 || node.pinned != 0U) continue;
+      float previous[4], pushed[4];
+      CL_Fx_Vec3TransformCoordMat(previous, relative, node.prev);
+      if (CL_Cloth_CapsuleSweep_004f3ec0(a, b, def.radius, def.length, previous, node.pos, pushed) != 0U) {
+        previous[3] = pushed[3];
+        CL_Color_LerpRgba(node.pos, previous, pushed, blend);
+      }
+    }
+    CL_Mat4_Copy(rt.inv_mat, rt.bone_world_mat);
+  }
+}
+
 // 0x00433ec0 FUN_00433ec0 (CL_Cloth_Init)
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Cloth_Init(void* actor_obj) {
+  // 0x00433ede -> 0x004f2300 (grid init), 0x00433efd -> 0x004f2620 (anchor/node builder)
   memset(g_ClothNodes, 0, sizeof(g_ClothNodes));
   memset(g_ClothUVs, 0, sizeof(g_ClothUVs));
   g_ClothGrid.n_nodes = 0U;
@@ -669,13 +827,6 @@ extern "C" void CL_CDECL CL_Cloth_Init(void* actor_obj) {
   const float u_step = (kClothCfg.u_end >= kClothCfg.v_end)
       ? ((kClothCfg.u_end - kClothAnchorDefs[0].u) / static_cast<float>(kClothCfg.segs))
       : 0.0f;
-
-  static const int32_t kTangentPairs[4][4] = {
-    {  0, -1, -1,  0 },
-    {  0,  1,  1,  0 },
-    {  1,  0,  0, -1 },
-    { -1,  0,  0,  1 },
-  };
 
   int32_t max_idx = -1;
   for (int32_t i = 0; i < kClothCfg.count0; ++i) {
@@ -721,29 +872,16 @@ extern "C" void CL_CDECL CL_Cloth_Init(void* actor_obj) {
       uv.w1 = 1.0f;
       uv.pad0 = 0U;
 
-      int32_t found = 0;
-      for (int t = 0; t < 4 && found < 2; ++t) {
-        int32_t nx0 = i + kTangentPairs[t][0], ny0 = j + kTangentPairs[t][1];
-        int32_t nx1 = i + kTangentPairs[t][2], ny1 = j + kTangentPairs[t][3];
-        if (nx0 >= 0 && nx0 < kClothCfg.count0 && ny0 >= 0 && ny0 <= kClothCfg.segs &&
-            nx1 >= 0 && nx1 < kClothCfg.count0 && ny1 >= 0 && ny1 <= kClothCfg.segs) {
-          const int32_t na = nx0 * (kClothCfg.segs + 1) + ny0;
-          const int32_t nb_idx = nx1 * (kClothCfg.segs + 1) + ny1;
-          if (found == 0) { uv.nbr0_a = na; uv.nbr0_b = nb_idx; }
-          else            { uv.nbr1_a = na; uv.nbr1_b = nb_idx; }
-          ++found;
-        }
-      }
-      if (found < 2) {
-        uv.nbr1_a = uv.nbr0_a;
-        uv.nbr1_b = uv.nbr0_b;
-      }
+      int32_t pairs[4] = {uv.nbr0_a, uv.nbr0_b, uv.nbr1_a, uv.nbr1_b};
+      CL_Cloth_SelectNormalPairs_004f2620(kClothCfg.count0, kClothCfg.segs, i, j, pairs);
+      uv.nbr0_a = pairs[0]; uv.nbr0_b = pairs[1];
+      uv.nbr1_a = pairs[2]; uv.nbr1_b = pairs[3];
     }
   }
   g_ClothGrid.n_nodes = static_cast<uint16_t>(max_idx + 1);
 
-  (void)CL_Cloth_AddConstraint(&g_ClothGrid, 0x2d, 0x40, 1.67f);
-  (void)CL_Cloth_AddConstraint(&g_ClothGrid, 0x3f, 0x2e, 1.67f);
+  (void)CL_Cloth_AddConstraint(&g_ClothGrid, 0x2d, 0x40, 1.67f); // 0x004f2550
+  (void)CL_Cloth_AddConstraint(&g_ClothGrid, 0x3f, 0x2e, 1.67f); // 0x004f2550
 
   CL_Cloth_InitCapsuleRig(&g_ClothCapRig0, kClothCapsules0, actor_obj);
   CL_Cloth_InitCapsuleRig(&g_ClothCapRig1, kClothCapsules1, actor_obj);
@@ -758,7 +896,7 @@ extern "C" void CL_CDECL CL_Cloth_Init(void* actor_obj) {
 extern "C" void CL_CDECL CL_Cloth_InitArcia_00434270(void* actor_obj) {
   memset(g_ClothNodes, 0, sizeof(g_ClothNodes));
   memset(g_ClothUVs, 0, sizeof(g_ClothUVs));
-  g_ClothGrid.n_nodes = 50U; // (3 * 17) - 1
+  g_ClothGrid.n_nodes = 0U;
   g_ClothGrid.n_iters = 4U;
   g_ClothGrid.width_scale = 2.0f;
   g_ClothGrid.nodes = g_ClothNodes;
@@ -767,23 +905,43 @@ extern "C" void CL_CDECL CL_Cloth_InitArcia_00434270(void* actor_obj) {
   for (int i = 0; i < 140; ++i) {
     for (int k = 0; k < 8; ++k) g_ClothNodes[i].nbr[k] = -1;
   }
-  g_ClothAnchors.cfg = &kArciaClothCfg;
-  g_ClothAnchors.defs = kArciaAnchorDefs;
-  const uint8_t* act = static_cast<const uint8_t*>(actor_obj);
-  for (int32_t i = 0; i < kArciaClothCfg.count0; ++i) {
-    const float* bm = nullptr;
-    if (act) {
-      uint32_t b_ptr32 = 0U;
-      memcpy(&b_ptr32, act + 0x2e4U + static_cast<size_t>(kArciaAnchorDefs[i].bone_idx) * 4U, 4U);
-      const uint8_t* bn = cl_ptr32_decode<uint8_t>(b_ptr32);
-      if (bn) bm = reinterpret_cast<const float*>(bn + 0xc0U);
-    }
-    g_ClothAnchors.rt[i].bone_world_mat = bm;
-    g_ClothAnchors.rt[i].node_idx = static_cast<uint16_t>((kArciaClothCfg.segs + 1) * i);
-  }
+  CL_Cloth_BuildGrid_004f2620(&g_ClothGrid, &g_ClothAnchors, &kArciaClothCfg, kArciaAnchorDefs, actor_obj);
+  --g_ClothGrid.n_nodes; // 0x004342b2
+  // 0x004342b9..0x0043432c: update existing links with the exact immediate float bits.
+  (void)CL_Cloth_SetConstraintLength_004f2550(&g_ClothGrid, 0x0c, 0x1d, 0x1.333332p-1f);
+  (void)CL_Cloth_SetConstraintLength_004f2550(&g_ClothGrid, 0x1d, 0x0c, 0x1.333332p-1f);
+  (void)CL_Cloth_SetConstraintLength_004f2550(&g_ClothGrid, 0x2e, 0x1d, 0x1.333332p-1f);
+  (void)CL_Cloth_SetConstraintLength_004f2550(&g_ClothGrid, 0x1d, 0x2e, 0x1.333332p-1f);
+  (void)CL_Cloth_SetConstraintLength_004f2550(&g_ClothGrid, 0x0c, 0x2e, 0x1.ccccccp-1f);
+  (void)CL_Cloth_SetConstraintLength_004f2550(&g_ClothGrid, 0x2e, 0x0c, 0x1.ccccccp-1f);
   CL_Cloth_InitCapsuleRig(&g_ClothCapRig0, kArciaCapsules, actor_obj);
   CL_GLOBAL_VAR(uint32_t, g_Unk0067d9b4, 0x0067d9b4) =
       (CL_GLOBAL_VAR(uint32_t, g_Unk0067d9b4, 0x0067d9b4) & 0xffff0000U) | 1U;
+}
+
+// 0x00434380: Arcia cloth simulation, including its reset countdown.
+extern "C" void CL_CDECL CL_Cloth_StepArcia_00434380(void* actor_obj) {
+  uint32_t& reset_word = CL_GLOBAL_VAR(uint32_t, g_Unk0067d9b4, 0x0067d9b4);
+  uint16_t reset = static_cast<uint16_t>(reset_word);
+  if (reset != 0U) {
+    --reset;
+    reset_word = (reset_word & 0xffff0000U) | reset;
+    if (reset == 0U)
+      CL_Cloth_SnapToPose(&g_ClothGrid, &g_ClothAnchors, &kArciaClothCfg, kArciaAnchorDefs, actor_obj, 1);
+  }
+  CL_Cloth_ApplyPinnedAnchors(&g_ClothGrid, &g_ClothAnchors);
+  const uint8_t* actor = static_cast<const uint8_t*>(actor_obj);
+  const uint8_t state = actor[0x1df7U];
+  // 0x004343cc..0x00434428 selects the exact immediate damping bits.
+  const float accel[4] = {0.0f, 0x1.0624dep-6f, 0.0f,
+      (state == 0U || state == 5U) ? 0x1.c28f5cp-1f : 0x1.f0a3d8p-1f};
+  CL_Cloth_VerletStep(&g_ClothGrid, accel);
+  CL_Cloth_SolveConstraints(&g_ClothGrid);
+  CL_Cloth_SmoothVel(&g_ClothGrid, 0.4f);
+  float floor_y;
+  memcpy(&floor_y, actor + 0x240U, sizeof(floor_y));
+  CL_Cloth_FloorClamp(&g_ClothGrid, floor_y - 0x1.999998p-1f); // 0x0043444f..0x00434466
+  CL_Cloth_CollideCapsules_004f3d40(&g_ClothGrid, &g_ClothCapRig0, 0.0f);
 }
 
 // 0x00433190 FUN_00433190 (CL_Cloth_Step)
@@ -1047,6 +1205,39 @@ extern "C" void CL_CDECL CL_Cloth_RenderShadowArcia_00434490(void* unused, const
   (void)CL_Cloth_DrawShadowDepthStrips(mesh32, &desc_box, normals, 0x27cU, 0x16U, 0U, shadow_ctx);
 }
 
+// 0x00434640: draw Arcia's cloth with a temporary interpolated seam vertex.
+extern "C" void CL_CDECL CL_Cloth_RenderArcia_00434640(void* actor_v, int32_t pass_mode) {
+  auto* actor = static_cast<uint8_t*>(actor_v);
+  float saved[4];
+  vec4_copy(saved, g_ClothNodes[50].pos);
+  CL_Color_LerpRgba(g_ClothNodes[50].pos, g_ClothNodes[49].pos, g_ClothNodes[48].pos, 2.0f);
+  float normals[140 * 4]{};
+  CL_Cloth_ComputeNormals(&g_ClothGrid, &g_ClothAnchors, normals);
+  float world[16];
+  CL_Mat4_Identity(world);
+  uintptr_t& cmd = CL_GLOBAL_VAR(uintptr_t, g_RenderCmdPtr, 0x007b4180);
+  int32_t n = CL_Gs_WriteReg(0x48U, 0, 0x5004dU, 0U, cmd + 0x10U);
+  n += CL_Gs_WriteReg(0x1aU, 0, 1U, 0U, cmd + static_cast<uintptr_t>(n + 1) * 0x10U);
+  CL_NoOp_00405ba0();
+  cmd += static_cast<uintptr_t>(n + 2) * 0x10U;
+  int32_t s = static_cast<int32_t>(CL_Fx_SetupSceneTransformAndLights004866a0(
+      world, CL_GLOBAL_VAR(uint32_t, g_ActiveCameraPtr, 0x00ad6408), actor + 0x1ae0U, 0x80U));
+  s += static_cast<int32_t>(CL_Gs_BuildVifPrimHeader(reinterpret_cast<uint32_t*>(cmd + static_cast<uintptr_t>(s) * 0x10U), 0U));
+  uint8_t mesh32[0x10]{};
+  const uint32_t nodes_h = cl_ptr32_encode(g_ClothGrid.nodes);
+  const uint32_t uvs_h = cl_ptr32_encode(g_ClothGrid.uvs);
+  memcpy(mesh32 + 8, &nodes_h, 4U);
+  memcpy(mesh32 + 12, &uvs_h, 4U);
+  const uint32_t desc_box = cl_ptr32_encode(const_cast<CLClothGridCfg*>(g_ClothAnchors.cfg));
+  s += CL_Cloth_DrawLitStripsDispatch(mesh32, &desc_box, normals, 0x23cU);
+  (void)CL_Pad_SetVibration(static_cast<int32_t>(cmd), s, -1, pass_mode, 0);
+  cmd += static_cast<uintptr_t>(s) * 0x10U;
+  const int32_t end = CL_Gs_WriteReg(0x1aU, 0, 0U, 0U, cmd + 0x10U);
+  CL_NoOp_00405ba0();
+  cmd += static_cast<uintptr_t>(end + 2) * 0x10U;
+  vec4_copy(g_ClothNodes[50].pos, saved);
+}
+
 // 0x00432e40 FUN_00432e40 (CL_Player_DrawWeaponAura_00432e40)
 // @verified: emu_ab
 // @vita: yes
@@ -1105,6 +1296,56 @@ extern "C" int32_t CL_CDECL CL_Cloth_EmitEndPkt_00434040(uintptr_t pkt_addr) {
   int32_t n = static_cast<int32_t>(CL_D3D_PrepareAdditiveRenderState());
   n += CL_Gs_WriteReg(0x1aU, 0, 1U, 0U, pkt_addr + static_cast<uintptr_t>(n) * 0x10U);
   return n;
+}
+
+// 0x004344f0: Arcia's stage/pass-dependent cloth hook.
+extern "C" void CL_CDECL CL_Cloth_HookArcia_004344f0(void* actor_v, int32_t pass_mode, int32_t stage) {
+  auto* actor = static_cast<uint8_t*>(actor_v);
+  const uint32_t lod = actor[0x90dU];
+  uint32_t handle;
+  memcpy(&handle, actor + 0x1f88U + lod * 4U, 4U);
+  const uint8_t* templ = cl_ptr32_decode<const uint8_t>(handle);
+  memcpy(&handle, templ + 0x38U, 4U);
+  const uint32_t* textures = cl_ptr32_decode<const uint32_t>(handle);
+  CL_D3D_SetActiveTexture(reinterpret_cast<uintptr_t>(cl_ptr32_decode<void>(textures[0])));
+  typedef int32_t (CL_STDCALL *SetState)(void*, uint32_t, uint32_t);
+  typedef int32_t (CL_STDCALL *SetMaterial)(void*, const void*);
+  void* dev = get_d3d_dev();
+  void** vt = *reinterpret_cast<void***>(dev);
+  reinterpret_cast<SetState>(vt[50])(dev, 0x89U, 1U);
+  reinterpret_cast<SetState>(vt[50])(dev, 0x8dU, 0U);
+  reinterpret_cast<SetState>(vt[50])(dev, 0x16U, 1U);
+  memcpy(&handle, actor + 0x2008U + lod * 4U, 4U);
+  uint8_t* model = cl_ptr32_decode<uint8_t>(handle);
+  memcpy(&handle, model + 0x130U, 4U);
+  reinterpret_cast<SetMaterial>(vt[42])(dev, cl_ptr32_decode<const void>(handle));
+  CL_Unk004f4190(model);
+  uint16_t flags;
+  memcpy(&flags, actor + 0x1e46U, 2U);
+  if (stage == 0) {
+    if (pass_mode != 2) {
+      flags &= 0xf7ffU;
+      memcpy(actor + 0x1e46U, &flags, 2U);
+      return;
+    }
+    flags |= 0x0800U;
+    memcpy(actor + 0x1e46U, &flags, 2U);
+    CL_Actor_LogIds(actor, 1U);
+    CL_Gs_InvalidateRegCache();
+    CL_Gs_CacheReg(0U, 1);
+    pass_mode = 1;
+  } else if ((flags & 0x0800U) != 0U) {
+    flags &= 0xf7ffU;
+    memcpy(actor + 0x1e46U, &flags, 2U);
+    return;
+  }
+  const uint8_t* menu = reinterpret_cast<const uint8_t*>(CL_GLOBAL_PTR(uint32_t, g_MenuSlotData, 0x00ad2a38));
+  if (menu[0x00ad63ecU - 0x00ad2a38U] == 0U) CL_Cloth_StepArcia_00434380(actor);
+  CL_Cloth_RenderArcia_00434640(actor, pass_mode);
+  uintptr_t& cmd = CL_GLOBAL_VAR(uintptr_t, g_RenderCmdPtr, 0x007b4180);
+  const int32_t n = CL_Cloth_EmitEndPkt_00434040(cmd + 0x10U);
+  if (n != 0) CL_NoOp_00405ba0();
+  cmd += static_cast<uintptr_t>(n + 2) * 0x10U;
 }
 
 // 0x00434070 FUN_00434070 (CL_Cloth_RenderSiegCoat_00434070)
