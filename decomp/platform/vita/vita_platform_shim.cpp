@@ -419,6 +419,9 @@ void cl_plat_pad_poll(int32_t port, int32_t slot, uint8_t* out_pkt32) {
   in.rear_touches = rear_pts;
   in.rear_touch_count = rear_cnt;
   in.menu_mode = (cl_globals::g_InputActivePort == 0);
+  in.button_preset = cl_globals::g_UdConfPresetIndex;
+  in.pad_bindings = cl_globals::g_KeyBindingTableB;
+  in.key_config_editing = (cl_globals::g_KeyCfgEditing_006754ad != 0U);
   vita_build_cl_pad_packet(in, out_pkt32);
 
   // Preserve automated Vita3K verification harness overrides when physical input is idle.

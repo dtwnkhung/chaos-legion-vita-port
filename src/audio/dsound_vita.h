@@ -106,6 +106,8 @@ struct MixerVoice {
  *  and guaranteed reclamation of finished or invalid voices. */
 struct AudioMixerCore {
   MixerVoice voices[kAudioMaxVoices]{};
+  int max_voices = kAudioMaxVoices;
+  float se_master_gain = 1.0f;
   uint64_t next_seq = 1ULL;
   uint64_t total_played = 0ULL;
   uint64_t total_stolen = 0ULL;
@@ -115,15 +117,39 @@ struct AudioMixerCore {
     for (int i = 0; i < kAudioMaxVoices; ++i) {
       voices[i] = MixerVoice{};
     }
+    max_voices = kAudioMaxVoices;
+    se_master_gain = 1.0f;
     next_seq = 1ULL;
     total_played = 0ULL;
     total_stolen = 0ULL;
     total_reclaimed = 0ULL;
   }
 
+  void set_max_voices(int n) {
+    if (n < 1) n = 1;
+    if (n > kAudioMaxVoices) n = kAudioMaxVoices;
+    max_voices = n;
+    for (int i = max_voices; i < kAudioMaxVoices; ++i) {
+      if (voices[i].active) {
+        voices[i].active = false;
+        voices[i].clip = nullptr;
+        voices[i].cursor_frames = 0U;
+        voices[i].group_id = -1;
+        ++total_reclaimed;
+      }
+    }
+  }
+
+  void set_se_master_gain(float g) {
+    if (g < 0.0f) g = 0.0f;
+    if (g > 1.0f) g = 1.0f;
+    se_master_gain = g;
+  }
+
   int active_count() const {
     int n = 0;
-    for (int i = 0; i < kAudioMaxVoices; ++i) {
+    const int cap = (max_voices > 0 && max_voices <= kAudioMaxVoices) ? max_voices : kAudioMaxVoices;
+    for (int i = 0; i < cap; ++i) {
       if (voices[i].active) ++n;
     }
     return n;
@@ -134,8 +160,9 @@ struct AudioMixerCore {
     if (!clip || !clip->has_audio()) return -1;
     if (gain <= 0.0f) return -1;
 
+    const int cap = (max_voices > 0 && max_voices <= kAudioMaxVoices) ? max_voices : kAudioMaxVoices;
     int slot = -1;
-    for (int i = 0; i < kAudioMaxVoices; ++i) {
+    for (int i = 0; i < cap; ++i) {
       if (!voices[i].active) {
         slot = i;
         break;
@@ -147,7 +174,7 @@ struct AudioMixerCore {
     if (slot < 0) {
       int best_nonloop = -1;
       int best_any = -1;
-      for (int i = 0; i < kAudioMaxVoices; ++i) {
+      for (int i = 0; i < cap; ++i) {
         const MixerVoice& v = voices[i];
         if (!v.loop) {
           if (best_nonloop < 0 ||
@@ -270,7 +297,8 @@ struct AudioMixerCore {
   // Mix active voices into accum[frames*2] (caller zeroes accum beforehand).
   void mix_into(int32_t* accum, int frames) {
     if (!accum || frames <= 0) return;
-    for (int v = 0; v < kAudioMaxVoices; ++v) {
+    const int cap = (max_voices > 0 && max_voices <= kAudioMaxVoices) ? max_voices : kAudioMaxVoices;
+    for (int v = 0; v < cap; ++v) {
       MixerVoice& voice = voices[v];
       if (!voice.active) continue;
       if (!voice.clip || !voice.clip->has_audio()) {
@@ -290,7 +318,8 @@ struct AudioMixerCore {
         continue;
       }
 
-      int32_t gain_q15 = static_cast<int32_t>(voice.gain * 32768.0f + 0.5f);
+      const float eff_gain = voice.gain * se_master_gain;
+      int32_t gain_q15 = static_cast<int32_t>(eff_gain * 32768.0f + 0.5f);
       if (gain_q15 < 0) gain_q15 = 0;
       for (int i = 0; i < frames; ++i) {
         if (voice.cursor_frames >= total_frames) {
@@ -312,8 +341,10 @@ struct AudioMixerCore {
           l = clip->samples[voice.cursor_frames * ch];
           r = (ch == 2U) ? clip->samples[voice.cursor_frames * 2U + 1U] : l;
         }
-        accum[i * 2 + 0] += (l * gain_q15) >> 15;
-        accum[i * 2 + 1] += (r * gain_q15) >> 15;
+        if (gain_q15 > 0) {
+          accum[i * 2 + 0] += (l * gain_q15) >> 15;
+          accum[i * 2 + 1] += (r * gain_q15) >> 15;
+        }
         voice.cursor_frames++;
       }
       if (voice.active && !voice.loop && voice.cursor_frames >= total_frames) {
@@ -340,6 +371,18 @@ void audio_stop_group_voices(int32_t group_id);
 
 /** Stop all active mixer voices cleanly (synchronized with mixer thread). */
 void audio_stop_all_voices();
+
+/** Set maximum concurrent SE voice cap [1..kAudioMaxVoices] (OPTIONS -> SOUND -> SE PLAY MAX). */
+void audio_set_max_voices(int max_ch);
+
+/** Get active maximum concurrent SE voice cap [1..kAudioMaxVoices]. */
+int audio_get_max_voices();
+
+/** Set master SE output gain [0.0f..1.0f] (OPTIONS -> SOUND -> SE VOLUME). */
+void audio_set_se_master_gain(float gain);
+
+/** Get master SE output gain [0.0f..1.0f]. */
+float audio_get_se_master_gain();
 
 /** Decode a standard RIFF/WAVE PCM16 or MS IMA-ADPCM (0x11) buffer into AudioClip. */
 bool audio_decode_wav(const uint8_t* data, size_t size, AudioClip& out_clip);

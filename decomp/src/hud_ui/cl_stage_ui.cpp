@@ -287,6 +287,7 @@ void     CL_CDECL CL_KeyConfig_TickAndDraw0041fcf0(uint8_t* state, uint8_t prev_
 void     CL_CDECL CL_NoOp_00405ba0(void);
 void     CL_CDECL CL_D3D_LoadOptionsAndClampCaps00405080(void);
 void     CL_CDECL CL_DisplayConfig_SetDefaults(void);
+void     CL_CDECL CL_EnsureUdConfTablesInit(void);
 int32_t  CL_CDECL CL_Unk00404f30(const void* obj);
 uint32_t CL_CDECL CL_D3D_QueryCapByIndex00405170(uint32_t idx);
 int32_t  CL_CDECL CL_Hud_StepOptionCursor00404f70(int32_t cur, int32_t cnt, const uint8_t* row, int32_t cap);
@@ -402,7 +403,15 @@ extern "C" void CL_CDECL CL_Option_TickGamePage0041db80(uint8_t* state) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_Input_ReinitGamepad00420c10(void) {
+#if defined(CL_VITA)
+  CL_GLOBAL_VAR(uint32_t, g_UdConfDevType_005b5970, 0x005b5970) = 3U;
+  return;
+#else
   uint8_t* mgr = reinterpret_cast<uint8_t*>(CL_GLOBAL_VAR(uintptr_t, g_InputManager, 0x00630bc8));
+  if (mgr == nullptr) {
+    CL_GLOBAL_VAR(uint32_t, g_UdConfDevType_005b5970, 0x005b5970) = 1U;
+    return;
+  }
   uint8_t* joy_slot = mgr + 0x18;
   if (joy_slot != nullptr) { /* 0x420c19: test %esi,%esi; je 0x420c3b */
     uint32_t dev_tok = 0U;
@@ -445,6 +454,7 @@ extern "C" void CL_CDECL CL_Input_ReinitGamepad00420c10(void) {
   } else {
     CL_GLOBAL_VAR(uint32_t, g_UdConfDevType_005b5970, 0x005b5970) = 1U;
   }
+#endif
 }
 
 // 0x0041e210 FUN_0041e210 (CL_Option_TickControlPage0041e210)
@@ -471,6 +481,12 @@ extern "C" void CL_CDECL CL_Option_TickControlPage0041e210(uint8_t* state) {
 
   switch (phase) {
     case 0U: {
+      CL_EnsureUdConfTablesInit();
+#if defined(CL_VITA)
+      if (cfg[0x19] < 2U || cfg[0x19] > 3U) {
+        cfg[0x19] = 3U;
+      }
+#endif
       CL_FillUnk675464(1U);
       CL_Msg_PreloadIdList00405a40(kCtrlMsgs_005b9d18);
       uint32_t* f64 = CL_GLOBAL_PTR(uint32_t, g_Unk00675464, 0x00675464);
@@ -511,14 +527,21 @@ extern "C" void CL_CDECL CL_Option_TickControlPage0041e210(uint8_t* state) {
           CL_Obj_SetState2(s_CtrlHdr);
           phase = 2U;
         } else if (cur == 3U) {
+          CL_EnsureUdConfTablesInit();
+#if defined(CL_VITA)
+          const uint8_t def_preset = 3U; // GAMEPAD 2 (dual-stick Vita default)
+#else
+          const uint8_t def_preset = 0U; // KEYBOARD 1 (PC default)
+#endif
           std::memcpy(CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8),
-                      CL_GLOBAL_PTR(uint8_t, g_UdConfPresets, 0x005b5ac8), 0x160U * 4U);
-          cfg[0x19] = 0U;
+                      CL_GLOBAL_PTR(uint8_t, g_UdConfPresets, 0x005b5ac8) + static_cast<size_t>(def_preset) * 0x580U,
+                      0x160U * 4U);
+          cfg[0x19] = def_preset;
           CL_GLOBAL_VAR(uint8_t, g_UdConfGamepadFlag, 0x006754ae) = 0U;
           CL_ApplyInputBindings(CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8));
           CL_InputMgr_PollDevices(reinterpret_cast<void*>(CL_GLOBAL_VAR(uintptr_t, g_InputManager, 0x00630bc8)));
           CL_Sound_PlaySe(0x400, -1, -1, -1);
-          cfg[0x19] = 0U; cfg[0x1a] = 0U; cfg[0x1b] = 1U; cfg[0x1c] = 1U;
+          cfg[0x19] = def_preset; cfg[0x1a] = 0U; cfg[0x1b] = 1U; cfg[0x1c] = 1U;
           CL_Input_SetFlag00674342();
         } else if (cur == 4U) {
           CL_Sound_PlaySe(0x400, -1, -1, -1);
@@ -887,9 +910,12 @@ extern "C" int32_t CL_CDECL CL_Option_Tick(void) {
         int32_t tmp_conf[352]{};
         uint8_t tmp_gp = 0U;
         if (CL_ReadUDConf2File("CL_UDCONF2.DAT", tmp_conf, &tmp_gp, nullptr) == 1U) {
-          if (std::memcmp(tmp_conf, CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8), 0x160U * 4U) != 0) {
+          if (std::memcmp(tmp_conf, CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8), 0x160U * 4U) != 0 ||
+              tmp_gp != CL_GLOBAL_VAR(uint8_t, g_UdConfGamepadFlag, 0x006754ae)) {
             conf_changed = true;
           }
+        } else if (CL_GLOBAL_VAR(uint8_t, g_UdConfGamepadFlag, 0x006754ae) != 0U) {
+          conf_changed = true;
         }
         const bool cfg_same = (std::memcmp(CL_GLOBAL_PTR(uint32_t, g_CfgSnap_00673f80, 0x00673f80),
                                            CL_GLOBAL_PTR(uint32_t, g_GameConfig, 0x00ad0410), 0x0cU * 4U) == 0);

@@ -803,6 +803,9 @@ extern "C" void CL_CDECL CL_GameConfig_InitDefaults(void) {
   uint8_t* cfg8 = reinterpret_cast<uint8_t*>(cfg32);
   cfg8[0x12] = 1U;  // 0x00ad0422
   cfg8[0x14] = 1U;  // 0x00ad0424
+#if defined(CL_VITA)
+  cfg8[0x19] = 3U;  // 0x00ad0429: Vita default BUTTON TYPE = GAMEPAD 2 (dual-stick)
+#endif
   cfg8[0x1b] = 1U;  // 0x00ad042b
   cfg8[0x1c] = 1U;  // 0x00ad042c
   cfg8[0x1e] = 0x7fU; // 0x00ad042e

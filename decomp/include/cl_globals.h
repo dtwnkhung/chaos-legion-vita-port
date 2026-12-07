@@ -93,7 +93,7 @@ extern uint8_t g_UdConfLabelsBlock[0x2680];
 extern int32_t g_KeyBindingTableA[26];
 extern int32_t g_KeyBindingTableB[26];
 extern uint8_t g_UdConfGamepadFlag;
-extern uint8_t g_UdConfPresetIndex;
+extern uint8_t& g_UdConfPresetIndex; // 0x00ad0429 ALIAS of g_GameConfig+0x19
 
 // 0x00a5d148, 0x00a5d14c: config.txt settings (drawmode, outputfps)
 extern uint32_t g_ConfigDrawMode;

@@ -1,6 +1,9 @@
 #include "cl_types.h"
 #include "cl_globals.h"
 #include "cl_platform.h"
+#if defined(CL_VITA)
+#include "audio/dsound_vita.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -1850,24 +1853,43 @@ extern "C" void CL_CDECL CL_Display_ApplyRenderOpts00405b10(void) {
 // 0x00405e40 FUN_00405e40 (CL_Sound_SetMaxChannels00405e40)
 // @verified: emu_ab
 // @vita: yes
+static int32_t g_ActiveSeMaxChannels = 32;
+
+extern "C" int32_t CL_CDECL CL_Sound_GetMaxChannelsForTest(void) {
+  return g_ActiveSeMaxChannels;
+}
+
 extern "C" uint32_t CL_CDECL CL_Sound_SetMaxChannels00405e40(int32_t max_ch) {
   extern void* CL_CDECL CL_IKSound_GetInstance(void);
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) == 0U) {
     return 1U;
   }
-  if (max_ch >= 0 && max_ch <= CL_GLOBAL_VAR(int32_t, g_SoundMaxChCap_0066ff90, 0x0066ff90)) {
+  int32_t cap = CL_GLOBAL_VAR(int32_t, g_SoundMaxChCap_0066ff90, 0x0066ff90);
+  if (cap <= 0) {
+    cap = 0x20;
+    CL_GLOBAL_VAR(int32_t, g_SoundMaxChCap_0066ff90, 0x0066ff90) = cap;
+  }
+  if (max_ch >= 0 && max_ch <= cap) {
+    const int32_t eff = (max_ch < 1) ? 1 : max_ch;
+#if defined(CL_WIN32_HOOK)
     void* iks = CL_IKSound_GetInstance();
     if (iks != nullptr) { /* 0x405e63: test %eax,%eax; je 0x405e76 */
       void* iks2 = CL_IKSound_GetInstance();
-#if defined(CL_WIN32_HOOK)
+      g_ActiveSeMaxChannels = eff;
       using PFN_SetMaxCh = uint32_t(CL_THISCALL*)(void*, int32_t);
       void** vt = *reinterpret_cast<void***>(iks2);
       return reinterpret_cast<PFN_SetMaxCh>(vt[0x6c / 4])(iks2, max_ch);
-#else
-      (void)iks2;
-      return 1U;
-#endif
     }
+#elif defined(CL_VITA)
+    (void)CL_IKSound_GetInstance();
+    g_ActiveSeMaxChannels = eff;
+    cl_vita::audio_set_max_voices(eff);
+    return 1U;
+#else
+    (void)CL_IKSound_GetInstance();
+    g_ActiveSeMaxChannels = eff;
+    return 1U;
+#endif
   }
   return 0U;
 }

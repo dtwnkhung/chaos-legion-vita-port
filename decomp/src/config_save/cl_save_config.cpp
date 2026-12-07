@@ -1,5 +1,6 @@
 #include "cl_types.h"
 #include "cl_globals.h"
+#include "cl_udconf_tables.h"
 #include <string.h>
 
 namespace cl_decomp {
@@ -15,6 +16,23 @@ extern "C" uint8_t CL_THISCALL CLFile_OpenReadWriteOrCreate(void* self, const ch
 extern "C" void    CL_THISCALL CLFile_Close(void* self);
 extern "C" uint8_t CL_THISCALL CLFile_Write(void* self, const void* buf, uint32_t size, uint8_t log_type);
 extern "C" uint8_t CL_THISCALL CLFile_Read(void* self, void* buf, uint32_t size);
+
+extern "C" void CL_CDECL CL_EnsureUdConfTablesInit(void) {
+  static bool s_seeded = false;
+  uint8_t* presets = CL_GLOBAL_PTR(uint8_t, g_UdConfPresets, 0x005b5ac8);
+  uint8_t* labels  = CL_GLOBAL_PTR(uint8_t, g_LabelTable, 0x005b8148);
+  char*    def_lbl = CL_GLOBAL_PTR(char, g_DefaultLabel, 0x00673e68);
+  if (s_seeded && presets[0] != 0U) {
+    return;
+  }
+  s_seeded = true;
+#if defined(CL_VITA)
+  const bool vita_labels = true;
+#else
+  const bool vita_labels = false;
+#endif
+  cl_init_udconf_static_tables(labels, def_lbl, presets, vita_labels);
+}
 
 // 0x00420700 FUN_00420700
 // @verified: emu_ab, host_test
@@ -46,9 +64,15 @@ extern "C" void CL_CDECL CL_CopyLabelById(char* dst, int32_t id) {
 // @vita: yes
 // Populates key/pad binding lookup tables (0x005bd2bc, 0x005bd324) from a 0x580-byte UDCONF2 struct.
 extern "C" void CL_CDECL CL_ApplyInputBindings(const void* conf_buf) {
+#if defined(CL_VITA)
+  if (conf_buf == nullptr) {
+    return;
+  }
+#else
   if (CL_GLOBAL_VAR(uintptr_t, g_InputManager, 0x00630bc8) == 0 || conf_buf == nullptr) { /* 0x42098d: test %edx,%edx; je 0x4209e8 */
     return;
   }
+#endif
   int32_t* tbl_kb = CL_GLOBAL_PTR(int32_t, g_KeyBindingTableA, 0x005bd2bc);
   int32_t* tbl_pad = CL_GLOBAL_PTR(int32_t, g_KeyBindingTableB, 0x005bd324);
   for (int i = 0; i < 26; ++i) {
@@ -60,7 +84,7 @@ extern "C" void CL_CDECL CL_ApplyInputBindings(const void* conf_buf) {
   for (int slot = 0; slot < 16; ++slot) {
     const uint32_t code = *reinterpret_cast<const uint32_t*>(base + 0x50 + slot * 0x58);
     const int32_t action = *reinterpret_cast<const int32_t*>(base + 0x54 + slot * 0x58);
-    if (action != 0) {
+    if (action > 0 && action < 26) {
       if (code < 0x100U) {
         tbl_kb[action] = static_cast<int32_t>(code);
       } else {
@@ -118,6 +142,7 @@ extern "C" uint8_t CL_CDECL CL_ReadUDConf2File(
 // @verified: emu_ab, wine_hook
 // @vita: yes
 extern "C" void CL_CDECL CL_PopulateKeyLabels(void) {
+  CL_EnsureUdConfTablesInit();
   uint8_t* base = CL_GLOBAL_PTR(uint8_t, g_UdConfPresets, 0x005b5ac8);
   // Loop covers 0x5b5b18..0x5b8198 in 0x580-byte preset chunks (4 * 16 slots).
   for (int preset = 0; preset < 4; ++preset) {
@@ -131,10 +156,27 @@ extern "C" void CL_CDECL CL_PopulateKeyLabels(void) {
   }
 }
 
+#if defined(CL_VITA)
+static bool udconf_has_valid_gamepad_bindings(const uint8_t* buf) {
+  if (buf == nullptr) return false;
+  int pad_actions = 0;
+  for (int slot = 0; slot < 16; ++slot) {
+    const uint32_t code = *reinterpret_cast<const uint32_t*>(buf + 0x50 + slot * 0x58);
+    const int32_t action = *reinterpret_cast<const int32_t*>(buf + 0x54 + slot * 0x58);
+    if (action >= 8 && action <= 17 && code >= 0x100U && code < 0x120U) {
+      ++pad_actions;
+    }
+  }
+  return pad_actions >= 6;
+}
+#endif
+
 // 0x00420b50 FUN_00420b50
 // @verified: wine_hook
 // @vita: yes
 extern "C" void CL_CDECL CL_LoadOrInitUDConf2(void) {
+  CL_EnsureUdConfTablesInit();
+#if !defined(CL_VITA)
   int32_t detected_dev = 0;
   uintptr_t inp = CL_GLOBAL_VAR(uintptr_t, g_InputManager, 0x00630bc8);
   if (inp != 0) {
@@ -146,8 +188,9 @@ extern "C" void CL_CDECL CL_LoadOrInitUDConf2(void) {
       }
     }
   }
+#endif
 
-  void* active = CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8);
+  uint8_t* active = CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8);
   uint8_t* gp_flag = &CL_GLOBAL_VAR(uint8_t, g_UdConfGamepadFlag, 0x006754ae);
   uint8_t* preset_idx = &CL_GLOBAL_VAR(uint8_t, g_UdConfPresetIndex, 0x00ad0429);
 
@@ -156,6 +199,26 @@ extern "C" void CL_CDECL CL_LoadOrInitUDConf2(void) {
   if (ok == 0) {
     file_dev_type = 0;
   }
+#if defined(CL_VITA)
+  if (ok != 0 && file_dev_type >= 2 && file_dev_type <= 3 && udconf_has_valid_gamepad_bindings(active)) {
+    *preset_idx = static_cast<uint8_t>(file_dev_type);
+    CL_ApplyInputBindings(active);
+    CL_PopulateKeyLabels();
+    return;
+  }
+  // Fresh boot or migrating an uninitialized/keyboard-only CL_UDCONF2.DAT -> Vita default GAMEPAD 2 (preset 3).
+  if (*preset_idx < 2U || *preset_idx > 3U) {
+    *preset_idx = 3U;
+  }
+  *gp_flag = 0U;
+  const uint8_t* presets = CL_GLOBAL_PTR(uint8_t, g_UdConfPresets, 0x005b5ac8);
+  memcpy(active, presets + static_cast<size_t>(*preset_idx) * 0x580, 0x580);
+  if (ok == 0) {
+    CL_WriteUDConf2File("CL_UDCONF2.DAT", active, 0U, static_cast<uint32_t>(*preset_idx));
+  }
+  CL_ApplyInputBindings(active);
+  CL_PopulateKeyLabels();
+#else
   if (detected_dev == 0 && file_dev_type > 1) {
     *preset_idx = 0;
     *gp_flag = 0;
@@ -170,6 +233,7 @@ extern "C" void CL_CDECL CL_LoadOrInitUDConf2(void) {
   CL_WriteUDConf2File("CL_UDCONF2.DAT", active, 0, static_cast<uint32_t>(file_dev_type));
   CL_ApplyInputBindings(active);
   CL_PopulateKeyLabels();
+#endif
 }
 
 // 0x004ddbb0 FUN_004ddbb0

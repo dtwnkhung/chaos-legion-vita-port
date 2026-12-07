@@ -139,6 +139,32 @@ void audio_stop_all_voices() {
   voice_unlock();
 }
 
+void audio_set_max_voices(int max_ch) {
+  voice_lock();
+  g_mixer.set_max_voices(max_ch);
+  voice_unlock();
+}
+
+int audio_get_max_voices() {
+  voice_lock();
+  const int v = g_mixer.max_voices;
+  voice_unlock();
+  return v;
+}
+
+void audio_set_se_master_gain(float gain) {
+  voice_lock();
+  g_mixer.set_se_master_gain(gain);
+  voice_unlock();
+}
+
+float audio_get_se_master_gain() {
+  voice_lock();
+  const float g = g_mixer.se_master_gain;
+  voice_unlock();
+  return g;
+}
+
 static inline int16_t rd_i16(const uint8_t* p) {
   return static_cast<int16_t>(rd_u16(p));
 }

@@ -12,6 +12,7 @@
 #include "cl_types.h"
 #include "cl_globals.h"
 #include "cl_platform.h"
+#include "cl_movie_captions.h"
 
 #include <cstdio>
 #include <cstring>
@@ -314,10 +315,17 @@ void build_vita_mp4_path(int32_t clip_idx, char* out, size_t out_sz) {
 }
 
 // Sequence tracking state across frames (used by CL_GameMode_TryMovieOrAdvance)
-bool     g_SeqActive   = false;
-uint8_t  g_SeqId       = 0xffU;
-uint32_t g_SeqRemMask  = 0U;
-int32_t  g_SeqCurClip  = -1;
+bool     g_SeqActive        = false;
+uint8_t  g_SeqId            = 0xffU;
+uint32_t g_SeqRemMask       = 0U;
+int32_t  g_SeqCurClip       = -1;
+int32_t  g_SeqCaptionEnable = 0;
+
+// Helper: clips 1, 12, 14, 15, 16 never display captions (matches 0x00403ac0 lines 1306..1311).
+bool movie_clip_allows_captions(int32_t clip_idx) {
+  return clip_idx >= 0 && clip_idx < 16 &&
+         clip_idx != 1 && clip_idx != 12 && clip_idx != 14 && clip_idx != 15;
+}
 
 // helper: pop lowest pending movie clip index from bitmask
 int32_t pop_next_clip_bit(uint32_t& mask) {
@@ -655,6 +663,10 @@ extern "C" void CL_CDECL CL_Title_StopMovie(void) {
   g_SeqActive = false;
   g_SeqRemMask = 0U;
   g_SeqCurClip = -1;
+  g_SeqCaptionEnable = 0;
+  CL_GLOBAL_VAR(uint32_t, g_MovieCaptionPtr_006324f8, 0x006324f8) = 0U;
+  CL_GLOBAL_VAR(uint32_t, g_Unk006324f4, 0x006324f4) = 0U;
+  CL_GLOBAL_VAR(uint32_t, g_Unk005a5f50, 0x005a5f50) = 0U;
 #endif
 }
 
@@ -820,6 +832,17 @@ extern "C" uint8_t CL_CDECL CL_Movie_StepAndDraw(void) {
   if (g_av_has_video_frame && !g_av_rgba.empty()) {
     cl_plat_draw_movie_rgba(g_av_vid_w, g_av_vid_h, g_av_rgba.data(),
                             g_av_clip_id, g_av_frame_cnt, new_video_frame);
+    // Render synchronized cutscene captions when OPTIONS -> MOVIE -> CAPTION is ON.
+    if (g_SeqCaptionEnable != 0 &&
+        CL_GLOBAL_VAR(uint32_t, g_MovieCaptionPtr_006324f8, 0x006324f8) != 0U &&
+        CL_GLOBAL_VAR(uint32_t, g_Unk006324f4, 0x006324f4) != 0U) {
+      extern void CL_CDECL CL_Movie_TickCaptionAtTicks(int64_t ticks);
+      const uint64_t cur_ms = sceAvPlayerCurrentTime(g_av_handle);
+      const int64_t cap_ticks = (cur_ms > 0ULL)
+          ? static_cast<int64_t>((cur_ms * 30ULL) / 1000ULL)
+          : static_cast<int64_t>(g_av_frame_cnt / 2U);
+      CL_Movie_TickCaptionAtTicks(cap_ticks);
+    }
     return 1U;
   }
   return 2U; // Active, waiting for first decoded frame
@@ -869,14 +892,15 @@ extern "C" uint32_t CL_CDECL CL_Movie_PromptMediaDisk00402cf0(void) {
 // @vita: yes
 extern "C" void CL_CDECL CL_Movie_SelectCaptionTable00404600(int32_t clip_idx, uint32_t param_2, int32_t enable) {
   extern uint32_t CL_CDECL CL_Movie_GetFlag006320f0(void);
-  (void)clip_idx;
   (void)param_2;
   CL_GLOBAL_VAR(uint32_t, g_Unk005a5f50, 0x005a5f50) = 0U;
   uint32_t tbl_ptr = 0U;
-  if (enable != 0) {
+  if (enable != 0 && clip_idx >= 0 && clip_idx < 17) {
     const uint32_t lang = CL_Movie_GetFlag006320f0();
-    (void)lang;
-    // Caption timing table pointers live in exe .data (0x005b429c / 0x005b42a0)
+    const uint16_t* tbl = (lang == 0U) ? kMovieCaptionTablesJp[clip_idx] : kMovieCaptionTablesEn[clip_idx];
+    if (tbl != nullptr) {
+      tbl_ptr = cl_ptr32_encode(tbl);
+    }
   }
   CL_GLOBAL_VAR(uint32_t, g_MovieCaptionPtr_006324f8, 0x006324f8) = tbl_ptr;
 }
@@ -888,11 +912,23 @@ extern "C" void CL_CDECL CL_Movie_DrawCaption00404740(void) {
   extern uint32_t CL_CDECL CL_2DTex_GetSize(uintptr_t tex_handle, int32_t* out_wh);
   extern void     CL_CDECL CL_2DTex_Bind(uintptr_t tex_handle);
   extern float    CL_CDECL CL_ConvertDepthIndexToZ(int32_t z_idx);
+  extern void     CL_CDECL CL_D3D_Setup2DUIStates(void);
+  extern void     CL_CDECL CL_GsBlend_Apply(uint64_t gs_alpha);
+  extern void     CL_CDECL CL_GsTest_Apply(uint64_t gs_test);
+  extern void     CL_CDECL CL_Gs_ApplyFilterState(uint64_t mode);
+  extern void     CL_CDECL CL_Gs_ApplyClampState(uint64_t mode);
+  extern void     CL_CDECL CL_D3D_Apply2DFlags(uint32_t flags);
   extern uint32_t CL_CDECL CL_2D_EmitVerticesScaled(
       int32_t prim_type, int32_t fvf_mode, const void* verts, int32_t vert_count, uint8_t half_px_bias);
   const int32_t idx = static_cast<int32_t>(CL_GLOBAL_VAR(uint32_t, g_Unk005a5f50, 0x005a5f50));
   const int32_t cnt = static_cast<int32_t>(CL_GLOBAL_VAR(uint32_t, g_Unk006324f4, 0x006324f4));
-  if (idx < 0 || idx >= cnt || CL_GLOBAL_VAR(uint32_t, g_Unk006324ec, 0x006324ec) == 0U) {
+#if defined(CL_VITA)
+  const bool player_ok = is_valid_av_handle(g_av_handle) ||
+                         (CL_GLOBAL_VAR(uint32_t, g_Unk006324ec, 0x006324ec) != 0U);
+#else
+  const bool player_ok = (CL_GLOBAL_VAR(uint32_t, g_Unk006324ec, 0x006324ec) != 0U);
+#endif
+  if (idx < 0 || idx >= cnt || !player_ok) {
     return;
   }
   const uint32_t tex_h = CL_GLOBAL_PTR(uint32_t, g_Unk0063211c, 0x0063211c)[idx];
@@ -901,11 +937,19 @@ extern "C" void CL_CDECL CL_Movie_DrawCaption00404740(void) {
   }
   const uintptr_t tex_ptr = reinterpret_cast<uintptr_t>(cl_ptr32_decode<void>(tex_h));
   int32_t wh[2] = { 0, 0 };
-  CL_2DTex_GetSize(tex_ptr, wh);
+  if (CL_2DTex_GetSize(tex_ptr, wh) == 0U || wh[0] <= 0 || wh[1] <= 0) {
+    return;
+  }
   const int32_t x0 = (0x100 - wh[0] / 2) * 0x10;
   const int32_t y0 = (0x198 - wh[1]) * 0x10;
   const int32_t x1 = x0 + wh[0] * 0x10;
   const int32_t y1 = y0 + wh[1] * 0x10;
+  CL_D3D_Setup2DUIStates();
+  CL_GsBlend_Apply(0x44ULL);
+  CL_GsTest_Apply(0x38002ULL);
+  CL_Gs_ApplyFilterState(0ULL);
+  CL_Gs_ApplyClampState(5ULL);
+  CL_D3D_Apply2DFlags(0x156U);
   CL_2DTex_Bind(tex_ptr);
   struct CL_CapVert {
     float x, y, z;
@@ -913,8 +957,8 @@ extern "C" void CL_CDECL CL_Movie_DrawCaption00404740(void) {
     float u, v;
   };
   CL_CapVert quad[2] = {};
-  const float u_max = static_cast<float>(wh[0]) * 0.0625f;
-  const float v_max = static_cast<float>(wh[1]) * 0.0625f;
+  const float u_max = static_cast<float>(wh[0]);
+  const float v_max = static_cast<float>(wh[1]);
   quad[0].u = 0.0f;
   quad[0].v = 0.0f;
   quad[1].u = u_max;
@@ -943,20 +987,15 @@ extern "C" void CL_CDECL CL_Movie_DrawCaption00404740(void) {
   CL_2D_EmitVerticesScaled(4, 4, quad, 2, 1U);
 }
 
-// 0x00404640 FUN_00404640 (CL_Movie_TickCaption00404640)
-// @verified: emu_ab
-// @vita: yes
-extern "C" void CL_CDECL CL_Movie_TickCaption00404640(void) {
-  extern int64_t CL_CDECL CL_Time_MsToTicks(int64_t val);
-  const uint32_t player = CL_GLOBAL_VAR(uint32_t, g_Unk006324ec, 0x006324ec);
+// Helper: advance & draw caption at explicit 30fps tick position (shared by Vita SceAvPlayer & host tests).
+extern "C" void CL_CDECL CL_Movie_TickCaptionAtTicks(int64_t ticks) {
   int32_t idx = static_cast<int32_t>(CL_GLOBAL_VAR(uint32_t, g_Unk005a5f50, 0x005a5f50));
   const int32_t cnt = static_cast<int32_t>(CL_GLOBAL_VAR(uint32_t, g_Unk006324f4, 0x006324f4));
   const uint32_t cap_tok = CL_GLOBAL_VAR(uint32_t, g_MovieCaptionPtr_006324f8, 0x006324f8);
-  if (player == 0U || idx < 0 || idx >= cnt || cap_tok == 0U) {
+  if (idx < 0 || idx >= cnt || cap_tok == 0U) {
     return;
   }
-  const int64_t ticks = CL_Time_MsToTicks(0LL);
-  uint16_t* tbl = reinterpret_cast<uint16_t*>(cl_ptr32_decode(cap_tok));
+  const uint16_t* tbl = reinterpret_cast<const uint16_t*>(cl_ptr32_decode(cap_tok));
   if (tbl[1] == 0U) {
     return;
   }
@@ -979,6 +1018,19 @@ extern "C" void CL_CDECL CL_Movie_TickCaption00404640(void) {
       CL_GLOBAL_VAR(uint32_t, g_MovieCaptionPtr_006324f8, 0x006324f8) = cl_ptr32_encode(tbl + 2);
     }
   }
+}
+
+// 0x00404640 FUN_00404640 (CL_Movie_TickCaption00404640)
+// @verified: emu_ab
+// @vita: yes
+extern "C" void CL_CDECL CL_Movie_TickCaption00404640(void) {
+  extern int64_t CL_CDECL CL_Time_MsToTicks(int64_t val);
+  const uint32_t player = CL_GLOBAL_VAR(uint32_t, g_Unk006324ec, 0x006324ec);
+  if (player == 0U) {
+    return;
+  }
+  const int64_t ticks = CL_Time_MsToTicks(0LL);
+  CL_Movie_TickCaptionAtTicks(ticks);
 }
 
 // 0x00403e90 FUN_00403e90 (CL_Movie_ResolveClipPath)
@@ -1203,24 +1255,37 @@ extern "C" int32_t CL_CDECL CL_Movie_StepState(
     return 10;
   }
 #if defined(CL_VITA)
+  extern void CL_CDECL CL_Movie_LoadCaptionFrames00404530(int32_t movie_idx);
   (void)param_2;
-  (void)param_3;
   (void)state;
   const uint8_t s8 = static_cast<uint8_t>(seq_id);
   const uint32_t trig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8)[0];
+  auto prepare_clip_captions = [&](int32_t clip_idx) {
+    const int32_t cap_en = (g_SeqCaptionEnable != 0 && movie_clip_allows_captions(clip_idx)) ? 1 : 0;
+    if (cap_en != 0) {
+      CL_Movie_LoadCaptionFrames00404530(clip_idx);
+      CL_Movie_SelectCaptionTable00404600(clip_idx, static_cast<uint32_t>(clip_idx), 1);
+    } else {
+      CL_Movie_FreeAllTexSlots();
+      CL_GLOBAL_VAR(uint32_t, g_Unk006324f4, 0x006324f4) = 0U;
+      CL_Movie_SelectCaptionTable00404600(clip_idx, static_cast<uint32_t>(clip_idx), 0);
+    }
+  };
   if (g_SeqActive == false || g_SeqId != s8) {
     CL_Bgm_Stop();
     CL_Pad_SetVibration(2, 0, 0, 0, 0);
     CL_Fade_AccelerateEnd();
-    g_SeqActive   = true;
-    g_SeqId       = s8;
-    g_SeqRemMask  = (seq_id >= 0 && seq_id < static_cast<int32_t>(kNumMovieSeqs))
-                        ? (kMovieSeqMasks[seq_id] & 0x1ffffU) : 0U;
-    g_SeqCurClip  = pop_next_clip_bit(g_SeqRemMask);
+    g_SeqActive        = true;
+    g_SeqId            = s8;
+    g_SeqCaptionEnable = (param_3 != 0U) ? 1 : 0;
+    g_SeqRemMask       = (seq_id >= 0 && seq_id < static_cast<int32_t>(kNumMovieSeqs))
+                             ? (kMovieSeqMasks[seq_id] & 0x1ffffU) : 0U;
+    g_SeqCurClip       = pop_next_clip_bit(g_SeqRemMask);
     if (g_SeqCurClip < 0 || CL_Movie_StartClip(g_SeqCurClip, 0U) == 0) {
       CL_Title_StopMovie();
       return 10;
     }
+    prepare_clip_captions(g_SeqCurClip);
     return 8;
   }
   // Require either first decoded video frame (>=8 frames shown) or 45 frames fallback
@@ -1241,6 +1306,7 @@ extern "C" int32_t CL_CDECL CL_Movie_StepState(
     const int32_t next_clip = pop_next_clip_bit(g_SeqRemMask);
     if (next_clip >= 0 && CL_Movie_StartClip(next_clip, 0U) != 0) {
       g_SeqCurClip = next_clip;
+      prepare_clip_captions(g_SeqCurClip);
       return 8;
     }
     CL_Title_StopMovie();

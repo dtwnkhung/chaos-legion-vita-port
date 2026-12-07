@@ -201,7 +201,7 @@ elseif(CL_TARGET STREQUAL "vita")
   set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
   vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE STRIPPED)
   vita_create_vpk(${PROJECT_NAME}.vpk "CHLG00002" ${PROJECT_NAME}.self
-    VERSION "01.20"
+    VERSION "01.21"
     NAME "Chaos Legion Vita"
     FILE "${LIVEAREA_DIR}/icon0.png" sce_sys/icon0.png
     FILE "${LIVEAREA_DIR}/pic0.png" sce_sys/pic0.png

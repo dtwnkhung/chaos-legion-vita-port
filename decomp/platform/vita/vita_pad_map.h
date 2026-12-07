@@ -58,6 +58,9 @@ struct VitaPadInput {
   const VitaRearTouchPoint* rear_touches;
   uint32_t rear_touch_count;
   bool menu_mode; // true when g_InputActivePort == 0 (menus/options/pause/intermission)
+  uint8_t button_preset = 0U;          // g_UdConfPresetIndex: 2=GAMEPAD 1 (D-Pad move), 3=GAMEPAD 2 (D-Pad camera)
+  const int32_t* pad_bindings = nullptr; // optional g_KeyBindingTableB[26] for gameplay button remapping
+  bool key_config_editing = false;     // true inside OPTIONS -> CONTROL -> BUTTON TYPE custom remap mode
 };
 
 // Maps Vita left stick with radial deadzone and angle-preserving rescale into
@@ -179,6 +182,23 @@ inline void vita_build_cl_pad_packet(const VitaPadInput& in, uint8_t* out_pkt32)
   if (b & kVitaBtnDown)   out_pkt32[2] &= 0xbfU;
   if (b & kVitaBtnLeft)   out_pkt32[2] &= 0x7fU;
 
+  // Apply BUTTON TYPE preset D-Pad behavior during gameplay (!menu_mode):
+  // - Preset 2 (GAMEPAD 1): D-Pad aliases Left Stick movement (matches 0x004319c0 preset==2).
+  // - Preset 3 (GAMEPAD 2): D-Pad aliases Right Stick camera orbit (matches 0x004319c0 preset==3).
+  if (!in.menu_mode) {
+    if (in.button_preset == 2U) {
+      if (b & kVitaBtnRight) out_pkt32[6] = 0xffU;
+      if (b & kVitaBtnLeft)  out_pkt32[6] = 0x00U;
+      if (b & kVitaBtnDown)  out_pkt32[7] = 0xffU;
+      if (b & kVitaBtnUp)    out_pkt32[7] = 0x00U;
+    } else if (in.button_preset == 3U) {
+      if (b & kVitaBtnRight) out_pkt32[4] = 0xffU;
+      if (b & kVitaBtnLeft)  out_pkt32[4] = 0x00U;
+      if (b & kVitaBtnDown)  out_pkt32[5] = 0xffU;
+      if (b & kVitaBtnUp)    out_pkt32[5] = 0x00U;
+    }
+  }
+
   bool rear_l2 = false;
   bool rear_r2 = false;
   vita_eval_rear_triggers(in.rear_touches, in.rear_touch_count, &rear_l2, &rear_r2);
@@ -197,23 +217,49 @@ inline void vita_build_cl_pad_packet(const VitaPadInput& in, uint8_t* out_pkt32)
     r1 = (b & kVitaBtnRTrigger) != 0U;
   }
 
-  if (l2)                   out_pkt32[3] &= 0xfeU;
-  if (r2)                   out_pkt32[3] &= 0xfdU;
-  if (l1)                   out_pkt32[3] &= 0xfbU;
-  if (r1)                   out_pkt32[3] &= 0xf7U;
-  if (b & kVitaBtnTriangle) out_pkt32[3] &= 0xefU;
-  if (b & kVitaBtnCircle)   out_pkt32[3] &= 0xdfU;
-  if (b & kVitaBtnCross) {
-    out_pkt32[3] &= 0xbfU;
+  // Physical Vita button state indexed identically to ChaosLegion.exe gamepad codes (code - 0x100):
+  // 0=TRIANGLE, 1=CIRCLE, 2=CROSS, 3=SQUARE, 4=L2, 5=R2, 6=L1, 7=R1, 8=START, 9=SELECT.
+  const bool phys[10] = {
+    (b & kVitaBtnTriangle) != 0U,
+    (b & kVitaBtnCircle) != 0U,
+    (b & kVitaBtnCross) != 0U,
+    (b & kVitaBtnSquare) != 0U,
+    l2,
+    r2,
+    l1,
+    r1,
+    (b & kVitaBtnStart) != 0U,
+    (b & kVitaBtnSelect) != 0U,
+  };
+
+  auto check_action = [&](int action_id, int default_phys_idx) -> bool {
+    if (!in.menu_mode && in.pad_bindings != nullptr && action_id >= 0 && action_id < 26) {
+      const int32_t bound = in.pad_bindings[action_id];
+      if (bound >= 0 && bound < 10) {
+        return phys[bound];
+      }
+    }
+    return phys[default_phys_idx];
+  };
+
+  if (check_action(15, 4)) out_pkt32[3] &= 0xfeU; // L2 (Switch Crest)
+  if (check_action(14, 5)) out_pkt32[3] &= 0xfdU; // R2 (Force/Assist)
+  if (check_action(11, 6)) out_pkt32[3] &= 0xfbU; // L1 (Lock-On)
+  if (check_action(13, 7)) out_pkt32[3] &= 0xf7U; // R1 (Assist/Rush)
+  if (check_action(12, 0)) out_pkt32[3] &= 0xefU; // TRIANGLE (Summon/Recall)
+  if (check_action(10, 1)) out_pkt32[3] &= 0xdfU; // CIRCLE (Legion Force)
+  if (check_action(9,  2)) {
+    out_pkt32[3] &= 0xbfU; // CROSS (Jump)
     // In menu mode (g_InputActivePort == 0), ChaosLegion.exe only checks 0x0880
     // (START | SQUARE) for Confirm and 0x0020 (CIRCLE) for Cancel, ignoring 0x0040.
     // Alias Cross -> Confirm (0x0080) while keeping 0x0040 asserted so releasing Cross
     // across a Menu -> Combat transition never fires a spurious Jump rising edge.
-    if (in.menu_mode) {
+    // Disabled during BUTTON TYPE custom remapping so Cross & Square stay distinct.
+    if (in.menu_mode && !in.key_config_editing) {
       out_pkt32[3] &= 0x7fU;
     }
   }
-  if (b & kVitaBtnSquare)   out_pkt32[3] &= 0x7fU;
+  if (check_action(8,  3)) out_pkt32[3] &= 0x7fU; // SQUARE (Attack)
 }
 
 } // namespace cl_decomp

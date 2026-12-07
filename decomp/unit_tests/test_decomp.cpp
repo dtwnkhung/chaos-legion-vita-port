@@ -9,6 +9,7 @@
 #include "../platform/vita/vita_cpu_placement.h"
 #include "../platform/vita/cl_trainer.h"
 #include "../platform/vita/d3d8_shim.h"
+#include "../src/config_save/cl_udconf_tables.h"
 #include "../../src/renderer/d3d8_vita.h"
 #include "../../src/renderer/cl_shaders.h"
 #include "../../src/audio/dsound_vita.h"
@@ -98,6 +99,24 @@ extern "C" void CL_CDECL CL_Unk00456900(void* actor);
 extern "C" void CL_CDECL CL_Player_StateSkill20cTick(void* actor);
 extern "C" void CL_CDECL CL_Player_StateCustomClipTick(void* actor);
 extern "C" void CL_CDECL CL_Enemy_TickAirRecovery00456bb0(void* actor);
+extern "C" void CL_CDECL CL_EnsureUdConfTablesInit(void);
+extern "C" void CL_CDECL CL_ApplyInputBindings(const void* conf_buf);
+extern "C" void CL_CDECL CL_Input_ReinitGamepad00420c10(void);
+extern "C" uint32_t CL_CDECL CL_KeyConfig_BindKeyCode00420780(int32_t key_code);
+extern "C" void CL_CDECL CL_Movie_SelectCaptionTable00404600(int32_t clip_idx, uint32_t param_2, int32_t enable);
+extern "C" void CL_CDECL CL_Movie_TickCaptionAtTicks(int64_t ticks);
+extern "C" void CL_CDECL CL_Sound_ApplyOptVolumes00480b30(int32_t se_opt, int32_t bgm_opt);
+extern "C" float CL_CDECL CL_Sound_GetSeOptGainForTest(void);
+extern "C" float CL_CDECL CL_Sound_GetBgmOptGainForTest(void);
+extern "C" uint32_t CL_CDECL CL_Sound_SetMaxChannels00405e40(int32_t max_ch);
+extern "C" int32_t CL_CDECL CL_Sound_GetMaxChannelsForTest(void);
+extern "C" void CL_CDECL CL_Bgm_SetDuckMode(int32_t full_vol);
+extern "C" int32_t CL_CDECL CL_Bgm_SetStreamVol(int32_t stream_idx, int32_t vol);
+extern "C" int32_t CL_CDECL CL_Bgm_SetMasterVol(int32_t vol);
+extern "C" void CL_CDECL CL_Display_ApplyRenderOpts00405b10(void);
+extern "C" int32_t CL_CDECL CL_Option_DrawMainPage0041fb90(const void* ui_state, void* menu_ptr, int32_t sel, int32_t show_msg);
+extern "C" void CL_CDECL CL_Option_TickGamePage0041db80(uint8_t* state);
+extern "C" void CL_CDECL CL_Option_TickCaptionPage0041f910(uint8_t* state);
 extern "C" void CL_CDECL CL_Arcia_Attack10_004567b0(void* actor);
 extern "C" void CL_CDECL CL_Arcia_Attack16_00456c60(void* actor);
 extern "C" void CL_CDECL CL_Arcia_Attack4Cleanup_00456690(void* actor);
@@ -9700,6 +9719,309 @@ int main(int argc, char** argv) {
     mc[0x0e] = saved_0e;
     mc[0x38] = saved_38;
     printf("[test] R15 (Boss Siela death flash g_Unk00ad9f18=1U + StageResultBG byte[0x0e]) OK!\n");
+  }
+
+  // R16: Comprehensive Settings (OPTIONS) menu audit & fix verification
+  // Covers GAME, MOVIE (CAPTION), CONTROL (BUTTON TYPE / Presets / Remap / Camera),
+  // SOUND (SE/BGM volume, mute, ducking, SE PLAY MAX, ADPCM), GRAPHIC (CharacterQuality),
+  // and TRAINER help-text clear.
+  {
+    using cl_decomp::CL_EnsureUdConfTablesInit;
+    using cl_decomp::CL_ApplyInputBindings;
+    using cl_decomp::CL_Input_ReinitGamepad00420c10;
+    using cl_decomp::CL_KeyConfig_BindKeyCode00420780;
+    using cl_decomp::CL_Movie_SelectCaptionTable00404600;
+    using cl_decomp::CL_Movie_TickCaptionAtTicks;
+    using cl_decomp::CL_Sound_ApplyOptVolumes00480b30;
+    using cl_decomp::CL_Sound_GetSeOptGainForTest;
+    using cl_decomp::CL_Sound_GetBgmOptGainForTest;
+    using cl_decomp::CL_Sound_SetMaxChannels00405e40;
+    using cl_decomp::CL_Sound_GetMaxChannelsForTest;
+    using cl_decomp::CL_Bgm_SetDuckMode;
+    using cl_decomp::CL_Bgm_SetStreamVol;
+    using cl_decomp::CL_Bgm_SetMasterVol;
+    using cl_decomp::CL_Display_ApplyRenderOpts00405b10;
+    using cl_decomp::CL_Option_DrawMainPage0041fb90;
+    using cl_decomp::CL_Option_TickGamePage0041db80;
+    using cl_decomp::CL_Option_TickCaptionPage0041f910;
+
+    // Save mutable globals we touch
+    uint32_t saved_cfg[12];
+    memcpy(saved_cfg, cl_globals::g_GameConfig, sizeof(saved_cfg));
+    const uintptr_t saved_inp = cl_globals::g_InputManager;
+    const uint8_t saved_snd_en = cl_globals::g_SoundEnabled;
+    const uint32_t saved_duck = cl_globals::g_Unk0068242c;
+    const uint32_t saved_bgm_sv = cl_globals::g_BgmSavedVol_005ce8bc;
+    const uint32_t saved_se_sv = cl_globals::g_SeSavedVol_005ce8b8;
+    const uint32_t saved_lang = cl_globals::g_LanguageId;
+    const uint32_t saved_cap_ptr = cl_globals::g_MovieCaptionPtr_006324f8;
+    const uint32_t saved_cap_cnt = cl_globals::g_Unk006324f4;
+    const uint32_t saved_cap_idx = cl_globals::g_Unk005a5f50;
+    const uint32_t saved_env_mode = cl_globals::g_StageEnvAlphaMode;
+    const int32_t  saved_msg_id = cl_globals::g_MsgCurId;
+    const uintptr_t saved_dev_r16 = cl_globals::g_D3DDeviceGlobal;
+    const uintptr_t saved_cmd_r16 = cl_globals::g_RenderCmdPtr;
+    static uint8_t s_r16_pkt[16384]{};
+    cl_globals::g_D3DDeviceGlobal = reinterpret_cast<uintptr_t>(&g_mock_dev);
+    cl_globals::g_RenderCmdPtr = reinterpret_cast<uintptr_t>(s_r16_pkt);
+
+    // 1. g_UdConfPresetIndex MUST alias g_GameConfig byte 0x19 (EXE 0x00ad0429)
+    uint8_t* cfg8 = reinterpret_cast<uint8_t*>(cl_globals::g_GameConfig);
+    assert(&cl_globals::g_UdConfPresetIndex == cfg8 + 0x19U);
+    cfg8[0x19] = 3U;
+    assert(cl_globals::g_UdConfPresetIndex == 3U);
+    cl_globals::g_UdConfPresetIndex = 2U;
+    assert(cfg8[0x19] == 2U);
+
+    // 2. Presets, Vita labels, null-safe CL_Input_ReinitGamepad00420c10, and custom button swap
+    CL_EnsureUdConfTablesInit();
+    assert(cl_globals::g_UdConfPresets[0] != 0U);
+    std::vector<uint8_t> vita_presets(0x1600U, 0U);
+    std::vector<uint8_t> vita_labels(0x171cU, 0U);
+    char vita_def_lbl[64]{};
+    cl_decomp::cl_init_udconf_static_tables(vita_labels.data(), vita_def_lbl, vita_presets.data(), true);
+    // Verify Vita labels for 0x100..0x109 and presets 2/3 stick names
+    const char* gp2_slot0 = reinterpret_cast<const char*>(vita_presets.data() + 3U * 0x580U);
+    assert(strcmp(gp2_slot0, "L-STICK") == 0);
+    const char* gp1_slot0 = reinterpret_cast<const char*>(vita_presets.data() + 2U * 0x580U);
+    assert(strcmp(gp1_slot0, "L-STICK/D-PAD") == 0);
+    bool found_tri = false, found_cross = false, found_sq = false;
+    for (int i = 0; i < 87; ++i) {
+      int32_t code = 0;
+      memcpy(&code, vita_labels.data() + i * 0x44, 4);
+      const char* nm = reinterpret_cast<const char*>(vita_labels.data() + i * 0x44 + 4);
+      if (code == 0x100 && strcmp(nm, "TRIANGLE") == 0) found_tri = true;
+      if (code == 0x102 && strcmp(nm, "CROSS") == 0) found_cross = true;
+      if (code == 0x103 && strcmp(nm, "SQUARE") == 0) found_sq = true;
+    }
+    assert(found_tri && found_cross && found_sq);
+
+    cl_globals::g_InputManager = 0U;
+    CL_Input_ReinitGamepad00420c10(); // Must not crash when g_InputManager == nullptr
+    assert(cl_globals::g_UdConfDevType_005b5970 == 1U);
+    alignas(8) uint8_t fake_inp_r16[0x400]{};
+    cl_globals::g_InputManager = reinterpret_cast<uintptr_t>(fake_inp_r16);
+
+    // Copy Vita GAMEPAD 2 preset into g_UdConfActive and swap Attack (SQUARE=0x103) with Jump (CROSS=0x102)
+    memcpy(cl_globals::g_UdConfActive, vita_presets.data() + 3U * 0x580U, 0x580U);
+    memcpy(cl_globals::g_LabelTable, vita_labels.data(), 0x171cU);
+    CL_ApplyInputBindings(cl_globals::g_UdConfActive);
+    const int32_t orig_atk = cl_globals::g_KeyBindingTableB[8];
+    const int32_t orig_jmp = cl_globals::g_KeyBindingTableB[9];
+    assert(orig_atk == 3 && orig_jmp == 2); // SQUARE(3) and CROSS(2)
+    uint32_t atk_slot = 0xffffffffU;
+    for (uint32_t s = 0U; s < 16U; ++s) {
+      int32_t act_id = -1;
+      memcpy(&act_id, cl_globals::g_UdConfActive + s * 0x58U + 0x54U, 4);
+      if (act_id == 8) { atk_slot = s; break; }
+    }
+    assert(atk_slot < 16U);
+    cl_globals::g_KeyConfigSelSlot_005b596c = atk_slot;
+    CL_KeyConfig_BindKeyCode00420780(0x102); // Bind CROSS to Attack -> swaps with Jump!
+    CL_ApplyInputBindings(cl_globals::g_UdConfActive);
+    assert(cl_globals::g_KeyBindingTableB[8] == 2 && cl_globals::g_KeyBindingTableB[9] == 3);
+
+    // 3. VitaPadInput preset 2/3 D-Pad routing, custom bindings, and key_config_editing Cross/Square separation
+    {
+      uint8_t pkt[32]{};
+      // GAMEPAD 1 (preset 2): D-Pad Right -> Left Stick X = 0xff, Right Stick X stays neutral (0x80)
+      cl_decomp::VitaPadInput pi{};
+      pi.buttons = cl_decomp::kVitaBtnRight;
+      pi.lx = pi.ly = pi.rx = pi.ry = 0x80U;
+      pi.menu_mode = false;
+      pi.button_preset = 2U;
+      cl_decomp::vita_build_cl_pad_packet(pi, pkt);
+      assert(pkt[6] == 0xffU && pkt[4] == 0x80U);
+
+      // GAMEPAD 2 (preset 3): D-Pad Right -> Right Stick X = 0xff, Left Stick X stays neutral (0x80)
+      pi.button_preset = 3U;
+      cl_decomp::vita_build_cl_pad_packet(pi, pkt);
+      assert(pkt[4] == 0xffU && pkt[6] == 0x80U);
+
+      // Custom pad_bindings active in gameplay: physical CROSS now triggers Attack (bit 7 = SQUARE = 0x80 clear -> ~0x80 = 0x7f)
+      pi.buttons = cl_decomp::kVitaBtnCross;
+      pi.pad_bindings = cl_globals::g_KeyBindingTableB;
+      cl_decomp::vita_build_cl_pad_packet(pi, pkt);
+      assert((pkt[3] & 0x80U) == 0U); // Attack triggered!
+      assert((pkt[3] & 0x40U) != 0U); // Jump NOT triggered!
+
+      // Menu mode keeps standard Cross->Square confirm alias; key_config_editing disables alias!
+      pi.menu_mode = true;
+      pi.key_config_editing = false;
+      cl_decomp::vita_build_cl_pad_packet(pi, pkt);
+      assert((pkt[3] & 0x40U) == 0U && (pkt[3] & 0x80U) == 0U); // Both Cross & Square in normal menu
+
+      pi.key_config_editing = true;
+      cl_decomp::vita_build_cl_pad_packet(pi, pkt);
+      assert((pkt[3] & 0x40U) == 0U && (pkt[3] & 0x80U) != 0U); // ONLY Cross during key config edit!
+    }
+
+    // 4. Movie Captions (CL_Movie_SelectCaptionTable00404600 & CL_Movie_TickCaptionAtTicks)
+    cl_globals::g_LanguageId = 1U; // EN
+    CL_Movie_SelectCaptionTable00404600(0, 0U, 1); // PRO00 ON
+    assert(cl_globals::g_MovieCaptionPtr_006324f8 != 0U);
+    assert(cl_globals::g_Unk005a5f50 == 0U);
+    cl_globals::g_Unk006324f4 = 30U; // 30 EN captions for PRO00
+    CL_Movie_TickCaptionAtTicks(10); // Before first caption [27..90]
+    assert(cl_globals::g_Unk005a5f50 == 0U);
+    CL_Movie_TickCaptionAtTicks(91); // Past caption 0 end (90) -> advances to caption 1
+    assert(cl_globals::g_Unk005a5f50 == 1U);
+    CL_Movie_TickCaptionAtTicks(185); // Past caption 1 end (180) -> advances to caption 2
+    assert(cl_globals::g_Unk005a5f50 == 2U);
+    CL_Movie_SelectCaptionTable00404600(0, 0U, 0); // OFF
+    assert(cl_globals::g_MovieCaptionPtr_006324f8 == 0U);
+    cl_globals::g_LanguageId = 0U; // JP
+    CL_Movie_SelectCaptionTable00404600(0, 0U, 1);
+    assert(cl_globals::g_MovieCaptionPtr_006324f8 != 0U);
+
+    // 5. Sound: AudioMixerCore max voices, master SE gain, ADPCM playback, BGM opt gain & ducking
+    {
+      cl_vita::AudioMixerCore mx;
+      cl_vita::AudioClip tone{};
+      tone.sample_rate = 44100U;
+      tone.channels = 1U;
+      tone.samples.assign(4096U, 16000);
+      tone.valid = true;
+      mx.set_max_voices(4);
+      assert(mx.max_voices == 4);
+      for (int i = 0; i < 8; ++i) {
+        mx.play_clip(&tone, 1.0f, false);
+      }
+      assert(mx.active_count() == 4);
+      mx.set_max_voices(1);
+      assert(mx.active_count() == 1);
+
+      int32_t pcm[256 * 2]{};
+      mx.set_se_master_gain(0.0f);
+      mx.mix_into(pcm, 256);
+      for (int i = 0; i < 512; ++i) assert(pcm[i] == 0); // True mute at 0.0f!
+
+      memset(pcm, 0, sizeof(pcm));
+      mx.set_se_master_gain(0.5f);
+      mx.mix_into(pcm, 256);
+      assert(pcm[0] > 7000 && pcm[0] < 9000); // ~8000 at 0.5 gain!
+
+      // Verify 4-bit IMA-ADPCM clip (empty samples, non-empty adpcm_data) plays cleanly via has_audio()
+      cl_vita::AudioMixerCore mx2;
+      cl_vita::AudioClip adpcm{};
+      adpcm.sample_rate = 44100U;
+      adpcm.channels = 1U;
+      adpcm.adpcm_block_align = 36U;
+      adpcm.adpcm_frames_per_block = 65U;
+      adpcm.adpcm_total_frames = 65U;
+      adpcm.adpcm_data.assign(36U, 0x33U);
+      // Set initial predictor = 12000 (int16_t LE) and step_idx = 20
+      adpcm.adpcm_data[0] = static_cast<uint8_t>(12000 & 0xff);
+      adpcm.adpcm_data[1] = static_cast<uint8_t>((12000 >> 8) & 0xff);
+      adpcm.adpcm_data[2] = 20U;
+      adpcm.adpcm_data[3] = 0U;
+      adpcm.valid = true;
+      assert(adpcm.has_audio() && adpcm.samples.empty());
+      mx2.set_se_master_gain(1.0f);
+      assert(mx2.play_clip(&adpcm, 1.0f, false) >= 0);
+      memset(pcm, 0, sizeof(pcm));
+      mx2.mix_into(pcm, 64);
+      int64_t adpcm_energy = 0;
+      for (int i = 0; i < 128; ++i) adpcm_energy += abs(pcm[i]);
+      assert(adpcm_energy > 0);
+    }
+
+    cl_globals::g_SoundEnabled = 1U;
+    cl_globals::g_Unk0068242c = 0U;
+    CL_Sound_ApplyOptVolumes00480b30(0, 0); // MIN/MIN -> true mute 0.0f
+    assert(CL_Sound_GetSeOptGainForTest() == 0.0f);
+    assert(CL_Sound_GetBgmOptGainForTest() == 0.0f);
+
+    CL_Sound_ApplyOptVolumes00480b30(0x40, 0x40); // Mid
+    assert(CL_Sound_GetSeOptGainForTest() > 0.45f && CL_Sound_GetSeOptGainForTest() < 0.56f);
+    assert(CL_Sound_GetBgmOptGainForTest() > 0.45f && CL_Sound_GetBgmOptGainForTest() < 0.56f);
+
+    // Track volume changes must NOT clobber g_BgmOptGain
+    const float mid_bgm = CL_Sound_GetBgmOptGainForTest();
+    CL_Bgm_SetStreamVol(0, 0x7f);
+    CL_Bgm_SetMasterVol(0x7f);
+    assert(fabsf(CL_Sound_GetBgmOptGainForTest() - mid_bgm) < 0.001f);
+
+    // Ducking respects saved user volume (muted stays muted, MAX ducks to 0.25 and restores to 1.0)
+    CL_Sound_ApplyOptVolumes00480b30(0x7f, 0); // BGM muted
+    cl_globals::g_Unk0068242c = 1U;
+    CL_Bgm_SetDuckMode(0);
+    assert(CL_Sound_GetBgmOptGainForTest() == 0.0f);
+    CL_Bgm_SetDuckMode(1);
+    assert(CL_Sound_GetBgmOptGainForTest() == 0.0f);
+
+    CL_Sound_ApplyOptVolumes00480b30(0x7f, 0x7f); // BGM MAX
+    cl_globals::g_Unk0068242c = 1U;
+    CL_Bgm_SetDuckMode(0);
+    assert(CL_Sound_GetBgmOptGainForTest() > 0.20f && CL_Sound_GetBgmOptGainForTest() < 0.30f);
+    CL_Bgm_SetDuckMode(1);
+    assert(CL_Sound_GetBgmOptGainForTest() > 0.98f);
+
+    // SE PLAY MAX updates all 5 channel counts cleanly
+    for (int ch : {1, 4, 8, 16, 32}) {
+      assert(CL_Sound_SetMaxChannels00405e40(ch) == 1U);
+      assert(CL_Sound_GetMaxChannelsForTest() == ch);
+    }
+
+    // 6. GAME DEFAULT, MOVIE CAPTION 2->1->2 round-trip, GRAPHIC CharacterQuality, TRAINER help clear
+    {
+      uint8_t opt_st[0x40]{};
+      *reinterpret_cast<uint16_t*>(opt_st + 0x12) = 2U;
+      *reinterpret_cast<uint16_t*>(opt_st + 0x14) = 6U; // DEFAULT on GAME page
+      cfg8[0x10] = 1U; cfg8[0x11] = 2U; cfg8[0x12] = 0U; cfg8[0x13] = 1U; cfg8[0x14] = 0U; cfg8[0x15] = 1U;
+      cl_globals::g_PadBtnRepeatArr[0] = 0U;
+      cl_globals::g_PadBtnTrigArr[0] = 0x880U; // Confirm
+      CL_Option_TickGamePage0041db80(opt_st);
+      assert(cfg8[0x10] == 0U && cfg8[0x11] == 0U && cfg8[0x12] == 1U &&
+             cfg8[0x13] == 0U && cfg8[0x14] == 1U && cfg8[0x15] == 0U);
+
+      // MOVIE CAPTION page: OFF stored as 2 -> becomes 1 on enter -> returns to 2 on exit
+      memset(opt_st, 0, sizeof(opt_st));
+      cfg8[0x18] = 2U;
+      cl_globals::g_PadBtnTrigArr[0] = 0U;
+      CL_Option_TickCaptionPage0041f910(opt_st);
+      assert(cfg8[0x18] == 1U);
+      *reinterpret_cast<uint16_t*>(opt_st + 0x12) = 3U; // Exiting
+      CL_Option_TickCaptionPage0041f910(opt_st);
+      assert(cfg8[0x18] == 2U);
+
+      // GRAPHIC CharacterQuality (cfg[0x26] = 0 LOW vs 2 HIGH) drives g_StageEnvAlphaMode
+      const uintptr_t saved_subfw = cl_globals::g_SubFrameworkMgr;
+      cl_globals::g_SubFrameworkMgr = 0U;
+      cfg8[0x26] = 0U;
+      CL_Display_ApplyRenderOpts00405b10();
+      assert(cl_globals::g_StageEnvAlphaMode == 0U);
+      cfg8[0x26] = 2U;
+      CL_Display_ApplyRenderOpts00405b10();
+      assert(cl_globals::g_StageEnvAlphaMode == 2U);
+      cl_globals::g_SubFrameworkMgr = saved_subfw;
+
+      // TRAINER item (key == 7) clears g_MsgCurId to -1 instead of showing stale previous help text
+      cl_globals::g_MsgCurId = 994;
+      uint32_t tr_items[2] = { 7U, cl_decomp::cl_ptr32_encode("TRAINER") };
+      int32_t tr_hdr[4] = { static_cast<int32_t>(cl_decomp::cl_ptr32_encode(tr_items)), 1, 0x80, 1 };
+      CL_Option_DrawMainPage0041fb90(opt_st, tr_hdr, 0, 1);
+      assert(cl_globals::g_MsgCurId == -1);
+    }
+
+    // Restore globals cleanly
+    memcpy(cl_globals::g_GameConfig, saved_cfg, sizeof(saved_cfg));
+    cl_globals::g_InputManager = saved_inp;
+    cl_globals::g_SoundEnabled = saved_snd_en;
+    cl_globals::g_Unk0068242c = saved_duck;
+    cl_globals::g_BgmSavedVol_005ce8bc = saved_bgm_sv;
+    cl_globals::g_SeSavedVol_005ce8b8 = saved_se_sv;
+    cl_globals::g_LanguageId = saved_lang;
+    cl_globals::g_MovieCaptionPtr_006324f8 = saved_cap_ptr;
+    cl_globals::g_Unk006324f4 = saved_cap_cnt;
+    cl_globals::g_Unk005a5f50 = saved_cap_idx;
+    cl_globals::g_StageEnvAlphaMode = saved_env_mode;
+    cl_globals::g_MsgCurId = saved_msg_id;
+    cl_globals::g_D3DDeviceGlobal = saved_dev_r16;
+    cl_globals::g_RenderCmdPtr = saved_cmd_r16;
+    cl_globals::g_PadBtnRepeatArr[0] = 0U;
+    cl_globals::g_PadBtnTrigArr[0] = 0U;
+    printf("[test] R16 (Settings menu full audit: GAME, MOVIE captions, CONTROL presets/remap, SOUND vol/mute/duck/maxch/ADPCM, GRAPHIC, TRAINER) OK!\n");
   }
 
   test_ch2_regressions();

@@ -33024,12 +33024,21 @@ extern "C" int32_t CL_CDECL CL_D3D_CheckDeviceFormat(
   uint32_t caps[53] = {};
 
   const uintptr_t dev_addr = CL_GLOBAL_VAR(uintptr_t, g_D3DDeviceGlobal, 0x00b4dbd0);
+  if (dev_addr == 0U) {
+    return -1;
+  }
   void* dev = reinterpret_cast<void*>(dev_addr);
   uintptr_t dev_vtbl = 0;
   std::memcpy(&dev_vtbl, dev, sizeof(dev_vtbl));
   FnGetD3D fn_get_d3d = nullptr;
   std::memcpy(&fn_get_d3d, reinterpret_cast<const uintptr_t*>(dev_vtbl) + 6U, sizeof(fn_get_d3d));
+  if (fn_get_d3d == nullptr) {
+    return -1;
+  }
   fn_get_d3d(dev, &d3d);
+  if (d3d == nullptr) {
+    return -1;
+  }
 
   const uintptr_t dev_addr2 = CL_GLOBAL_VAR(uintptr_t, g_D3DDeviceGlobal, 0x00b4dbd0);
   void* dev2 = reinterpret_cast<void*>(dev_addr2);

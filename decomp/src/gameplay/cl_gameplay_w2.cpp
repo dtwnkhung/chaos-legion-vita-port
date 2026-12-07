@@ -8572,7 +8572,6 @@ static const float kUnk005c562c[18] = {
     2.5f, 2.75f, 3.0f, 3.25f, 3.5f, 3.75f, 4.0f, 4.25f, 4.5f,
 };
 static const int16_t kUnk005c6958[2] = {0, 532};
-static const int32_t kUnk005ce8bc = 16384;
 }  // namespace
 
 // 0x0040bb80 FUN_0040bb80 (CL_Mission_GrantItemExpOrUnlock)
@@ -8810,12 +8809,14 @@ extern "C" void CL_CDECL CL_Enemy_IdleInitClipTable(void* actor) {
 // @vita: yes
 extern "C" void CL_CDECL CL_Bgm_SetDuckMode(int32_t full_vol) {
   if (CL_GLOBAL_VAR(uint32_t, g_Unk0068242c, 0x0068242c) != 0U) {
+    const uint32_t saved = CL_GLOBAL_VAR(uint32_t, g_BgmSavedVol_005ce8bc, 0x005ce8bc);
     if (full_vol != 0) {
-      CL_Bgm_SetStreamVolPairThunk(static_cast<uint32_t>(kUnk005ce8bc) & 0xffffU);
+      CL_Bgm_SetStreamVolPairThunk(saved & 0xffffU);
       CL_GLOBAL_VAR(uint32_t, g_Unk0068242c, 0x0068242c) |= 2U;
       return;
     }
-    CL_Bgm_SetStreamVolPairThunk(static_cast<uint32_t>(kUnk005ce8bc / 4));
+    const uint32_t ducked = (saved <= 0x80U) ? 0U : (saved / 4U);
+    CL_Bgm_SetStreamVolPairThunk(ducked);
     CL_GLOBAL_VAR(uint32_t, g_Unk0068242c, 0x0068242c) &= 0xfffffffdU;
   }
 }
@@ -15433,6 +15434,12 @@ extern "C" uint32_t CL_CDECL CL_McFlow_SaveConfig00429540(void) {
         return 1U;
       }
       if (iVar1 == 0) {
+        // Write CL_UDCONF2.DAT once upon save success instead of rewriting every frame during timeout.
+        CL_WriteUDConf2File(
+            "CL_UDCONF2.DAT",
+            CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8),
+            CL_GLOBAL_VAR(uint8_t, g_UdConfGamepadFlag, 0x006754ae),
+            static_cast<uint32_t>(CL_GLOBAL_VAR(uint8_t, g_UdConfPresetIndex, 0x00ad0429)));
         st = 5U;
         return 1U;
       }
@@ -15440,11 +15447,6 @@ extern "C" uint32_t CL_CDECL CL_McFlow_SaveConfig00429540(void) {
       st = 6U;
       return 1U;
     case 5U:
-      CL_WriteUDConf2File(
-          "CL_UDCONF2.DAT",
-          CL_GLOBAL_PTR(uint8_t, g_UdConfActive, 0x005b70c8),
-          CL_GLOBAL_VAR(uint8_t, g_UdConfGamepadFlag, 0x006754ae),
-          static_cast<uint32_t>(CL_GLOBAL_VAR(uint8_t, g_UdConfPresetIndex, 0x00ad0429)));
       CL_Msg_SetId(0x3d7);
       iVar1 = static_cast<int32_t>(CL_McPrompt_TickTimeout());
       if (iVar1 != 0) {
@@ -22716,6 +22718,7 @@ extern "C" uint32_t CL_CDECL CL_Debug_DrawTexturedLine00489e00(
 // @vita: yes
 extern "C" void CL_CDECL CL_Option_DrawResolutionSelector004058f0(
     const void* ui_state, const void* fade_state) {
+#if !defined(CL_VITA)
   static const char* const kResLabels[20] = {
       "640X480X16(FULL)",  "640X480X16(WIN)",
       "640X480X32(FULL)",  "640X480X32(WIN)",
@@ -22728,6 +22731,7 @@ extern "C" void CL_CDECL CL_Option_DrawResolutionSelector004058f0(
       "1600X1200X16(FULL)","1600X1200X16(WIN)",
       "1600X1200X32(FULL)","1600X1200X32(WIN)",
   };
+#endif
   const uint8_t* u = reinterpret_cast<const uint8_t*>(ui_state);
   const uint8_t* f = reinterpret_cast<const uint8_t*>(fade_state);
   const int32_t fade_a = *reinterpret_cast<const int32_t*>(f + 8);
@@ -22744,6 +22748,12 @@ extern "C" void CL_CDECL CL_Option_DrawResolutionSelector004058f0(
     arrow_a = (fade_a * 0x40) / 0x80;
     text_col = (static_cast<uint32_t>(arrow_a) << 24) | 0x646464U;
   }
+#if defined(CL_VITA)
+  // PS Vita renders natively at fixed 960x544 fullscreen; show truthful native label.
+  CL_Font_DrawStringAligned(text_col, 0x109, 0x80, 0U, "960X544 (VITA)");
+  CL_GsBlend_Set0x44();
+  return;
+#else
   const int32_t sel = static_cast<int32_t>(CL_GLOBAL_VAR(uint32_t, g_Unk00632690, 0x00632690));
   if (sel >= 0 && sel < 20) {
     CL_Font_DrawStringAligned(text_col, 0x109, 0x80, 0U, kResLabels[sel]);
@@ -22778,6 +22788,7 @@ extern "C" void CL_CDECL CL_Option_DrawResolutionSelector004058f0(
     }
   }
   CL_GsBlend_Set0x44();
+#endif
 }
 
 // ============================================================================
@@ -29189,7 +29200,11 @@ extern "C" int32_t CL_CDECL CL_Option_DrawMainPage0041fb90(
   static const int32_t kMainMsgs_005a6198[8] = { 989, 990, 991, 992, 993, 1527, 994, -1 };
   const uint8_t* items = cl_ptr32_decode<const uint8_t>(static_cast<uint32_t>(m[0]));
   const int32_t key = *reinterpret_cast<const int32_t*>(items + sel * 8);
-  CL_Msg_SetIdFromTable(kMainMsgs_005a6198, key);
+  if (key >= 0 && key < 8 && kMainMsgs_005a6198[key] == -1) {
+    CL_Msg_SetId(-1);
+  } else {
+    CL_Msg_SetIdFromTable(kMainMsgs_005a6198, key);
+  }
   return m[1];
 }
 
@@ -38438,8 +38453,13 @@ extern "C" void CL_CDECL CL_Option_TickBrightnessSub0041ed90(uint8_t* state) {
   reinterpret_cast<uint8_t*>(
       CL_GLOBAL_PTR(uint32_t, g_MsgWinWork, 0x006717e8))[0x70] = 4U;
   CL_Option_DrawBrightnessPage0041ee00();
+#if defined(CL_VITA)
+  const uint32_t btrig = CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8)[0];
+  if ((btrig & 0x8a0U) != 0U || CL_Mouse_GetRightClick() != 0U) {
+#else
   if ((CL_GLOBAL_PTR(uint32_t, g_PadBtnTrigArr, 0x00ad9cf8)[0] & 0x20U) != 0U ||
       CL_Mouse_GetRightClick() != 0U) {
+#endif
     *reinterpret_cast<uint16_t*>(state + 0x16) = 4U;
     CL_Sound_PlaySe(0x500, -1, -1, -1);
   }
@@ -38721,6 +38741,7 @@ int32_t CL_CDECL CL_Sound_CheckStream2Status(int32_t mode);
 void CL_CDECL CL_Bgm_SetDuckMode(int32_t full_vol);
 void CL_CDECL CL_Sound_ApplyOptVolumes00480b30(int32_t se_opt, int32_t bgm_opt);
 int32_t CL_CDECL CL_Sound_EnqueueCmd42(int32_t flag);
+uint32_t CL_CDECL CL_Sound_SetMaxChannels00405e40(int32_t max_ch);
 uint32_t CL_CDECL CL_Fade_TickOption(uint32_t arg, uint8_t cond, int32_t opt_idx);
 }  // extern "C"
 
@@ -38842,7 +38863,12 @@ extern "C" void CL_CDECL CL_Option_TickSoundPage0041e670(uint8_t* state) {
   }
   sel = *reinterpret_cast<const uint16_t*>(state + 0x14);
   if (sel == 2U) {
+    const uint8_t prev_ch = cfg[0x27];
     cfg[0x27] = CL_KeyConfig_StepCursorSelection(cfg[0x27], 5);
+    if (cfg[0x27] != prev_ch && cfg[0x27] < 5U) {
+      static const int32_t kSoundChTable_Opt[5] = { 1, 4, 8, 16, 32 };
+      CL_Sound_SetMaxChannels00405e40(kSoundChTable_Opt[cfg[0x27]]);
+    }
   } else if ((rep & 0x8000U) == 0U) {
     if ((rep & 0x2880U) != 0U) {
       if (sel == 0U) {
@@ -38886,6 +38912,7 @@ extern "C" void CL_CDECL CL_Option_TickSoundPage0041e670(uint8_t* state) {
     CL_Sound_EnqueueCmd42(1);
     CL_Sound_ApplyOptVolumes00480b30(static_cast<int32_t>(cfg[0x1e]), static_cast<int32_t>(cfg[0x1f]));
     cfg[0x27] = 4U;
+    CL_Sound_SetMaxChannels00405e40(32);
     CL_Input_SetFlag00674342();
     if (*reinterpret_cast<const int16_t*>(state + 0x16) != 0) {
       CL_Bgm_DebugTestControl00482b00(1, 1);
@@ -39709,6 +39736,8 @@ static const int32_t kKeyCfgSlotRects_005b5978[16 * 4] = {
 // @verified: emu_ab
 // @vita: yes
 extern "C" void CL_CDECL CL_KeyConfig_TickAndDraw0041fcf0(uint8_t* state, uint8_t prev_preset) {
+  extern void CL_CDECL CL_EnsureUdConfTablesInit(void);
+  CL_EnsureUdConfTablesInit();
   uintptr_t inp_addr = CL_GLOBAL_VAR(uintptr_t, g_InputManager, 0x00630bc8);
   uint8_t& editing = CL_GLOBAL_VAR(uint8_t, g_KeyCfgEditing_006754ad, 0x006754ad);
   uint8_t& custom_flag = CL_GLOBAL_VAR(uint8_t, g_UdConfGamepadFlag, 0x006754ae);
@@ -39729,6 +39758,129 @@ extern "C" void CL_CDECL CL_KeyConfig_TickAndDraw0041fcf0(uint8_t* state, uint8_
   int32_t local_4 = 0;
   bool skip_main = false;
 
+#if defined(CL_VITA)
+  if (preset_idx < 2U || preset_idx > 3U) {
+    preset_idx = 3U;
+  }
+  if (editing == 1U && cooldown == 0.0f) {
+    bool committed = false;
+    if ((rep & 0xf000U) != 0U) {
+      if ((rep & 0x1000U) == 0U) {
+        if ((rep & 0x4000U) != 0U) {
+          int32_t guard = 0;
+          uint32_t prev_s = sel;
+          uint8_t sf = side_flag;
+          do {
+            if (prev_s == 0xfU) {
+              sel = (sf != 0U) ? 7U : 0U;
+              prev_s = 0U;
+            } else {
+              sel = sel + 1U;
+              if (sel == 7U) {
+                sel = 0U;
+              } else if (static_cast<int32_t>(sel) >= 0x10) {
+                sel = 7U;
+              }
+            }
+            const int32_t stype = *reinterpret_cast<const int32_t*>(active + sel * 0x58U + 0x4cU);
+            if (stype == 2 || stype == 4) break;
+            ++guard;
+          } while (guard < 0x20);
+          CL_Sound_PlaySe(0x300, -1, -1, -1);
+        }
+      } else {
+        int32_t guard = 0;
+        uint32_t prev_s = sel;
+        uint8_t sf = side_flag;
+        do {
+          if (prev_s == 0xfU) {
+            sel = ((sf != 0U) ? 7U : 0U) + 6U;
+            prev_s = 0U;
+          } else {
+            sel = sel - 1U;
+            if (sel == 6U) {
+              sel = 0xdU;
+            } else if (static_cast<int32_t>(sel) < 0) {
+              sel = 6U;
+            }
+          }
+          const int32_t stype = *reinterpret_cast<const int32_t*>(active + sel * 0x58U + 0x4cU);
+          if (stype == 2 || stype == 4) break;
+          ++guard;
+        } while (guard < 0x20);
+        CL_Sound_PlaySe(0x300, -1, -1, -1);
+      }
+      if ((rep & 0xa000U) != 0U) {
+        if (static_cast<int32_t>(sel) >= 0 && static_cast<int32_t>(sel) < 7) {
+          for (uint32_t c = 7U; c < 0xeU; ++c) {
+            const int32_t t = *reinterpret_cast<const int32_t*>(active + c * 0x58U + 0x4cU);
+            if (t == 2 || t == 4) { sel = c; CL_Sound_PlaySe(0x300, -1, -1, -1); break; }
+          }
+        } else if (static_cast<int32_t>(sel) >= 7 && static_cast<int32_t>(sel) < 0xe) {
+          for (uint32_t c = 0U; c < 7U; ++c) {
+            const int32_t t = *reinterpret_cast<const int32_t*>(active + c * 0x58U + 0x4cU);
+            if (t == 2 || t == 4) { sel = c; CL_Sound_PlaySe(0x300, -1, -1, -1); break; }
+          }
+        }
+      }
+    }
+    if ((trig & 0x0800U) != 0U) {
+      // START saves custom Vita bindings
+      custom_flag = 1U;
+      editing = 0U;
+      committed = true;
+    } else if ((trig & 0x0100U) != 0U) {
+      // SELECT cancels editing and restores backup
+      memcpy(active, backup, 0x160U * 4U);
+      cooldown = 15.0f;
+      editing = 0U;
+      CL_Sound_PlaySe(0x500, -1, -1, -1);
+    } else {
+      // Bind any of the 8 combat buttons: TRIANGLE..R1 -> codes 0x100..0x107
+      static const struct { uint32_t mask; int32_t code; } kVitaBindBtns[8] = {
+          { 0x0010U, 0x100 }, // TRIANGLE
+          { 0x0020U, 0x101 }, // CIRCLE
+          { 0x0040U, 0x102 }, // CROSS
+          { 0x0080U, 0x103 }, // SQUARE
+          { 0x0001U, 0x104 }, // L2
+          { 0x0002U, 0x105 }, // R2
+          { 0x0004U, 0x106 }, // L1
+          { 0x0008U, 0x107 }, // R1
+      };
+      for (int i = 0; i < 8; ++i) {
+        if ((trig & kVitaBindBtns[i].mask) != 0U) {
+          CL_KeyConfig_BindKeyCode00420780(kVitaBindBtns[i].code);
+          cooldown = 10.0f;
+          break;
+        }
+      }
+    }
+    if (committed) {
+      cooldown = 15.0f;
+      confirm_pend = 1U;
+    }
+  } else if (editing == 0U && cooldown == 0.0f && (trig & 0x0010U) != 0U) {
+    // TRIANGLE enters Vita custom button remap mode
+    CL_Sound_PlaySe(0x300, -1, -1, -1);
+    editing = 1U;
+    pulse = 0.0f;
+    cooldown = 15.0f;
+    if (custom_flag == 0U) {
+      memcpy(active, presets + static_cast<size_t>(preset_idx) * 0x580U, 0x160U * 4U);
+    }
+    sel = 0U;
+    memcpy(backup, active, 0x160U * 4U);
+    for (uint32_t s = 0U; s < 16U; ++s) {
+      const int32_t t = *reinterpret_cast<const int32_t*>(active + s * 0x58U + 0x4cU);
+      if (t == 2 || t == 4) break;
+      sel = sel + 1U;
+    }
+    skip_main = true;
+  }
+  (void)inp_addr;
+  (void)local_8;
+  (void)local_4;
+#else
   if (inp_addr != 0U) {
     void* inp = reinterpret_cast<void*>(inp_addr);
     if (editing == 1U && cooldown == 0.0f) {
@@ -39913,13 +40065,16 @@ extern "C" void CL_CDECL CL_KeyConfig_TickAndDraw0041fcf0(uint8_t* state, uint8_
       skip_main = true;
     }
   }
+#endif
 
   if (!skip_main && cooldown == 0.0f) { // 0x420168: test $0x40,%ah; je 0x42054f
+#if !defined(CL_VITA)
     const int32_t v0 = (editing == 0U) ? 0 : 0x10;
     const int32_t v1 = (editing == 0U) ? 0x10 : 0x20;
     CL_KeyConfig_SetSpriteQuadRect(btn_spr, 0xf0, 0x1a5, 0, v0, 0x100, v1);
     CL_KeyConfig_SetSpriteRgba(btn_spr, 0x80, 0x80, 0x80, 0x80);
     CL_2DSprite_Draw(btn_spr);
+#endif
     if (editing == 0U) {
       if (confirm_pend == 1U) {
         confirm_pend = 0U;
@@ -39967,19 +40122,27 @@ extern "C" void CL_CDECL CL_KeyConfig_TickAndDraw0041fcf0(uint8_t* state, uint8_
         if ((rep & 0x8000U) == 0U) {
           if ((rep & 0x2000U) != 0U) {
             custom_flag = 0U;
+#if defined(CL_VITA)
+            preset_idx = (preset_idx == 2U) ? 3U : 2U;
+#else
             if (static_cast<int32_t>(preset_idx) < 3) {
               preset_idx = static_cast<uint8_t>(preset_idx + 1U);
             } else {
               preset_idx = 0U;
             }
+#endif
           }
         } else {
           custom_flag = 0U;
+#if defined(CL_VITA)
+          preset_idx = (preset_idx == 2U) ? 3U : 2U;
+#else
           if (preset_idx == 0U) {
             preset_idx = 3U;
           } else {
             preset_idx = static_cast<uint8_t>(preset_idx - 1U);
           }
+#endif
         }
         CL_Sound_PlaySe(0x600, -1, -1, -1);
         CL_Option_OpenMsgIfModeChanged(static_cast<int32_t>(preset_idx) + 1);
@@ -40049,6 +40212,12 @@ draw_keycfg:
       CL_Font_DrawStringAlignedWithFlags(col, x, y, flags, reinterpret_cast<const char*>(entry), 1);
     }
   }
+#if defined(CL_VITA)
+  const char* vita_hint = (editing == 1U)
+      ? "D-PAD:SEL  BTN:BIND  START:SAVE  SEL:CANCEL"
+      : "L/R:TYPE  TRI:CUSTOM  X:OK  O:BACK";
+  CL_Font_DrawStringAligned(0x80808080U, 0x38, 0x1a5, 0U, vita_hint);
+#endif
 }
 
 }  // namespace cl_decomp

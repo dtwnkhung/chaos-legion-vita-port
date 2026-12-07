@@ -858,10 +858,10 @@ extern "C" int32_t CL_CDECL CL_Sound_PlaySeCore(int32_t se_id, int32_t vol, int3
     const float layer_scale = static_cast<float>(lay.vol & 0x7fU) / static_cast<float>(0x7f);
     const float gain = base_g * ((layer_scale > 0.0f) ? layer_scale : 1.0f);
 #if defined(CL_VITA)
-    if (w.clip.samples.empty() == false) {
+    if (w.clip.has_audio()) {
       cl_vita::audio_play_clip(&w.clip, gain, false, prio, grp);
     }
-    g_TestLastWaveSamples = static_cast<int32_t>(w.clip.samples.size());
+    g_TestLastWaveSamples = static_cast<int32_t>(w.clip.total_frames());
 #else
     (void)prio;
     (void)gain;
@@ -1842,6 +1842,11 @@ void close_bgm_slot(int32_t ch, int32_t slot) {
   s.sample_pos = 0ULL;
 }
 
+// Independent master option gains (0.0f..1.0f), matching IKSound outer submix volumes
+// so calm/battle stream fades, track changes, and bank loads never clobber OPTIONS -> SOUND sliders.
+static float g_BgmOptGain = 1.0f;
+static float g_SeOptGain  = 1.0f;
+
 // helper: mix active Vorbis/IKM BGM streams to stereo PCM
 void mix_bgm_streams(int16_t* dst_interleaved, int32_t frames) {
   if (!dst_interleaved || frames <= 0) return;
@@ -1904,7 +1909,7 @@ void mix_bgm_streams(int16_t* dst_interleaved, int32_t frames) {
       }
     }
 
-    const float g = s.cur_gain;
+    const float g = s.cur_gain * g_BgmOptGain;
     if (g > 0.0005f && filled > 0) {
       if (src_rate == 44100 || filled < 2) {
         const int32_t cnt = (filled < frames) ? filled : frames;
@@ -2735,19 +2740,22 @@ extern "C" void CL_CDECL CL_Bgm_FadeOutWrap(int32_t fade_frames) {
 extern "C" int32_t CL_CDECL CL_Bgm_SetStreamVolPair(uint32_t vol_raw) {
   if (CL_GLOBAL_VAR(uint8_t, g_SoundEnabled, 0x00670971) != 0U) {
     (void)CL_IKSound_GetInstance();
-    const int32_t ch = active_bgm_ch();
     const uint32_t scaled = (vol_raw & 0xffffU) >> 6U;
-    const float g = CL_Sound_VolToFloat(static_cast<int32_t>(scaled));
+    // cfg[0x1f] == 0 (MIN) passes vol_raw = 0x80 -> scaled = 2; treat <= 2 as true mute (0.0f).
+    const float g = (scaled <= 2U) ? 0.0f : CL_Sound_VolToFloat(static_cast<int32_t>(scaled));
     bgm_lock();
-    g_BgmStreams[ch][0].cur_gain = g;
-    g_BgmStreams[ch][0].target_gain = g;
-    g_BgmStreams[ch][0].gain_step_per_frame = 0.0f;
-    g_BgmStreams[ch][1].cur_gain = g;
-    g_BgmStreams[ch][1].target_gain = g;
-    g_BgmStreams[ch][1].gain_step_per_frame = 0.0f;
+    g_BgmOptGain = g;
     bgm_unlock();
   }
   return 0;
+}
+
+extern "C" float CL_CDECL CL_Sound_GetBgmOptGainForTest(void) {
+  return g_BgmOptGain;
+}
+
+extern "C" float CL_CDECL CL_Sound_GetSeOptGainForTest(void) {
+  return g_SeOptGain;
 }
 
 // 0x004818c0 FUN_004818c0 (CL_Bgm_SetStreamVolPairThunk)
@@ -2852,6 +2860,12 @@ extern "C" uint32_t CL_CDECL CL_Sound_SetAllSeVol00406d00(uint32_t vol_raw) {
     const int32_t clamped = static_cast<int32_t>(vol_raw & 0xffffU);
     CL_GLOBAL_VAR(int32_t, g_SoundInitStage, 0x005b0f1c) = clamped;
     const int32_t scaled = clamped * 0x100;
+    // cfg[0x1e] == 0 (MIN) passes vol_raw = 2; treat <= 2 as true mute (0.0f).
+    const float master_vf = (clamped <= 2) ? 0.0f : CL_Sound_VolToFloat(scaled >> 8);
+    g_SeOptGain = master_vf;
+#if defined(CL_VITA)
+    cl_vita::audio_set_se_master_gain(master_vf);
+#endif
     for (int32_t i = 0; i < 0x34; ++i) {
       void* iks = CL_IKSound_GetInstance();
       const float vf = CL_Sound_VolToFloat(scaled >> 8);

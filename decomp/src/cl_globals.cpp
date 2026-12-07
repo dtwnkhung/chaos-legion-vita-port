@@ -47,7 +47,6 @@ uint8_t g_UdConfLabelsBlock[0x2680] = {};
 int32_t g_KeyBindingTableA[26] = {};
 int32_t g_KeyBindingTableB[26] = {};
 uint8_t g_UdConfGamepadFlag = 0;
-uint8_t g_UdConfPresetIndex = 0;
 
 uint32_t g_ConfigDrawMode = 0;
 uint32_t g_ConfigOutputFps = 0;
@@ -281,6 +280,7 @@ uint8_t    g_SaveSlotsBuf[6 * 0x250] = {};
 uint8_t    g_SaveSlotsWork[6 * 0x250] = {};
 uint32_t   (&g_MenuConfigBak)[12] = *reinterpret_cast<uint32_t (*)[12]>(g_SaveSysBuf + 0x410U);
 uint32_t   g_GameConfig[12] = {};
+uint8_t&   g_UdConfPresetIndex = reinterpret_cast<uint8_t*>(g_GameConfig)[0x19];
 uint32_t   (&g_OptionBak)[0x480] = *reinterpret_cast<uint32_t (*)[0x480]>(g_SaveSysBuf + 0x450U);
 uint32_t   g_OptionData[0x480] = {};
 uint32_t   g_MsgWinWork[0x360] = {};
