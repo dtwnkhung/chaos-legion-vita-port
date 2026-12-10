@@ -160,6 +160,14 @@ cmake -B build_host -DCL_TARGET=host_test .
 cmake --build build_host --target test_decomp -j
 ```
 
+## ❤️ Support the Project
+
+If you enjoy my work and would like to support future game ports,
+consider buying me a coffee. Donations are completely optional
+and greatly appreciated!
+
+[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/quangnhat99905)
+
 ## Credits
 
 - **Capcom** for creating *Chaos Legion* (2003).
