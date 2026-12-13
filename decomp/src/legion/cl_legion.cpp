@@ -795,6 +795,7 @@ extern "C" uint32_t CL_CDECL CL_Player_CooldownClear(void) {
       if (sp >= req) {
         cd = static_cast<uint8_t>(cd & ~bit);
         CL_Sound_PlaySe(0x1000U, -1, -1, -1);
+        CL_Pad_SetVibration(0x1e, 0x3c, 0x78, 0, 0);
       }
     }
   }
@@ -1054,7 +1055,7 @@ extern "C" void CL_CDECL CL_Squad_Recall(void* player_obj, uint32_t slot_filter)
               unit[0x1df9] = 4U;
               CL_Actor_SetState(unit, 0x10U);
               const uint8_t cur_slot = *menu_slot_u8(0x00ad2e92U);
-              if (mc_u8()[2U + cur_slot] != 7U || unit[0x21] == 0U) {
+              if (mc_u8()[6U + cur_slot] != 7U || unit[0x21] == 0U) {
                 unit[0x1e46] |= 0x80U;
               }
             }
@@ -1100,14 +1101,15 @@ extern "C" uint32_t CL_CDECL CL_Squad_Summon(void* player_obj, uint32_t mode, ui
     *menu_slot_u8(0x00ad2eb1U + iVar8) = leg_id;
     const size_t iVar2 = (static_cast<size_t>((mc2c >> (leg_id * 4U)) & 0x0fU) +
                           (static_cast<size_t>(p0[0x1e11]) + static_cast<size_t>(leg_id) * 2U) * 4U) & 0x3fU;
-    uint32_t rem = static_cast<uint32_t>((kFormationTbl_005999b0[iVar2].meta >> 16U) & 0xffU);
+    // 0x005090df: byte +0x10 (meta & 0xff) is Assist spawn count; byte +0x12 ((meta >> 16) & 0xff) is formation flags.
+    uint32_t rem = static_cast<uint32_t>(kFormationTbl_005999b0[iVar2].meta & 0xffU);
     if (rem == 0U) rem = 1U;
     uint8_t spawn_ent_00603790[16] = {
       0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0xffU, 0U, 0U, 7U, 0x40U, 0U
     };
     while (rem != 0U) {
       wr_u16(spawn_ent_00603790, 6U, static_cast<uint16_t>(cpc_slot));
-      spawn_ent_00603790[12] = 0x80U;
+      spawn_ent_00603790[12] = yaw_rad_to_u8(rd_f32(p0, 0x744U));
       uint8_t* unit = static_cast<uint8_t*>(
           CL_Enemy_Spawn(sq, static_cast<int32_t>(p0[0x20]), spawn_ent_00603790));
       if (unit) {
@@ -1147,9 +1149,9 @@ extern "C" uint32_t CL_CDECL CL_Squad_Summon(void* player_obj, uint32_t mode, ui
     uint8_t spawn_ent_00603790[16] = {
       0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0xffU, 0U, 0U, 7U, 0x40U, 0U
     };
-    // 0x00508fdf: original mode2 writes spawn template byte+0x0c before spawning.
+    // 0x00508fdf..0x00508ff8: original mode2 spawns kLegionCpcSlotTbl[7] (0x27, Thanatos).
     spawn_ent_00603790[0x0c] = 0x80U;
-    wr_u16(spawn_ent_00603790, 6U, static_cast<uint16_t>(cpc_slot));
+    wr_u16(spawn_ent_00603790, 6U, static_cast<uint16_t>(kLegionCpcSlotTbl[7]));
     uint8_t* unit = static_cast<uint8_t*>(
         CL_Enemy_Spawn(sq, static_cast<int32_t>(p0[0x20]), spawn_ent_00603790));
     if (!unit) return 1U; // 0x50901e: test %esi,%esi; je 0x509518
@@ -1218,7 +1220,8 @@ extern "C" uint32_t CL_CDECL CL_Squad_Summon(void* player_obj, uint32_t mode, ui
       std::memcpy(unit + 0x224U, unit + 0x750U, 16U);
       std::memcpy(unit + 0x254U, unit + 0x750U, 16U);
 
-      if ((kFormationTbl_005999b0[iVar2].meta & 1U) != 0U) {
+      // 0x00509421: byte +0x12 ((meta >> 16) & 1) controls outward facing on summon.
+      if (((kFormationTbl_005999b0[iVar2].meta >> 16U) & 1U) != 0U) {
         float dir20[4] = {};
         CL_Vec4_SubProxy(dir20, reinterpret_cast<const float*>(unit + 0x750U),
                          reinterpret_cast<const float*>(p0 + 0x750U));
@@ -1324,6 +1327,7 @@ extern "C" uint32_t CL_CDECL CL_Player_TryAssistBtn(void* actor_obj) {
     act[0x1df9] = 1U;
     return 1U;
   }
+  CL_Gcs_QueueBanner(0x11U);
   return 0U;
 }
 
@@ -1331,10 +1335,10 @@ extern "C" uint32_t CL_CDECL CL_Player_TryAssistBtn(void* actor_obj) {
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Player_TriggerForceAttack(void) {
-  if (*menu_slot_u8(0x00ad2e8eU) != 0U) {
+  if (rd_u16(menu_slot_u8(0x00ad2e8eU), 0U) != 0U) {
     return 0U;
   }
-  *menu_slot_u8(0x00ad2e8eU) = 2U;
+  wr_u16(menu_slot_u8(0x00ad2e8eU), 0U, 2U);
   *menu_slot_u8(0x00ad2e90U) = static_cast<uint8_t>(*menu_slot_u8(0x00ad2e90U) + 1U);
   *menu_slot_u8(0x00ad2e97U) = p0_u8()[0x1e11];
   const int16_t gauge = rd_i16(menu_slot_u8(0x00ad2ea4U), 0U);
@@ -1354,8 +1358,8 @@ extern "C" void CL_CDECL CL_Player_BeginAssistCast(void* actor_obj) {
   uint8_t* act = static_cast<uint8_t*>(actor_obj);
   *menu_slot_u8(0x00ad2e8dU) |= 0x10U;
   wr_u16(act, 0x1e08U, 6U);
-  wr_u32(pwork_u8(0x00681354U), 0U, 0U);
-  wr_u32(pwork_u8(0x00681320U), 0U, 0U);
+  *pwork_u8(0x00681354U) = 0U;
+  *pwork_u8(0x00681320U) = 0U;
   CL_Fx_SpawnAssistCrest(reinterpret_cast<uint32_t*>(act), 0U);
   act[0x18e] = 0U;
 }
@@ -1933,10 +1937,10 @@ static void cl_actor_restore_all_freelist_005028d0(void) {
   }
 }
 
-// 0x0047fdd0 (bounds 0x0047fdd0..0x0047fe28; init Force-mode capture state at 0x00ad2e58 + team*0x1d04)
+// 0x0047fdd0 (bounds 0x0047fdd0..0x0047fe28; init Force-mode capture state at 0x00ad2e58 + team*0x12a4)
 static void cl_force_init_0047fdd0(uint8_t* act) {
   const uint32_t team = act[0x20U];
-  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x1d04U);
+  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x12a4U);
   std::memcpy(base + 0x94U, act + 0x750U, 16U);                           // 0x0047fdfb..0x0047fe17
   wr_u16(base, 0x54U, 0x3cU);                                             // 0x0047fe10
   wr_u32(base, 0xa0U, 0U);                                                // 0x0047fe1c
@@ -1947,7 +1951,7 @@ static void cl_force_init_0047fdd0(uint8_t* act) {
 // 0x0047fe30 (bounds 0x0047fe30..0x0047ffcc; release Force-mode captured targets & restore arena)
 static void cl_force_end_0047fe30(uint8_t* act) {
   const uint32_t team = act[0x20U];
-  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x1d04U);
+  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x12a4U);
   if (base[0x53U] == 1U) {                                                // 0x0047fe52
     CL_Stage_SelectSlot(0);                                               // 0x0047fe69
     CL_ActorList_DestroyGroup(1);                                         // 0x0047fe70
@@ -1982,7 +1986,7 @@ static void cl_force_end_0047fe30(uint8_t* act) {
 // 0x0047ffd0 (bounds 0x0047ffd0..0x00480174; expand Force capture ring and warp caught enemies)
 static int32_t cl_force_tick_0047ffd0(uint8_t* act) {
   const uint32_t team = act[0x20U];
-  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x1d04U);
+  uint8_t* base = menu_slot_u8(0x00ad2e58U + team * 0x12a4U);
   int32_t res = 0;
   const uint8_t phase = base[0x53U];
   if (phase == 0U) {
@@ -2154,6 +2158,7 @@ extern "C" void CL_CDECL CL_Player_SubstateRecall(void* actor_obj) {
     CL_Squad_Recall(act, 0U);
     CL_Player_SetGuardWait(0U);
     CL_Fx_CreateSoulCrest(act);
+    CL_Pad_SetVibration(10, 10, 0x40, 0, 0);
     act[0x1da] = 1U;
   }
   const uint8_t sub_idx = act[0x1df9];
@@ -2296,9 +2301,11 @@ extern "C" void CL_CDECL CL_Legion_FollowTick(void* actor_obj) {
       }
       return;
     case 4:
-      if (rd_i16(act, 0x6a8U) != kWingsTiming_005c4650[lv][3]) return;
-      act[0x1da] = 5U;
-      /* fallthrough */
+      // 0x0045800c..0x0045801d: jne jumps straight into case 5 (no early return; prevents hang if clip 0x216 < 26 frames).
+      if (rd_i16(act, 0x6a8U) == kWingsTiming_005c4650[lv][3]) {
+        act[0x1da] = 5U;
+      }
+      [[fallthrough]];
     case 5: {
       act[0x900] = 0x80U;
       wr_i16(act, 0x1e2U, 0x80);
@@ -2401,7 +2408,7 @@ extern "C" void CL_CDECL CL_Thanatos_StrikeAttackSub(void* actor_obj) {
   switch (act[0x1db]) {
     case 0:
       act[0x1d1] = 0U;
-      if (static_cast<int8_t>(*pwork_u8(0x006814ccU)) == 1) {
+      if (static_cast<int32_t>(rd_u32(pwork_u8(0x006814ccU), 0U)) == 1) {
         act[0x1d1] = 1U;
         if (CL_Squad_FormationAdvance(act, 22500.0f, 0U) != 0U) return;
       }
@@ -2495,7 +2502,7 @@ extern "C" void CL_CDECL CL_Thanatos_StrikeAttackSub(void* actor_obj) {
       const int16_t cnt = static_cast<int16_t>(rd_i16(act, 0x1dcU) + 1);
       wr_i16(act, 0x1dcU, cnt);
       act[0x1e10] = 2U;
-      if (cnt < static_cast<int16_t>(rd_i16(pwork_u8(0x006814ccU), 0U)) && tgt != nullptr) { // 0x46645c: test %ebp,%ebp; je 0x4660d5
+      if (static_cast<int32_t>(cnt) < static_cast<int32_t>(rd_u32(pwork_u8(0x006814ccU), 0U)) && tgt != nullptr) { // 0x46645c: test %ebp,%ebp; je 0x4660d5
         act[0x1db] = 1U;
       } else {
         act[0x1db] = 5U;
@@ -2612,7 +2619,7 @@ extern "C" void CL_CDECL CL_Thanatos_StrikeAttack(void* actor_obj) {
     act[0x188] = 0U;
     act[0x1e10] = 2U;
     act[0x1db] = 0U;
-    *pwork_u8(0x006814ccU) = 1U;
+    wr_u32(pwork_u8(0x006814ccU), 0U, 1U);
     CL_Squad_SetUnitCooldownAndClearTarget(act);
     act[0x1da] = 3U;
   }

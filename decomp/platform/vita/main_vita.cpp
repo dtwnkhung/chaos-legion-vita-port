@@ -107,6 +107,9 @@ extern "C" void     CL_CDECL    CL_GameMode_DummyIdle(void);
 extern "C" void     CL_CDECL    CL_GameMode_Exit(void);
 extern "C" uint8_t  CL_CDECL    CL_Movie_IsPlaying(void);
 extern "C" void     CL_CDECL    CL_Combat_Tick(void);
+extern "C" uint32_t CL_CDECL    CL_Cpc_LoadSlot(int16_t slot_id);
+extern "C" uint32_t CL_CDECL    CL_Squad_Summon(void* player_obj, uint32_t mode, uint32_t slot_sel);
+extern "C" void     CL_CDECL    CL_Player_SquadReset(int32_t slot_idx);
 void cl_soak_request_fb_capture(const char* tga_path_or_null);
 bool cl_soak_take_fb_stats(float* out_nb_pct, float* out_luma,
                            uint8_t* out_mr, uint8_t* out_mg, uint8_t* out_mb,
@@ -526,6 +529,25 @@ void run_soak_all_stages(void* fw) {
     }
   }
 
+  // Optional per-stage Legion Assist/Summon/Disband verification across all 39 stages
+  bool test_legions_each_stage = false;
+  {
+    SceUID lfd = sceIoOpen("ux0:data/chaos_legion/soak_all_stages_legion.flag", SCE_O_RDONLY, 0);
+    if (lfd >= 0) {
+      sceIoClose(lfd);
+      test_legions_each_stage = true;
+      uint8_t* cfg8 = reinterpret_cast<uint8_t*>(cl_globals::g_GameConfig);
+      cfg8[0x15U] = 1U; // Official Tutorial OFF setting so TTRL popups don't pause automated combat
+      soak_log_line(false, "[SOAK] Per-stage Legion Assist/Summon/Disband verification ENABLED across ST%02u..ST%02u\n",
+                    static_cast<unsigned>(st_first), static_cast<unsigned>(st_last));
+    }
+  }
+  const uint8_t kAllLegIds[7] = {0U, 1U, 2U, 4U, 5U, 6U, 7U};
+  const char* const kAllLegNames[7] = {"Guilt", "Hatred", "Malice", "Arrogance", "Flawed", "Blasphemy", "Thanatos"};
+  int sieg_stage_idx = 0;
+  int legion_stage_pass = 0;
+  int legion_stage_fail = 0;
+
   for (uint8_t st = st_first; st <= st_last; ++st) {
     const uint8_t char_id = (st >= 22U && st <= 24U) ? 1U : 0U;
     cl_globals::g_FadeReqType = 0U;
@@ -537,11 +559,21 @@ void run_soak_all_stages(void* fw) {
     mc[0x0e] = char_id;
     mc[0x0f] = char_id;
     mc[0x10] = st;
-    mc[0x06] = 0U;
-    mc[0x07] = 6U;
+    if (test_legions_each_stage && char_id == 0U) {
+      mc[0x04] = 2U;
+      mc[0x02] = 0U;
+      mc[0x06] = kAllLegIds[sieg_stage_idx % 7];
+      mc[0x07] = 0U;
+    } else {
+      mc[0x06] = 0U;
+      mc[0x07] = 6U;
+    }
     mc[0x12] = 0x7fU;
     mc[0x13] = 100U;
+    const int16_t sp_full = 1000;
     const uint16_t hp200 = 200U;
+    memcpy(mc + 0x14U, &sp_full, 2U);
+    memcpy(mc + 0x16U, &sp_full, 2U);
     memcpy(mc + 0x58U, &hp200, 2U);
     memcpy(mc + 0x5aU, &hp200, 2U);
     memcpy(mc + 0x1aU, &hp200, 2U);
@@ -579,11 +611,14 @@ void run_soak_all_stages(void* fw) {
     }
 
     // Skip intro cutscene
-    for (int f = 0; f < 2; ++f) {
-      cl_globals::g_PadBtnTrigArr[0] = 0x0800U;
+    const int cut_skip_max = test_legions_each_stage ? 45 : 2;
+    for (int f = 0; f < cut_skip_max; ++f) {
+      const uint8_t cut_flag = msd[0x00ad6384U - 0x00ad2a38U];
+      cl_globals::g_PadBtnTrigArr[0] = (!test_legions_each_stage || (cut_flag != 0U && (f % 4 == 0))) ? 0x0800U : 0U;
       CL_SelectRenderCmdPtr();
       CL_ClearDrawQueuesFront();
       CL_Combat_UpdateActive();
+      if (test_legions_each_stage && cut_flag == 0U && f >= 4) break;
     }
     cl_globals::g_PadBtnTrigArr[0] = 0U;
 
@@ -672,6 +707,224 @@ void run_soak_all_stages(void* fw) {
     uint32_t fb_dip = 0U, fb_up = 0U, fb_tris = 0U;
     cl_soak_take_fb_stats(&fb_nb, &fb_luma, &fb_mr, &fb_mg, &fb_mb, &fb_dip, &fb_up, &fb_tris);
 
+    // Optional per-stage Legion Assist -> Summon -> Disband check on all 36 Sieg stages
+    if (test_legions_each_stage && char_id == 0U) {
+      auto tick_st = [&](uint32_t trig_mask, uint32_t hold_mask) {
+        memcpy(p0 + 0x1e0cU, &hp200, 2U);
+        memcpy(mc + 0x14U, &sp_full, 2U);
+        // Keep stage enemies alive so Legion attacks don't trigger mid-test stage clear
+        {
+          uint32_t eh = 0U;
+          memcpy(&eh, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+          int eg = 0;
+          while (eh != 0U && eg++ < 256) {
+            uint8_t* ea = cl_ptr32_decode<uint8_t>(eh);
+            if (!ea) break;
+            if (ea[0x1d0U] == 1U || ea[0x1d0U] == 3U) {
+              int16_t ehp = 0;
+              memcpy(&ehp, ea + 0x1e0cU, 2U);
+              if (ehp > 0 && ehp < 200) memcpy(ea + 0x1e0cU, &hp200, 2U);
+            }
+            memcpy(&eh, ea + 0x0cU, 4U);
+          }
+        }
+        cl_globals::g_PadBtnTrigArr[0] = trig_mask;
+        cl_globals::g_PadBtnRepeatArr[0] = trig_mask;
+        cl_globals::g_PadBtnCur[0] = hold_mask | trig_mask;
+        CL_ToggleFrameBufferIdx();
+        CL_RotateRenderSlotIndices();
+        CL_ResetDrawQueuesBack();
+        CL_SelectRenderCmdPtr();
+        CL_ClearDrawQueuesFront();
+        CL_ResetDrawLists();
+        CL_D3D_ClearBackBuffer();
+        CL_BeginFrameD3D();
+        CL_Combat_UpdateActive();
+        CL_EndFrameD3D();
+        cl_plat_d3d_present(dev);
+      };
+      auto count_enemies_and_space = [&](bool place_flawed_target) -> int {
+        uint32_t eh = 0U;
+        memcpy(&eh, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+        int eg = 0, e_cnt = 0;
+        float p0x = 0.0f, p0y = 0.0f, p0z = 0.0f, p0yaw = 0.0f;
+        memcpy(&p0x, p0 + 0x750U, 4U);
+        memcpy(&p0y, p0 + 0x754U, 4U);
+        memcpy(&p0z, p0 + 0x758U, 4U);
+        memcpy(&p0yaw, p0 + 0x744U, 4U);
+        const float fwd_x = -std::sin(p0yaw);
+        const float fwd_z = -std::cos(p0yaw);
+        while (eh != 0U && eg++ < 256) {
+          uint8_t* ea = cl_ptr32_decode<uint8_t>(eh);
+          if (!ea) break;
+          if (ea[0x1d0U] == 1U || ea[0x1d0U] == 3U) {
+            float ex = 0.0f, ez = 0.0f;
+            memcpy(&ex, ea + 0x750U, 4U);
+            memcpy(&ez, ea + 0x758U, 4U);
+            const float dx = ex - p0x, dz = ez - p0z;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            if ((place_flawed_target && e_cnt == 0) || dist < 48.0f) {
+              const float d = (place_flawed_target && e_cnt == 0)
+                                  ? 14.0f
+                                  : (56.0f + 8.0f * static_cast<float>(e_cnt));
+              float epos[4] = {p0x + fwd_x * d, p0y, p0z + fwd_z * d, 1.0f};
+              memcpy(ea + 0x750U, epos, 16U);
+              memcpy(ea + 0x224U, epos, 16U);
+            }
+            ++e_cnt;
+          }
+          memcpy(&eh, ea + 0x0cU, 4U);
+        }
+        return e_cnt;
+      };
+      auto scan_stage_legions = [&](int* out_assist, int* out_normal, int* out_invis) {
+        int a_cnt = 0, n_cnt = 0, i_cnt = 0;
+        uint32_t ah = 0U;
+        memcpy(&ah, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+        int g = 0;
+        while (ah != 0U && g++ < 256) {
+          const uint8_t* a = cl_ptr32_decode<const uint8_t>(ah);
+          if (!a) break;
+          uint16_t slot = 0U;
+          memcpy(&slot, a + 0x1ceU, 2U);
+          if (slot >= 0x20U && slot <= 0x2aU) {
+            if (a[0x1d7U] == 1U) ++a_cnt;
+            else if (a[0x1d7U] == 0U) ++n_cnt;
+            if (a[0x1e10U] == 2U || a[0x900U] <= 1U) ++i_cnt;
+          }
+          memcpy(&ah, a + 0x0cU, 4U);
+        }
+        *out_assist = a_cnt;
+        *out_normal = n_cnt;
+        *out_invis = i_cnt;
+      };
+
+      // Rotate across all 7 Legions and alternate Assault (0) / Passive (1) across the 36 Sieg stages.
+      // If Flawed (5) lands on a stage with 0 spawned enemies at entrance, fall back to Guilt (0) for that entrance.
+      int leg_idx = sieg_stage_idx % 7;
+      const int e_cnt_init = count_enemies_and_space(false);
+      if (kAllLegIds[leg_idx] == 5U && e_cnt_init == 0) leg_idx = 0;
+      const uint8_t leg_id = kAllLegIds[leg_idx];
+      const uint8_t mode_9b = static_cast<uint8_t>(sieg_stage_idx & 1);
+      const uint8_t leg_lv = (leg_id == 7U) ? static_cast<uint8_t>((sieg_stage_idx / 7) & 3) : 0U;
+      const int16_t cpc_slot = (leg_id == 7U) ? static_cast<int16_t>(0x27 + leg_lv)
+                                              : static_cast<int16_t>(0x20 + leg_id);
+      ++sieg_stage_idx;
+
+      if (leg_id == 7U) CL_Cpc_LoadSlot(0x27);
+      CL_Cpc_LoadSlot(cpc_slot);
+      mc[0x04] = 2U;
+      mc[0x02] = 0U;
+      mc[0x06] = leg_id;
+      const uint32_t lv_pack = static_cast<uint32_t>(leg_lv & 3U) << (leg_id * 4U);
+      memcpy(mc + 0x2cU, &lv_pack, 4U);
+      memcpy(mc + 0x30U, &lv_pack, 4U);
+      msd[0x00ad2e9bU - 0x00ad2a38U] = mode_9b;
+      msd[0x00ad2ecaU - 0x00ad2a38U] = 0U;
+      const int16_t zero16 = 0;
+      memcpy(msd + (0x00ad2e94U - 0x00ad2a38U), &zero16, 2U);
+
+      // Clear any remaining stage/boss intro cutscene and wait until player control (0x00ad63ea) is enabled
+      for (int w = 0; w < 750; ++w) {
+        const uint8_t cf = msd[0x00ad6384U - 0x00ad2a38U];
+        const uint8_t ctrl_en = msd[0x00ad63eaU - 0x00ad2a38U];
+        tick_st(((cf != 0U || ctrl_en == 0U) && (w % 4 == 0)) ? 0x0800U : 0U, 0U);
+        if (cf == 0U && ctrl_en != 0U && w >= 6 && p0[0x1df7U] == 0U && p0[0x1df6U] == 0U) break;
+      }
+
+      // If stage already starts summoned (e.g. Prologue ST01), recall first so Assist can run cleanly
+      if (msd[0x00ad2e91U - 0x00ad2a38U] != 0U) {
+        tick_st(0x0004U, 0U);
+        for (int f = 0; f < 80; ++f) tick_st(0U, 0U);
+      }
+      msd[0x00ad2ecaU - 0x00ad2a38U] = 0U;
+      memcpy(msd + (0x00ad2e94U - 0x00ad2a38U), &zero16, 2U);
+      for (int w = 0; w < 120 && (p0[0x1df7U] != 0U || p0[0x1df6U] != 0U); ++w) tick_st(0U, 0U);
+      const uint8_t pre_cut = msd[0x00ad6384U - 0x00ad2a38U];
+      const uint8_t pre_p0_st = p0[0x1df7U];
+
+      count_enemies_and_space(leg_id == 5U);
+      const uint32_t assist_hold = (leg_id == 5U) ? 0x0008U : 0U;
+      if (leg_id == 5U) {
+        for (int lf = 0; lf < 4; ++lf) tick_st(0U, assist_hold);
+      }
+      tick_st(0x0010U, assist_hold); // Triangle = Assist Attack
+      const uint8_t mid_a_st = p0[0x1df7U], mid_a_sub = p0[0x1df9U], mid_a_da = p0[0x1daU], mid_a_8d = msd[0x00ad2e8dU - 0x00ad2a38U];
+      const uint16_t mid_a_gate = *reinterpret_cast<const uint16_t*>(msd + (0x00ad614cU - 0x00ad2a38U));
+      const int wait_f = (leg_id == 7U) ? (360 + leg_lv * 110)
+                       : (leg_id == 4U) ? 260
+                       : (leg_id == 2U) ? 210 : 170;
+      int peak_assist = 0;
+      bool hit_inj = false;
+      for (int f = 0; f < wait_f; ++f) {
+        if ((leg_id == 0U || leg_id == 2U) && !hit_inj &&
+            p0[0x1df7U] == 0x10U && p0[0x1df9U] == 1U && p0[0x1daU] == 1U) {
+          p0[0x18eU] = 1U;
+          hit_inj = true;
+        }
+        if (leg_id == 4U && f == 110) {
+          uint8_t* pw = reinterpret_cast<uint8_t*>(cl_globals::g_PlayerWorkVars);
+          uint32_t bt = 0U;
+          memcpy(&bt, pw + 0x44U, 4U);
+          if (bt > 20U) {
+            bt = 20U;
+            memcpy(pw + 0x44U, &bt, 4U);
+          }
+        }
+        tick_st(0U, (leg_id == 5U && f < 20) ? assist_hold : 0U);
+        int ac = 0, nc = 0, ic = 0;
+        scan_stage_legions(&ac, &nc, &ic);
+        if (ac > peak_assist) peak_assist = ac;
+      }
+      int rem_a = 0, rem_n = 0, rem_i = 0;
+      scan_stage_legions(&rem_a, &rem_n, &rem_i);
+      const uint8_t post_a_8d = msd[0x00ad2e8dU - 0x00ad2a38U];
+      const bool assist_ok = (peak_assist > 0) && (rem_a == 0) && (post_a_8d == 0U);
+
+      // Post-Assist Summon (L1)
+      for (int w = 0; w < 120 && (p0[0x1df7U] != 0U || p0[0x1df6U] != 0U); ++w) tick_st(0U, 0U);
+      count_enemies_and_space(false);
+      tick_st(0x0004U, 0U); // L1 = Summon
+      for (int f = 0; f < 55; ++f) tick_st(0U, 0U);
+      int sum_a = 0, sum_n = 0, sum_i = 0;
+      scan_stage_legions(&sum_a, &sum_n, &sum_i);
+      const uint8_t post_s_91 = msd[0x00ad2e91U - 0x00ad2a38U];
+      const bool summon_ok = (post_s_91 == 1U) && (sum_n > 0) &&
+                             (leg_id == 7U ? (sum_n - sum_i >= 1) : (sum_i == 0));
+
+      // Post-Summon Disband (L1)
+      for (int w = 0; w < 120 && (p0[0x1df7U] != 0U || p0[0x1df6U] != 0U); ++w) tick_st(0U, 0U);
+      count_enemies_and_space(false);
+      tick_st(0x0004U, 0U); // L1 = Disband
+      for (int f = 0; f < 85; ++f) tick_st(0U, 0U);
+      int dis_a = 0, dis_n = 0, dis_i = 0;
+      scan_stage_legions(&dis_a, &dis_n, &dis_i);
+      const uint8_t post_d_91 = msd[0x00ad2e91U - 0x00ad2a38U];
+      const uint8_t post_d_8d = msd[0x00ad2e8dU - 0x00ad2a38U];
+      const bool disband_ok = (post_d_91 == 0U) && (dis_n == 0) && (post_d_8d == 0U);
+
+      const bool st_leg_ok = assist_ok && summon_ok && disband_ok;
+      if (st_leg_ok) ++legion_stage_pass;
+      else ++legion_stage_fail;
+      soak_log_line(false,
+                    "[SOAK-LEGION] ST%02u %s(id=%u m=%u lv=%u e=%d cut=%u st=%u mid=%u/%u/%u/0x%02x/g%u): assist(peak=%d rem=%d 8d=0x%02x %s) "
+                    "summon(91=%u n=%d inv=%d %s) disband(91=%u n=%d 8d=0x%02x %s) -> %s\n",
+                    static_cast<unsigned>(st), kAllLegNames[leg_idx],
+                    static_cast<unsigned>(leg_id), static_cast<unsigned>(mode_9b),
+                    static_cast<unsigned>(leg_lv), e_cnt_init,
+                    static_cast<unsigned>(pre_cut), static_cast<unsigned>(pre_p0_st),
+                    static_cast<unsigned>(mid_a_st), static_cast<unsigned>(mid_a_sub),
+                    static_cast<unsigned>(mid_a_da), static_cast<unsigned>(mid_a_8d),
+                    static_cast<unsigned>(mid_a_gate),
+                    peak_assist, rem_a, static_cast<unsigned>(post_a_8d), assist_ok ? "OK" : "FAIL",
+                    static_cast<unsigned>(post_s_91), sum_n, sum_i, summon_ok ? "OK" : "FAIL",
+                    static_cast<unsigned>(post_d_91), dis_n, static_cast<unsigned>(post_d_8d), disband_ok ? "OK" : "FAIL",
+                    st_leg_ok ? "PASS" : "FAIL");
+      cl_globals::g_PadBtnTrigArr[0] = 0U;
+      cl_globals::g_PadBtnRepeatArr[0] = 0U;
+      cl_globals::g_PadBtnCur[0] = 0U;
+    }
+
     CL_Actors_SyncDesc6C();
     int actor_cnt = 0;
     uint32_t cur_h = 0U;
@@ -730,6 +983,10 @@ void run_soak_all_stages(void* fw) {
   CL_ItemIcon_Unload();
   soak_log_line(false, "[SOAK] ITEM_ICONS_64_OK\n");
 
+  if (test_legions_each_stage) {
+    soak_log_line(false, "[SOAK-LEGION] SUMMARY: pass=%d fail=%d total=%d\n",
+                  legion_stage_pass, legion_stage_fail, legion_stage_pass + legion_stage_fail);
+  }
   soak_log_line(false, "[SOAK] ALL_39_STAGES_PASSED\n");
   CL_MainGameShutdown();
 }
@@ -1394,6 +1651,479 @@ void run_real_save_stage14_repro(void* fw, bool trainer_arrow_ohk) {
                 inter_f, st37_f, st38_f, st39_f, epi_f, res_gm2_f, res_gm3_f, credits_f);
   CL_MainGameShutdown();
 }
+
+void run_legion_assist_repro_and_verify(void* fw) {
+  using namespace cl_decomp;
+  soak_log_line(true, "[LEGION-TEST] Vita3K Stage 2 Guilt + All-Legions Assist/Summon/Force/Disband Test Starting...\n");
+
+  if (cl_plat_d3d_create(fw, nullptr) < 0) {
+    soak_log_line(false, "[LEGION-TEST] FAIL: cl_plat_d3d_create failed\n");
+    return;
+  }
+  CL_SceneWrapper_Init(reinterpret_cast<uint8_t*>(fw) + 0x2a5b8U);
+  CL_D3D_ResetAllStates();
+  cl_globals::g_D3DShaderCapMode = 1U;
+  cl_globals::g_D3DMaxTexStages = 2U;
+  cl_globals::g_D3DHasMultitex = 1U;
+  cl_globals::g_D3DVertexBlendEnable = 1U;
+  cl_plat_init_vita_low_gfx_state();
+  if (CL_MainGameInit() != 1U) {
+    soak_log_line(false, "[LEGION-TEST] FAIL: CL_MainGameInit failed\n");
+    return;
+  }
+  CL_D3D_InitShaders();
+  CL_Player_EnsureActorDescs();
+  CL_Enemy_EnsureActorDescs();
+  CL_NewGame_InitSaveParams(0U);
+  for (int i = 0; i < 4; ++i) cl_globals::g_PadStickAngle[i] = -1;
+  for (int i = 0; i < 8; ++i) cl_globals::g_PadAxisRaw[i] = 0x80U;
+  cl_globals::g_InputEnabledA = 1U;
+  cl_globals::g_InputEnabledB = 1U;
+  cl_globals::g_InputActivePort = 0;
+
+  uint8_t* mc = reinterpret_cast<uint8_t*>(cl_globals::g_MissionConfigWork);
+  uint8_t* msd = reinterpret_cast<uint8_t*>(cl_globals::g_MenuSlotData);
+  uint8_t* p0 = reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf);
+  void* dev = reinterpret_cast<void*>(cl_globals::g_D3DDeviceGlobal);
+
+  // Boot Stage 2 (ST02: Dyfan - The Twilight City)
+  uint8_t* cfg8 = reinterpret_cast<uint8_t*>(cl_globals::g_GameConfig);
+  cfg8[0x15U] = 1U; // Official in-game Tutorial OFF setting so TTRL popups don't pause automated combat
+  cl_globals::g_FadeReqType = 0U;
+  memset(mc, 0, 0x1c0U);
+  mc[0x04] = 2U;  // 2 equipped Legion crests
+  mc[0x02] = 0U;  // active crest slot 0
+  mc[0x06] = 0U;  // slot 0 = Guilt
+  mc[0x07] = 2U;  // slot 1 = Malice
+  mc[0x0e] = 0U;  // Sieg
+  mc[0x0f] = 0U;
+  mc[0x10] = 2U;  // Stage 2 (ST02)
+  mc[0x12] = 0x7fU;
+  mc[0x13] = 100U;
+  const int16_t sp_full = 1000;
+  const uint16_t hp200 = 200U;
+  memcpy(mc + 0x14U, &sp_full, 2U);
+  memcpy(mc + 0x16U, &sp_full, 2U);
+  memcpy(mc + 0x58U, &hp200, 2U);
+  memcpy(mc + 0x5aU, &hp200, 2U);
+  memcpy(mc + 0x1aU, &hp200, 2U);
+
+  *reinterpret_cast<uint16_t*>(msd + 0x3e0U) = 0U;
+  *reinterpret_cast<uint16_t*>(msd + 0x3e2U) = 0U;
+  for (int i = 0; i < 3; ++i) CL_Combat_InitArenaState();
+  *reinterpret_cast<uint16_t*>(msd + 0x3e4U) = 0U;
+  *reinterpret_cast<uint16_t*>(msd + 0x3e6U) = 0U;
+
+  int load_steps = 0;
+  for (; load_steps < 64; ++load_steps) {
+    const uint16_t sub = *reinterpret_cast<uint16_t*>(msd + 0x3e2U);
+    const uint16_t st_state = *reinterpret_cast<uint16_t*>(msd + 0x3e4U);
+    if (sub >= 1U || st_state == 10U) break;
+    CL_SelectRenderCmdPtr();
+    CL_ClearDrawQueuesFront();
+    CL_Combat_UpdateActive();
+  }
+  if (*reinterpret_cast<uint16_t*>(msd + 0x3e2U) < 1U) {
+    soak_log_line(false, "[LEGION-TEST] FAIL: ST02 failed to load\n");
+    CL_MainGameShutdown();
+    return;
+  }
+
+  // Ensure all 7 Legion CPC models + all 4 Thanatos evolutionary forms (0x20..0x2a) are loaded
+  for (int16_t slot = 0x20; slot <= 0x2a; ++slot) {
+    if (slot == 0x23) continue; // unused slot
+    CL_Cpc_LoadSlot(slot);
+  }
+
+  auto tick_frame = [&](uint32_t trig_mask, uint32_t hold_mask) {
+    memcpy(p0 + 0x1e0cU, &hp200, 2U);
+    memcpy(mc + 0x14U, &sp_full, 2U);
+    // Keep Stage 2 enemies alive so the 7-Legion gauntlet does not trigger Stage 2 Clear mid-test
+    {
+      uint32_t eh = 0U;
+      memcpy(&eh, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+      int eg = 0;
+      while (eh != 0U && eg++ < 256) {
+        uint8_t* ea = cl_ptr32_decode<uint8_t>(eh);
+        if (!ea) break;
+        if (ea[0x1d0U] == 1U || ea[0x1d0U] == 3U) {
+          int16_t ehp = 0;
+          memcpy(&ehp, ea + 0x1e0cU, 2U);
+          if (ehp > 0 && ehp < 200) {
+            memcpy(ea + 0x1e0cU, &hp200, 2U);
+          }
+        }
+        memcpy(&eh, ea + 0x0cU, 4U);
+      }
+    }
+    // Drive pad globals directly (same bits read by CL_Player_TryAssistBtn / TrySpecialAttack / AssistAndLegionDispatch)
+    cl_globals::g_PadBtnTrigArr[0] = trig_mask;
+    cl_globals::g_PadBtnRepeatArr[0] = trig_mask;
+    cl_globals::g_PadBtnCur[0] = hold_mask | trig_mask;
+    CL_ToggleFrameBufferIdx();
+    CL_RotateRenderSlotIndices();
+    CL_ResetDrawQueuesBack();
+    CL_SelectRenderCmdPtr();
+    CL_ClearDrawQueuesFront();
+    CL_ResetDrawLists();
+    CL_D3D_ClearBackBuffer();
+    CL_BeginFrameD3D();
+    CL_Combat_UpdateActive();
+    CL_EndFrameD3D();
+    cl_plat_d3d_present(dev);
+  };
+
+  // Skip Stage 2 intro cutscene
+  for (int f = 0; f < 40; ++f) {
+    const uint8_t cut_flag = msd[0x00ad6384U - 0x00ad2a38U];
+    tick_frame((cut_flag != 0U && (f % 4 == 0)) ? 0x0800U : 0U, 0U);
+    if (cut_flag == 0U && f >= 10) break;
+  }
+
+  // Record Stage 2 safe starting pose (shifted +60 along +Z into the wide-open middle of the
+  // Stage 2 street so neither Sieg nor any Legion touches the entrance/exit GCS door trigger).
+  float init_p0_pos[4]{};
+  float init_p0_yaw = 0.0f;
+  memcpy(init_p0_pos, p0 + 0x750U, 16U);
+  init_p0_pos[2] += 60.0f;
+  memcpy(&init_p0_yaw, p0 + 0x744U, 4U);
+
+  struct LegionStats {
+    int total;
+    int assist_cnt;
+    int normal_cnt;
+    int invisible_cnt;
+    int stuck_guilt_case6;
+    int st10_cnt;
+    float first_x, first_z;
+  };
+  auto scan_legions = [&](bool verbose, const char* tag) -> LegionStats {
+    LegionStats st{};
+    uint32_t ah = 0U;
+    memcpy(&ah, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+    int guard = 0;
+    while (ah != 0U && guard++ < 256) {
+      const uint8_t* a = cl_ptr32_decode<const uint8_t>(ah);
+      if (!a) break;
+      uint16_t slot = 0U;
+      memcpy(&slot, a + 0x1ceU, 2U);
+      if (slot >= 0x20U && slot <= 0x2aU) {
+        if (st.total == 0 || (a[0x1e10U] != 2U && st.normal_cnt == st.invisible_cnt)) {
+          memcpy(&st.first_x, a + 0x750U, 4U);
+          memcpy(&st.first_z, a + 0x758U, 4U);
+        }
+        ++st.total;
+        if (a[0x1d7U] == 1U) ++st.assist_cnt;
+        else if (a[0x1d7U] == 0U) ++st.normal_cnt;
+        if (a[0x1e10U] == 2U || a[0x900U] <= 1U) ++st.invisible_cnt;
+        if (a[0x1df7U] == 0x10U) ++st.st10_cnt;
+        if (slot == 0x20U && a[0x1df7U] == 0x10U && a[0x1df9U] == 1U && a[0x1daU] == 6U) {
+          ++st.stuck_guilt_case6;
+        }
+        if (verbose) {
+          float ax = 0.0f, ay = 0.0f, az = 0.0f;
+          memcpy(&ax, a + 0x750U, 4U);
+          memcpy(&ay, a + 0x754U, 4U);
+          memcpy(&az, a + 0x758U, 4U);
+          soak_log_line(false,
+                        "[LEGION-ACT:%s] slot=0x%02x idx=%u role=%u st=%u sp=%u da=%u alpha=%u vis=%u pos=(%.1f,%.1f,%.1f)\n",
+                        tag, static_cast<unsigned>(slot), static_cast<unsigned>(a[0x21U]),
+                        static_cast<unsigned>(a[0x1d7U]), static_cast<unsigned>(a[0x1df7U]),
+                        static_cast<unsigned>(a[0x1df9U]), static_cast<unsigned>(a[0x1daU]),
+                        static_cast<unsigned>(a[0x900U]), static_cast<unsigned>(a[0x1e10U]),
+                        ax, ay, az);
+        }
+      }
+      memcpy(&ah, a + 0x0cU, 4U);
+    }
+    return st;
+  };
+
+  auto check_all_ok = true;
+  const uint32_t kBtnTriangle = 0x0010U; // cfg_btn_mask(0x02)
+  const uint32_t kBtnL1       = 0x0004U; // cfg_btn_mask(0x08)
+
+  struct LegionCase {
+    uint8_t leg_id;
+    uint8_t mode_9b; // 0 = Assault/Offensive, 1 = Passive/Defensive
+    uint8_t lv;      // 0..3 growth tier (also selects Thanatos forms 0x27..0x2a!)
+    const char* name;
+    bool hit_triggered_assist;
+    int expected_assist_units;
+    int wait_frames;
+  };
+  // Full matrix: Guilt (Assault x2 + Passive), Hatred/Malice/Arrogance/Flawed/Blasphemy (Assault + Passive),
+  // AND all 4 Thanatos forms (0x27 Lv0, 0x28 Lv1, 0x29 Lv2, 0x2a Lv3) across both modes!
+  const LegionCase cases[] = {
+    {0U, 0U, 0U, "Guilt_Assault_1",      true,  2, 180},
+    {0U, 0U, 0U, "Guilt_Assault_2",      true,  2, 180},
+    {0U, 1U, 0U, "Guilt_Passive",        true,  2, 180},
+    {1U, 0U, 0U, "Hatred_Assault",       false, 1, 180},
+    {1U, 1U, 0U, "Hatred_Passive",       false, 1, 180},
+    {2U, 0U, 0U, "Malice_Assault",       true,  1, 220},
+    {2U, 1U, 0U, "Malice_Passive",       true,  1, 220},
+    {4U, 0U, 0U, "Arrogance_Assault",    false, 1, 280},
+    {4U, 1U, 0U, "Arrogance_Passive",    false, 1, 280},
+    {5U, 0U, 0U, "Flawed_Assault",       false, 1, 180},
+    {5U, 1U, 0U, "Flawed_Passive",       false, 1, 180},
+    {6U, 0U, 0U, "Blasphemy_Assault",    false, 1, 180},
+    {6U, 1U, 0U, "Blasphemy_Passive",    false, 1, 180},
+    {7U, 0U, 0U, "Thanatos_Lv0_Assault", false, 1, 360},
+    {7U, 1U, 1U, "Thanatos_Lv1_Passive", false, 1, 450},
+    {7U, 0U, 2U, "Thanatos_Lv2_Assault", false, 1, 620},
+    {7U, 1U, 3U, "Thanatos_Lv3_Passive", false, 1, 710},
+  };
+
+  for (const auto& c : cases) {
+    // Reset Sieg to Stage 2 safe start pose for deterministic open-street movement testing
+    memcpy(p0 + 0x750U, init_p0_pos, 16U);
+    memcpy(p0 + 0x224U, init_p0_pos, 16U);
+    memcpy(p0 + 0x744U, &init_p0_yaw, 4U);
+
+    // Helper: position Stage 2 enemies ahead of Sieg along actual forward (-sin, -cos)
+    // so Flawed's 45-deg downward spear has a real enemy target at ~18u ahead, and no enemy
+    // stands inside Sieg's feet interrupting frames 1..19 of Summon.
+    auto space_enemies = [&](bool place_flawed_target) {
+      uint32_t eh = 0U;
+      memcpy(&eh, msd + (0x00ad6160U - 0x00ad2a38U), 4U);
+      int eg = 0;
+      int e_idx = 0;
+      float p0x = 0.0f, p0y = 0.0f, p0z = 0.0f, p0yaw = init_p0_yaw;
+      memcpy(&p0x, p0 + 0x750U, 4U);
+      memcpy(&p0y, p0 + 0x754U, 4U);
+      memcpy(&p0z, p0 + 0x758U, 4U);
+      memcpy(&p0yaw, p0 + 0x744U, 4U);
+      const float fwd_x = -std::sin(p0yaw);
+      const float fwd_z = -std::cos(p0yaw);
+      while (eh != 0U && eg++ < 256) {
+        uint8_t* ea = cl_ptr32_decode<uint8_t>(eh);
+        if (!ea) break;
+        if (ea[0x1d0U] == 1U || ea[0x1d0U] == 3U) {
+          float ex = 0.0f, ez = 0.0f;
+          memcpy(&ex, ea + 0x750U, 4U);
+          memcpy(&ez, ea + 0x758U, 4U);
+          const float dx = ex - p0x;
+          const float dz = ez - p0z;
+          const float dist = std::sqrt(dx * dx + dz * dz);
+          if ((place_flawed_target && e_idx == 0) || dist < 48.0f) {
+            const float d = (place_flawed_target && e_idx == 0)
+                                ? 14.0f
+                                : (56.0f + 8.0f * static_cast<float>(e_idx));
+            float epos[4] = {
+                p0x + fwd_x * d,
+                p0y,
+                p0z + fwd_z * d,
+                1.0f,
+            };
+            memcpy(ea + 0x750U, epos, 16U);
+            memcpy(ea + 0x224U, epos, 16U);
+          }
+          ++e_idx;
+        }
+        memcpy(&eh, ea + 0x0cU, 4U);
+      }
+    };
+    space_enemies(c.leg_id == 5U);
+
+    // Equip target Legion in slot 0, set mode (Assault=0 / Passive=1) & growth level (0..3)
+    mc[0x04] = 2U;
+    mc[0x02] = 0U;
+    mc[0x06] = c.leg_id;
+    const uint32_t lv_pack = static_cast<uint32_t>(c.lv & 3U) << (c.leg_id * 4U);
+    memcpy(mc + 0x2cU, &lv_pack, 4U);
+    memcpy(mc + 0x30U, &lv_pack, 4U);
+    msd[0x00ad2e9bU - 0x00ad2a38U] = c.mode_9b;
+    msd[0x00ad2ecaU - 0x00ad2a38U] = 0U; // Clear cooldown mask
+    const int16_t zero16 = 0;
+    memcpy(msd + (0x00ad2e94U - 0x00ad2a38U), &zero16, 2U); // Clear guard wait
+
+    // Wait for player grounded & idle (up to 160f so natural enemy knockdown get-up finishes cleanly)
+    for (int w = 0; w < 160; ++w) {
+      tick_frame(0U, 0U);
+      if (w >= 15 && p0[0x1df7U] == 0U && p0[0x1df6U] == 0U) break;
+    }
+
+    const uint8_t pre_8d = msd[0x00ad2e8dU - 0x00ad2a38U];
+    const uint8_t pre_91 = msd[0x00ad2e91U - 0x00ad2a38U];
+    soak_log_line(false, "[LEGION-TEST] === %s (leg_id=%u mode=%u lv=%u) START pre_8d=0x%02x pre_91=%u p0_st=%u ===\n",
+                  c.name, static_cast<unsigned>(c.leg_id), static_cast<unsigned>(c.mode_9b),
+                  static_cast<unsigned>(c.lv),
+                  static_cast<unsigned>(pre_8d), static_cast<unsigned>(pre_91),
+                  static_cast<unsigned>(p0[0x1df7U]));
+
+    // 1. Trigger Assist Attack (Triangle while unsummoned; hold R1=0x0008 for Flawed spear lock-on)
+    const uint32_t assist_hold = (c.leg_id == 5U) ? 0x0008U : 0U;
+    if (c.leg_id == 5U) {
+      // Lock onto nearest Stage 2 enemy for 4 frames so Flawed's spear aims at an actual enemy
+      for (int lf = 0; lf < 4; ++lf) tick_frame(0U, assist_hold);
+    }
+    tick_frame(kBtnTriangle, assist_hold);
+    int peak_assist_units = 0;
+    bool hit_injected = false;
+    for (int f = 0; f < c.wait_frames; ++f) {
+      // For Guilt (0) & Malice (2), Sieg's assist sword swing spawns Assist units upon hitting (p0[0x18e] != 0)
+      if (c.hit_triggered_assist && !hit_injected && p0[0x1df7U] == 0x10U && p0[0x1df9U] == 1U && p0[0x1daU] == 1U) {
+        p0[0x18eU] = 1U;
+        hit_injected = true;
+      }
+      // For Arrogance/Shield (4), ensure g_PlayerWorkVars+0x44 (barrier timer 0x00681364) ticks down cleanly if needed
+      if (c.leg_id == 4U && f == 120) {
+        uint8_t* pw = reinterpret_cast<uint8_t*>(cl_globals::g_PlayerWorkVars);
+        uint32_t bt = 0U;
+        memcpy(&bt, pw + 0x44U, 4U);
+        if (bt > 20U) {
+          bt = 20U;
+          memcpy(pw + 0x44U, &bt, 4U);
+        }
+      }
+      tick_frame(0U, (c.leg_id == 5U && f < 20) ? assist_hold : 0U);
+      LegionStats ls = scan_legions(false, c.name);
+      if (ls.assist_cnt > peak_assist_units) peak_assist_units = ls.assist_cnt;
+    }
+
+    const uint8_t post_assist_8d = msd[0x00ad2e8dU - 0x00ad2a38U];
+    LegionStats after_assist = scan_legions(true, c.name);
+    const bool assist_ok = (peak_assist_units > 0) &&
+                           (after_assist.assist_cnt == 0) &&
+                           (after_assist.stuck_guilt_case6 == 0) &&
+                           (post_assist_8d == 0U);
+    soak_log_line(false,
+                  "[LEGION-TEST] %s POST-ASSIST: peak_assist=%d (exp=%d) rem_assist=%d stuck_case6=%d invis=%d lock_8d=0x%02x p0_st=%u -> %s\n",
+                  c.name, peak_assist_units, c.expected_assist_units,
+                  after_assist.assist_cnt, after_assist.stuck_guilt_case6,
+                  after_assist.invisible_cnt, static_cast<unsigned>(post_assist_8d),
+                  static_cast<unsigned>(p0[0x1df7U]), assist_ok ? "PASS" : "FAIL");
+    if (!assist_ok || (c.expected_assist_units > 0 && peak_assist_units != c.expected_assist_units)) {
+      if (peak_assist_units != c.expected_assist_units) {
+        soak_log_line(false, "[LEGION-TEST] %s WARN/FAIL: assist spawn count mismatch got=%d expected=%d\n",
+                      c.name, peak_assist_units, c.expected_assist_units);
+      }
+      check_all_ok = false;
+    }
+
+    // 2. Test Summon (L1) immediately after Assist Attack!
+    for (int w = 0; w < 160 && (p0[0x1df7U] != 0U || p0[0x1df6U] != 0U); ++w) tick_frame(0U, 0U);
+    space_enemies(false); // Prevent enemies that walked up during long Assist (e.g. Thanatos 360f) from interrupting Summon frames 1..19
+    int16_t pre_gwait = 0, pre_sp = 0;
+    memcpy(&pre_gwait, msd + (0x00ad2e94U - 0x00ad2a38U), 2U);
+    memcpy(&pre_sp, mc + 0x14U, 2U);
+    const uint8_t pre_cd = msd[0x00ad2ecaU - 0x00ad2a38U];
+    const uint8_t pre_st = p0[0x1df7U], pre_air = p0[0x1df6U];
+    tick_frame(kBtnL1, 0U);
+    const uint8_t mid_st = p0[0x1df7U], mid_sp = p0[0x1df9U], mid_da = p0[0x1daU];
+    for (int f = 0; f < 60; ++f) tick_frame(0U, 0U);
+    const uint8_t post_summon_91 = msd[0x00ad2e91U - 0x00ad2a38U];
+    LegionStats after_summon = scan_legions(false, c.name);
+    const bool summon_ok = (post_summon_91 == 1U) && (after_summon.normal_cnt > 0) &&
+                           (c.leg_id == 7U ? (after_summon.normal_cnt - after_summon.invisible_cnt >= 1)
+                                           : (after_summon.invisible_cnt == 0));
+    soak_log_line(false,
+                  "[LEGION-TEST] %s POST-SUMMON: summoned=%u normal=%d invis=%d lock_8d=0x%02x pos0=(%.1f,%.1f) [pre st=%u air=%u gw=%d cd=0x%02x sp=%d | mid st=%u sub=%u da=%u | end st=%u sub=%u da=%u] -> %s\n",
+                  c.name, static_cast<unsigned>(post_summon_91), after_summon.normal_cnt,
+                  after_summon.invisible_cnt, static_cast<unsigned>(msd[0x00ad2e8dU - 0x00ad2a38U]),
+                  after_summon.first_x, after_summon.first_z,
+                  static_cast<unsigned>(pre_st), static_cast<unsigned>(pre_air),
+                  static_cast<int>(pre_gwait), static_cast<unsigned>(pre_cd), static_cast<int>(pre_sp),
+                  static_cast<unsigned>(mid_st), static_cast<unsigned>(mid_sp), static_cast<unsigned>(mid_da),
+                  static_cast<unsigned>(p0[0x1df7U]), static_cast<unsigned>(p0[0x1df9U]), static_cast<unsigned>(p0[0x1daU]),
+                  summon_ok ? "PASS" : "FAIL");
+    if (!summon_ok) check_all_ok = false;
+
+    // 3. Test Movement + Force Command (Triangle while Summoned in Assault Mode)!
+    bool force_ok = true;
+    if (post_summon_91 == 1U) {
+      // Run Sieg forward down the open Stage 2 street (D-pad UP = 0x1000 for 90 frames) so Sieg
+      // crosses every Legion's follow-leash radius and summoned Legions visibly move/follow.
+      const float pre_move_x = after_summon.first_x;
+      const float pre_move_z = after_summon.first_z;
+      float p0_start_x = 0.0f, p0_start_z = 0.0f;
+      memcpy(&p0_start_x, p0 + 0x750U, 4U);
+      memcpy(&p0_start_z, p0 + 0x758U, 4U);
+      float max_move_dist = 0.0f;
+      float max_p0_dist = 0.0f;
+      const int walk_frames = (c.mode_9b == 1U) ? 105 : 65;
+      for (int f = 0; f < walk_frames; ++f) {
+        // Walk along Stage 2 street (UP then LEFT after 45f so Passive-mode wider leashes like Malice always trigger)
+        const uint32_t walk_btn = (f < 45) ? 0x1000U : 0x8000U;
+        tick_frame(0U, walk_btn);
+        LegionStats ms = scan_legions(false, c.name);
+        const float d = std::sqrt((ms.first_x - pre_move_x) * (ms.first_x - pre_move_x) +
+                                  (ms.first_z - pre_move_z) * (ms.first_z - pre_move_z));
+        if (d > max_move_dist) max_move_dist = d;
+        float px = 0.0f, pz = 0.0f;
+        memcpy(&px, p0 + 0x750U, 4U);
+        memcpy(&pz, p0 + 0x758U, 4U);
+        const float pd = std::sqrt((px - p0_start_x) * (px - p0_start_x) +
+                                   (pz - p0_start_z) * (pz - p0_start_z));
+        if (pd > max_p0_dist) max_p0_dist = pd;
+      }
+
+      tick_frame(kBtnTriangle, 0U);
+      // Blasphemy_Bomb (6) Force Attack self-destructs and hides for 120f before teleporting back (~210f total)
+      const int force_wait = (c.leg_id == 6U) ? 240 : 110;
+      int peak_force_st10 = 0;
+      for (int f = 0; f < force_wait; ++f) {
+        tick_frame(0U, 0U);
+        LegionStats fs = scan_legions(false, c.name);
+        if (fs.st10_cnt > peak_force_st10) peak_force_st10 = fs.st10_cnt;
+      }
+      LegionStats after_force = scan_legions(false, c.name);
+      const float fdx = after_force.first_x - pre_move_x;
+      const float fdz = after_force.first_z - pre_move_z;
+      const float total_moved = std::sqrt(fdx * fdx + fdz * fdz);
+      // Note: Arrogance (4) in Passive Mode (mode_9b=1) is a stationary fortress shield by PC design
+      // (CL_Legion_TickFollowOrAttack00460160 skips walk until dist^2 > 22500 / 150u), so verify it
+      // executes its Force shockwave (st10 > 0) and stays responsive & visible.
+      const bool moved_ok = (max_move_dist > 1.0f) || (total_moved > 1.0f) ||
+                            (c.leg_id == 4U && c.mode_9b == 1U && peak_force_st10 > 0);
+      const bool vis_ok = (c.leg_id == 7U)
+                              ? (after_force.normal_cnt - after_force.invisible_cnt >= 1)
+                              : (after_force.invisible_cnt == 0);
+      force_ok = (msd[0x00ad2e91U - 0x00ad2a38U] == 1U) &&
+                 (after_force.normal_cnt > 0) &&
+                 vis_ok &&
+                 moved_ok;
+      soak_log_line(false,
+                    "[LEGION-TEST] %s POST-FORCE: summoned=%u normal=%d invis=%d moved=(%.1f/%.1f p0=%.1f) lock_8d=0x%02x -> %s\n",
+                    c.name, static_cast<unsigned>(msd[0x00ad2e91U - 0x00ad2a38U]),
+                    after_force.normal_cnt, after_force.invisible_cnt,
+                    max_move_dist, total_moved, max_p0_dist,
+                    static_cast<unsigned>(msd[0x00ad2e8dU - 0x00ad2a38U]),
+                    force_ok ? "PASS" : "FAIL");
+      if (!force_ok) check_all_ok = false;
+
+      // 4. Test Disband / Recall (L1 while Summoned)!
+      for (int w = 0; w < 160 && (p0[0x1df7U] != 0U || p0[0x1df6U] != 0U); ++w) tick_frame(0U, 0U);
+      tick_frame(kBtnL1, 0U);
+      for (int f = 0; f < 90; ++f) tick_frame(0U, 0U);
+      LegionStats after_disband = scan_legions(false, c.name);
+      const bool disband_ok = (msd[0x00ad2e91U - 0x00ad2a38U] == 0U) &&
+                              (after_disband.normal_cnt == 0) &&
+                              (msd[0x00ad2e8dU - 0x00ad2a38U] == 0U);
+      soak_log_line(false,
+                    "[LEGION-TEST] %s POST-DISBAND: summoned=%u normal=%d total=%d lock_8d=0x%02x p0_st=%u -> %s\n",
+                    c.name, static_cast<unsigned>(msd[0x00ad2e91U - 0x00ad2a38U]),
+                    after_disband.normal_cnt, after_disband.total,
+                    static_cast<unsigned>(msd[0x00ad2e8dU - 0x00ad2a38U]),
+                    static_cast<unsigned>(p0[0x1df7U]),
+                    disband_ok ? "PASS" : "FAIL");
+      if (!disband_ok) check_all_ok = false;
+    }
+
+    // If a prior case failed (e.g., BEFORE-fix repro), stop after Guilt_Loop1 so the log clearly shows the repro
+    if (!check_all_ok && c.leg_id == 0U) {
+      soak_log_line(false, "[LEGION-TEST] REPRODUCED_BUG_ON_%s (stopping early)\n", c.name);
+      break;
+    }
+  }
+
+  if (check_all_ok) {
+    soak_log_line(false, "[LEGION-TEST] ALL_LEGIONS_ASSIST_PASSED\n");
+  } else {
+    soak_log_line(false, "[LEGION-TEST] FAIL: one or more Legion Assist/Summon/Force/Disband checks failed\n");
+  }
+  CL_MainGameShutdown();
+}
 #endif // CL_VITA3K_SOAK_TEST
 
 } // namespace
@@ -1451,10 +2181,14 @@ int main(int argc, char* argv[]) {
 
 #ifdef CL_VITA3K_SOAK_TEST
   {
-    SceUID ohk_fd  = sceIoOpen("ux0:data/chaos_legion/soak_trainer_arrow_st14.flag", SCE_O_RDONLY, 0);
-    SceUID real_fd = (ohk_fd < 0) ? sceIoOpen("ux0:data/chaos_legion/soak_real_save_st14.flag", SCE_O_RDONLY, 0) : -1;
-    SceUID st14_fd = (ohk_fd < 0 && real_fd < 0) ? sceIoOpen("ux0:data/chaos_legion/soak_stage14_skip.flag", SCE_O_RDONLY, 0) : -1;
-    if (ohk_fd >= 0) {
+    SceUID leg_fd  = sceIoOpen("ux0:data/chaos_legion/soak_legion_assist.flag", SCE_O_RDONLY, 0);
+    SceUID ohk_fd  = (leg_fd < 0) ? sceIoOpen("ux0:data/chaos_legion/soak_trainer_arrow_st14.flag", SCE_O_RDONLY, 0) : -1;
+    SceUID real_fd = (leg_fd < 0 && ohk_fd < 0) ? sceIoOpen("ux0:data/chaos_legion/soak_real_save_st14.flag", SCE_O_RDONLY, 0) : -1;
+    SceUID st14_fd = (leg_fd < 0 && ohk_fd < 0 && real_fd < 0) ? sceIoOpen("ux0:data/chaos_legion/soak_stage14_skip.flag", SCE_O_RDONLY, 0) : -1;
+    if (leg_fd >= 0) {
+      sceIoClose(leg_fd);
+      run_legion_assist_repro_and_verify(fw);
+    } else if (ohk_fd >= 0) {
       sceIoClose(ohk_fd);
       run_real_save_stage14_repro(fw, true);
     } else if (real_fd >= 0) {

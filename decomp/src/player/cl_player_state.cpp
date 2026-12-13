@@ -3706,8 +3706,6 @@ extern "C" uint32_t CL_CDECL CL_Player_CanDashSlash(const void* actor_obj);
 // ---------------------------------------------------------------------------
 extern "C" void CL_CDECL CL_Player_SubstateTickDispatch(void* actor_obj) {
   uint8_t* act = static_cast<uint8_t*>(actor_obj);
-  uint8_t& cool = *menu_slot_u8(0x00ad2e9cU);
-  if (cool > 0U) --cool;
   if (act[0x1df7] != 0x10U) return;
   const uint8_t ss = act[0x1df9];
   if (ss > 0x16U || ss == 0xffU) return;
@@ -3748,9 +3746,9 @@ extern "C" void CL_CDECL CL_Player_SubstateTickDispatch(void* actor_obj) {
     }
   }
   if (!buffered && (trig & cfg_btn_mask(0x00U)) != 0U) { // 0x44f91a: test %eax,%ecx; je 0x44f9b0
-    if (CL_Player_IsButtonEnabled(0, 0) != 0U && CL_Player_CanDashSlash(act) != 0U &&
+    if (CL_Player_IsButtonEnabled(0, 1) != 0U && CL_Player_CanDashSlash(act) != 0U &&
         ss != 0x0bU && ss != 0x13U) {
-      wr_u16(act, 0x1e68U, 0U);
+      wr_u16(act, 0x1e68U, 1U);
       act[0x1db] = 1U;
       wr_u16(act, 0x1e0U, 0x0bU);
     } else if (CL_Player_IsButtonEnabled(1, 0) != 0U && ss != 0x11U &&

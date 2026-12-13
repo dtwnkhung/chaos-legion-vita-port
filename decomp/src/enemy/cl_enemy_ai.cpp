@@ -644,6 +644,7 @@ static EnemyDescHost g_AllEnemyDescs[sizeof(kAllActorDescs) / sizeof(kAllActorDe
 static int16_t       g_SlotToAllDescIdx[0x80] = {};
 static EnemyDescHost g_DoorDesc = {};
 static EnemyDescHost g_PhaseDesc_005caa68 = {};
+static EnemyDescHost g_PhaseDesc_005c8a18 = {};
 static EnemyDescHost g_PhaseDesc_005c8cd8 = {};
 static EnemyDescHost g_PhaseDesc_005c8ee8 = {};
 static EnemyDescHost g_PhaseDesc_005c9888 = {};
@@ -781,6 +782,17 @@ static void ensure_enemy_tables_init(void) {
     g_PhaseDesc_005c8cd8.words[25] = cl_ptr32_encode(g_PhaseDesc_005c8cd8.hit2_ptrs);
     g_PhaseDesc_005c8cd8.words[31] = 0x453b8000U;  // 3000.0f (0x005c8cd8 +0x7c)
   }
+  // 0x005c8a18: Hatred (slot 0x21 = 0x005c8ac8) Assist counter-stance phase descriptor.
+  // Identical to 0x005c8ac8 except words[31] (+0x7c) = 9000.0f mass (immovable).
+  const void* ld21 = CL_Legion_GetActorDesc(0x21U);
+  if (ld21 != nullptr) {
+    std::memcpy(&g_PhaseDesc_005c8a18, ld21, sizeof(EnemyDescHost));
+    g_PhaseDesc_005c8a18.words[22] = cl_ptr32_encode(g_PhaseDesc_005c8a18.init_ptrs);
+    g_PhaseDesc_005c8a18.words[23] = cl_ptr32_encode(g_PhaseDesc_005c8a18.tick_ptrs);
+    g_PhaseDesc_005c8a18.words[24] = cl_ptr32_encode(g_PhaseDesc_005c8a18.hit1_ptrs);
+    g_PhaseDesc_005c8a18.words[25] = cl_ptr32_encode(g_PhaseDesc_005c8a18.hit2_ptrs);
+    g_PhaseDesc_005c8a18.words[31] = 0x460ca000U;  // 0x005c8a18 +0x7c (9000.0f)
+  }
   // 0x005c8ee8: Flawed (Claw, slot 0x26 = 0x005c8f98) special-attack phase descriptor.
   // Differs from 0x005c8f98 only in words[30,31,37,40]; init/tick/sp_disp belong to slot 0x26
   // (NOT slot 0x25 Blasphemy).
@@ -870,6 +882,9 @@ extern "C" void* CL_CDECL CL_Enemy_GetRelocatedDescByVa(uint32_t va) {
   ensure_enemy_tables_init();
   if (va == 0x005caa68U && g_SlotToAllDescIdx[0x50U] >= 0) {
     return &g_PhaseDesc_005caa68;
+  }
+  if (va == 0x005c8a18U) {
+    return &g_PhaseDesc_005c8a18;
   }
   if (va == 0x005c8cd8U) {
     return &g_PhaseDesc_005c8cd8;

@@ -1067,7 +1067,17 @@ extern "C" void CL_CDECL CL_Legion_GrabExecState0045d160(void* actor_v);
 extern "C" void CL_CDECL CL_Legion_MaliceSp8_0045f9d0(void* actor_v);
 extern "C" void CL_CDECL CL_Legion_MaliceSp2_0045ed40(void* actor_v);
 extern "C" void CL_CDECL CL_Legion_MaliceSp1_0045e780(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_GuiltSp1_004586b0(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_GuiltSp7_00459310(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_HatredSpDisp0045dfa0(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_HatredSp9_0045d870(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_FlawedSp1_00460590(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_BlasphemySp2_00461c10(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_ClawSp1_00463610(void* actor_v);
+extern "C" void CL_CDECL CL_Legion_FollowTick(void* actor_obj);
+extern "C" void CL_CDECL CL_Player_SubstateTickDispatch(void* actor_obj);
 extern "C" uint32_t CL_CDECL CL_Handle_Alloc(void* obj);
+extern "C" void* CL_CDECL CL_Handle_Resolve(uint32_t handle);
 extern "C" void CL_CDECL CL_Handle_Free(uint32_t handle);
 extern "C" float CL_CDECL CL_Player_GetStickYawDiff(const void*, int32_t);
 
@@ -10022,6 +10032,180 @@ int main(int argc, char** argv) {
     cl_globals::g_PadBtnRepeatArr[0] = 0U;
     cl_globals::g_PadBtnTrigArr[0] = 0U;
     printf("[test] R16 (Settings menu full audit: GAME, MOVIE captions, CONTROL presets/remap, SOUND vol/mute/duck/maxch/ADPCM, GRAPHIC, TRAINER) OK!\n");
+  }
+
+  // R17: Stage 2 Guilt Assist Attack lockup + all-Legion species PC-fidelity regressions
+  {
+    uint8_t* msd = reinterpret_cast<uint8_t*>(cl_globals::g_MenuSlotData);
+    uint8_t* mc = reinterpret_cast<uint8_t*>(cl_globals::g_MissionConfigWork);
+    uint8_t* pw = reinterpret_cast<uint8_t*>(cl_globals::g_PlayerWorkVars);
+    uint8_t* p0 = reinterpret_cast<uint8_t*>(cl_globals::g_Player0Buf);
+    const uint8_t saved_8d = msd[0x00ad2e8dU - 0x00ad2a38U];
+    const uint8_t saved_9c = msd[0x00ad2e9cU - 0x00ad2a38U];
+    const uint32_t saved_head = *reinterpret_cast<const uint32_t*>(msd + (0x00ad6160U - 0x00ad2a38U));
+    const uint32_t saved_pw44 = *reinterpret_cast<const uint32_t*>(pw + 0x44U);
+    uint8_t saved_mc38[0x38]{};
+    memcpy(saved_mc38, mc, sizeof(saved_mc38));
+
+    // (1) CL_Legion_GuiltSp1_004586b0: case 5 fade -> case 6 MUST free actor & clear 0x00ad2e8d lock bit
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      const uint32_t h = CL_Handle_Alloc(act);
+      *reinterpret_cast<uint32_t*>(act + 0x00U) = h;
+      act[0x21U] = 1U; // unit idx 1 -> bit 0x02 in 0x00ad2e8d
+      act[0x1daU] = 5U; // fadeout state
+      *reinterpret_cast<int16_t*>(act + 0x1e2U) = 4;
+      *reinterpret_cast<int16_t*>(act + 0x1deU) = 6;
+      msd[0x00ad2e8dU - 0x00ad2a38U] = 0x02U;
+
+      // Tick 1: alpha drops below 1 -> sets alpha=1, vis=2, act[0x1da]=6
+      CL_Legion_GuiltSp1_004586b0(act);
+      assert(act[0x1daU] == 6U);
+      assert(act[0x1e10U] == 2U);
+      assert(act[0x900U] == 1U);
+      assert(msd[0x00ad2e8dU - 0x00ad2a38U] == 0x02U);
+
+      // Tick 2: case 6 (default -> 0x4589a4) MUST free actor & clear lock_8d bit!
+      CL_Legion_GuiltSp1_004586b0(act);
+      assert(msd[0x00ad2e8dU - 0x00ad2a38U] == 0x00U);
+      assert(CL_Handle_Resolve(h) == nullptr);
+    }
+
+    // (2) CL_Legion_GuiltSp7_00459310: facing vector (act - tgt) faces target ahead along -Z (yaw ~ 0, not +-pi)
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      alignas(16) uint8_t tgt[0x2000]{};
+      const uint32_t th = CL_Handle_Alloc(tgt);
+      *reinterpret_cast<uint32_t*>(tgt + 0x00U) = th;
+      *reinterpret_cast<uint32_t*>(act + 0x284U) = th;
+      *reinterpret_cast<int16_t*>(act + 0x6a8U) = 5;
+      *reinterpret_cast<float*>(act + 0x750U) = 0.0f;
+      *reinterpret_cast<float*>(act + 0x758U) = 0.0f;
+      *reinterpret_cast<float*>(tgt + 0x750U) = 0.0f;
+      *reinterpret_cast<float*>(tgt + 0x758U) = -20.0f; // directly in front (-Z = yaw 0)
+      *reinterpret_cast<float*>(act + 0x744U) = 1.5f;
+      act[0x1df6U] = 1U; // skip fall check
+      CL_Legion_GuiltSp7_00459310(act);
+      const float new_yaw = *reinterpret_cast<const float*>(act + 0x744U);
+      assert(fabsf(new_yaw) < 0.01f);
+      CL_Handle_Free(th);
+    }
+
+    // (3) CL_Legion_HatredSpDisp0045dfa0: 12-entry table maps sp=1 -> HatredSp0 (sets lock_8d & fade step 0x1de=0xc)
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      act[0x21U] = 0U;
+      act[0x1df9U] = 1U;
+      act[0x1daU] = 0U;
+      msd[0x00ad2e8dU - 0x00ad2a38U] = 0U;
+      CL_Legion_HatredSpDisp0045dfa0(act);
+      assert(act[0x1daU] == 1U);
+      assert(*reinterpret_cast<const int16_t*>(act + 0x1deU) == 0xc);
+      assert(msd[0x00ad2e8dU - 0x00ad2a38U] == 0x01U);
+    }
+
+    // (4) CL_Legion_FlawedSp1_00460590: case 2 transitions to case 3 (barrier active), then case 3 -> case 4 when timer <= 20
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      act[0x21U] = 0U;
+      act[0x1daU] = 2U;
+      *reinterpret_cast<int16_t*>(act + 0x1e2U) = 4;
+      *reinterpret_cast<int16_t*>(act + 0x1deU) = 6;
+      *reinterpret_cast<uint32_t*>(pw + 0x44U) = 100U;
+      CL_Legion_FlawedSp1_00460590(act);
+      assert(act[0x1daU] == 3U); // must enter barrier-active case 3, NOT premature case 5
+      *reinterpret_cast<uint32_t*>(pw + 0x44U) = 10U;
+      *reinterpret_cast<uint16_t*>(act + 0x6a6U) = 60U;
+      CL_Legion_FlawedSp1_00460590(act);
+      assert(act[0x1daU] == 4U);
+    }
+
+    // (5) CL_Legion_BlasphemySp2_00461c10: case 13 returns to idle (state 0)
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      act[0x1df7U] = 0x10U;
+      act[0x1daU] = 13U;
+      CL_Legion_BlasphemySp2_00461c10(act);
+      assert(act[0x1df7U] == 0U);
+    }
+
+    // (6) CL_Player_SubstateTickDispatch: must NOT spuriously decrement 0x00ad2e9c
+    {
+      msd[0x00ad2e9cU - 0x00ad2a38U] = 7U;
+      const uint8_t saved_p0_f9 = p0[0x1df9U];
+      p0[0x1df9U] = 0xffU; // out-of-range substate -> safe no-op
+      CL_Player_SubstateTickDispatch(p0);
+      assert(msd[0x00ad2e9cU - 0x00ad2a38U] == 7U);
+      p0[0x1df9U] = saved_p0_f9;
+    }
+
+    // (7) Thanatos CL_Legion_FollowTick (0x00457b80, all 4 forms 0x27..0x2a):
+    // case 4 with frame != 25 MUST fall through into case 5 -> case 6 -> case 7 freeing actor & clearing 0x00ad2e8d!
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      const uint32_t h = CL_Handle_Alloc(act);
+      *reinterpret_cast<uint32_t*>(act + 0x00U) = h;
+      act[0x21U] = 0U;
+      act[0x1daU] = 4U;
+      *reinterpret_cast<int16_t*>(act + 0x6a8U) = 3; // != 25 (would hang forever before fix!)
+      msd[0x00ad2e8dU - 0x00ad2a38U] = 0x01U;
+      CL_Legion_FollowTick(act);
+      assert(act[0x1daU] == 6U); // fell through case 4 -> case 5 -> armed fadeout case 6
+      for (int i = 0; i < 40 && msd[0x00ad2e8dU - 0x00ad2a38U] != 0U; ++i) {
+        CL_Legion_FollowTick(act);
+      }
+      assert(msd[0x00ad2e8dU - 0x00ad2a38U] == 0x00U);
+      assert(CL_Handle_Resolve(h) == nullptr);
+    }
+
+    // (8) Malice CL_Legion_MaliceSp8_0045f9d0: case 3 with tgt==nullptr (target died mid-windup) MUST advance to case 4
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      act[0x1df6U] = 1U; // skip fall check
+      act[0x1daU] = 3U;
+      *reinterpret_cast<uint32_t*>(act + 0x284U) = 0U; // dead/cleared target
+      *reinterpret_cast<int16_t*>(act + 0x1dcU) = 1;
+      *reinterpret_cast<float*>(act + 0x744U) = 0.25f;
+      *reinterpret_cast<float*>(act + 0x1dd8U) = 0.1f;
+      msd[0x00ad2e9bU - 0x00ad2a38U] = 1U; // skip Unk0047e450
+      CL_Legion_MaliceSp8_0045f9d0(act);
+      assert(act[0x1daU] == 4U);
+      assert(fabsf(*reinterpret_cast<const float*>(act + 0x744U) - 0.35f) < 0.01f);
+      assert(fabsf(*reinterpret_cast<const float*>(act + 0x1dd4U) - 0.35f) < 0.01f);
+    }
+
+    // (9) Blasphemy/Bomb CL_Legion_ClawSp1_00463610: rising bomb hitting raised ledge (floor_y < start_y - 96) detonates (case 4)
+    {
+      alignas(16) uint8_t act[0x2000]{};
+      const int16_t saved_p0_1e94 = *reinterpret_cast<const int16_t*>(p0 + 0x1e94U);
+      *reinterpret_cast<int16_t*>(p0 + 0x1e94U) = 2; // kicked state
+      act[0x1daU] = 3U;
+      act[0x18eU] = 0U;
+      *reinterpret_cast<uint16_t*>(act + 0x1e02U) = 0U;
+      *reinterpret_cast<float*>(act + 0x1f8U) = -2.0f; // rising
+      *reinterpret_cast<float*>(act + 0x268U) = 0.0f;  // start_y
+      *reinterpret_cast<float*>(act + 0x240U) = -120.0f; // raised ledge (< start_y - 96)
+      *reinterpret_cast<float*>(act + 0x754U) = -50.0f;
+      CL_Legion_ClawSp1_00463610(act);
+      assert(act[0x1daU] == 4U); // detonates immediately!
+      *reinterpret_cast<int16_t*>(p0 + 0x1e94U) = saved_p0_1e94;
+    }
+
+    // (10) Hatred Assist high-mass descriptor 0x005c8a18 & Blasphemy phase descriptor 0x005c8ee8 registered
+    {
+      const uint32_t* d21 = static_cast<const uint32_t*>(CL_Enemy_GetRelocatedDescByVa(0x005c8a18U));
+      const uint32_t* d26 = static_cast<const uint32_t*>(CL_Enemy_GetRelocatedDescByVa(0x005c8ee8U));
+      assert(d21 != nullptr && d21[31] == 0x460ca000U); // 9000.0f mass
+      assert(d26 != nullptr && d26[31] == 0x460ca000U && d26[40] == 8U);
+    }
+
+    // Restore globals
+    msd[0x00ad2e8dU - 0x00ad2a38U] = saved_8d;
+    msd[0x00ad2e9cU - 0x00ad2a38U] = saved_9c;
+    *reinterpret_cast<uint32_t*>(msd + (0x00ad6160U - 0x00ad2a38U)) = saved_head;
+    *reinterpret_cast<uint32_t*>(pw + 0x44U) = saved_pw44;
+    memcpy(mc, saved_mc38, sizeof(saved_mc38));
+    printf("[test] R17 (Guilt Sp1 case6, GuiltSp7 facing, HatredSpDisp[12]/0x5c8a18, MaliceSp8 dead-tgt, FlawedSp1 barrier, BlasphemySp2 case13, ClawSp1 cliff-detonate, Thanatos FollowTick case4) OK!\n");
   }
 
   test_ch2_regressions();

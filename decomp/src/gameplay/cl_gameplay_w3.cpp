@@ -38282,13 +38282,14 @@ extern "C" void CL_CDECL CL_Enemy_AcquireTarget00462520(void* actor_v) {
     std::memcpy(actor + 0x284U, lock_act, 4U);
     return;
   }
-  CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 96.0f, -1.0f);
-  const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
-  uint32_t cand_h = 0U;
-  std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
-  const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
-  if (cand != nullptr) { // 0x462563: test %eax,%eax; je 0x462578
-    std::memcpy(actor + 0x284U, cand, 4U);
+  if (CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 96.0f, -1.0f) != 0U) {
+    const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
+    uint32_t cand_h = 0U;
+    std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
+    const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
+    if (cand != nullptr) { // 0x462563: test %eax,%eax; je 0x462578
+      std::memcpy(actor + 0x284U, cand, 4U);
+    }
   }
 }
 
@@ -38332,8 +38333,8 @@ extern "C" void CL_CDECL CL_Boss_WaitAcquireTarget00465f80(void* actor_v) {
     }
   }
   uint8_t* pwork = CL_GLOBAL_PTR(uint8_t, g_PlayerWorkVars, 0x00681320);
-  const int16_t k4 = 4;
-  std::memcpy(pwork + (0x006814ccU - 0x00681320U), &k4, 2U);
+  const int32_t k4 = 4;
+  std::memcpy(pwork + (0x006814ccU - 0x00681320U), &k4, 4U);
   actor[0x1db] = 0U;
   const uint32_t cb_h = cl_ptr32_encode(reinterpret_cast<void*>(&CL_Thanatos_StrikeAttackSub));
   std::memcpy(actor + 0x1c8U, &cb_h, 4U);
@@ -38824,19 +38825,20 @@ extern "C" void CL_CDECL CL_Legion_ChaseTarget0045a4c0(void* actor_v) {
     uint32_t tgt_h = 0U;
     std::memcpy(&tgt_h, actor + 0x284U, 4U);
     if (tgt_h == 0U) {
-      CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f);
-      const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
-      uint32_t cand_h = 0U;
-      std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
-      const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
-      if (cand != nullptr) { // 0x45a4d2: test %eax,%eax; jne 0x45a65b
-        const uint16_t zero16 = 0U;
-        const int16_t k120 = 0x78;
-        std::memcpy(actor + 0x1e02U, &zero16, 2U);
-        std::memcpy(actor + 0x284U, cand, 4U);
-        std::memcpy(actor + 0x1e0U, &k120, 2U);
-        CL_Unk0045a240(actor);
-        return;
+      if (CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f) != 0U) {
+        const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
+        uint32_t cand_h = 0U;
+        std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
+        const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
+        if (cand != nullptr) { // 0x45a4d2: test %eax,%eax; jne 0x45a65b
+          const uint16_t zero16 = 0U;
+          const int16_t k120 = 0x78;
+          std::memcpy(actor + 0x1e02U, &zero16, 2U);
+          std::memcpy(actor + 0x284U, cand, 4U);
+          std::memcpy(actor + 0x1e0U, &k120, 2U);
+          CL_Unk0045a240(actor);
+          return;
+        }
       }
       CL_Unk0045a240(actor);
       return;
@@ -39103,17 +39105,18 @@ extern "C" void CL_CDECL CL_Legion_MeleeChase00458ae0(void* actor_v) {
   uint32_t tgt_h = 0U;
   std::memcpy(&tgt_h, actor + 0x284U, 4U);
   if (tgt_h == 0U) {
-    CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f);
-    const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
-    uint32_t cand_h = 0U;
-    std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
-    const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
-    if (cand != nullptr) { // 0x458b2a: test %eax,%eax; je 0x458b50
-      const int16_t k100 = 100;
-      std::memcpy(actor + 0x1e0U, &k100, 2U);
-      std::memcpy(actor + 0x284U, cand, 4U);
-      CL_Unk00458cb0(actor);
-      return;
+    if (CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f) != 0U) {
+      const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
+      uint32_t cand_h = 0U;
+      std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
+      const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
+      if (cand != nullptr) { // 0x458b2a: test %eax,%eax; je 0x458b50
+        const int16_t k100 = 100;
+        std::memcpy(actor + 0x1e0U, &k100, 2U);
+        std::memcpy(actor + 0x284U, cand, 4U);
+        CL_Unk00458cb0(actor);
+        return;
+      }
     }
   } else {
     uint8_t* tgt = static_cast<uint8_t*>(CL_Handle_Resolve(tgt_h));
@@ -39833,8 +39836,8 @@ extern "C" void CL_CDECL CL_Legion_BeamAttackState004609f0(void* actor_v) {
       [[fallthrough]];
     }
     case 2U: {
-      const uint32_t zero = 0U;
-      std::memcpy(menu + (0x00ad2ea4U - 0x00ad2a38U), &zero, 4U);
+      const uint16_t zero16 = 0U;
+      std::memcpy(menu + (0x00ad2ea4U - 0x00ad2a38U), &zero16, 2U);
       if (actor[0x1e88] == 3U) {
         CL_Cpc_SetMotionClip(actor, 0x206U);
         if (actor[0x1e89] != 0U) {
@@ -41750,16 +41753,17 @@ extern "C" void CL_CDECL CL_Legion_BeamAutoChaseTick00460ec0(void* actor_v) {
   }
   const uint32_t tgt_h = *reinterpret_cast<const uint32_t*>(actor + 0x284);
   if (tgt_h == 0U) {
-    CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f);
-    const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
-    uint32_t cand_h = 0U;
-    std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
-    const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
-    if (cand != nullptr) { // 0x460ed2: test %eax,%eax; jne 0x46103f
-      *reinterpret_cast<int16_t*>(actor + 0x1e0) = 0x50;
-      *reinterpret_cast<uint32_t*>(actor + 0x284) = *cand;
-      CL_Unk00461050(actor);
-      return;
+    if (CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f) != 0U) {
+      const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
+      uint32_t cand_h = 0U;
+      std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
+      const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
+      if (cand != nullptr) { // 0x460ed2: test %eax,%eax; jne 0x46103f
+        *reinterpret_cast<int16_t*>(actor + 0x1e0) = 0x50;
+        *reinterpret_cast<uint32_t*>(actor + 0x284) = *cand;
+        CL_Unk00461050(actor);
+        return;
+      }
     }
   } else {
     uint8_t* tgt = static_cast<uint8_t*>(CL_Handle_Resolve(tgt_h));
@@ -41938,13 +41942,14 @@ extern "C" void CL_CDECL CL_Legion_BeamAttackEntry00460920(void* actor_v) {
       CL_Cpc_SetMotionClipBlend(actor, 0xcU, 0x14U);
     } else {
       *reinterpret_cast<uint32_t*>(actor + 0x284) = 0U;
-      CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f);
-      const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
-      uint32_t cand_h = 0U;
-      std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
-      const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
-      if (cand != nullptr) { // 0x46092e: test %eax,%eax; jne 0x4609e9
-        *reinterpret_cast<uint32_t*>(actor + 0x284) = *cand;
+      if (CL_Combat_FindTargetInRangeIfTileValid(actor, 0.01f, 64.0f, -1.0f) != 0U) {
+        const uint8_t* vis = CL_GLOBAL_PTR(uint8_t, g_WallColScratch, 0x00b1db48);
+        uint32_t cand_h = 0U;
+        std::memcpy(&cand_h, vis + (0x00b1db90U - 0x00b1db48U), 4U);
+        const uint32_t* cand = cl_ptr32_decode<const uint32_t>(cand_h);
+        if (cand != nullptr) { // 0x46092e: test %eax,%eax; jne 0x4609e9
+          *reinterpret_cast<uint32_t*>(actor + 0x284) = *cand;
+        }
       }
       uint32_t lock_h = 0U;
       std::memcpy(&lock_h, menu + (0x00ad2ea0U - 0x00ad2a38U), 4U);

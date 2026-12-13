@@ -38,6 +38,7 @@ using namespace cl_decomp;
 extern "C" {
 void*    CL_CDECL CL_Handle_Resolve(uint32_t handle);
 void*    CL_CDECL CL_Legion_GetActorDesc(uint16_t slot_id);
+void*    CL_CDECL CL_Enemy_GetRelocatedDescByVa(uint32_t va);
 void     CL_CDECL CL_Enemy_TickMain(void* actor);
 void     CL_CDECL CL_Enemy_TickCore_004779e0(void* actor);
 void     CL_CDECL CL_Enemy_FreeAndDrop(void* actor);
@@ -68,6 +69,7 @@ uint32_t CL_CDECL CL_Enemy_CheckLedgeHeight(const void* actor);
 int32_t  CL_CDECL CL_Stage_CheckWall(float* out_pos, const float* pos_orig, const float* pos_target, const float* wall_params);
 uint64_t CL_CDECL CL_Stage_EvalFloor(float* floor_out, const float* pos);
 uint32_t CL_CDECL CL_Squad_FormationAdvance(void* actor_obj, float max_dist_sq, uint32_t follow_flag);
+uint32_t CL_CDECL CL_Squad_AutoSelectTarget(uint8_t* unit);
 uint32_t CL_CDECL CL_Combat_FindTargetInRangeIfTileValid(uint8_t* act, float min_range, float max_range, float half_fov);
 void     CL_CDECL CL_Squad_SetUnitCooldownAndClearTarget(uint8_t* unit);
 void     CL_CDECL CL_Squad_TeleportNextToPlayer(void* actor_obj);
@@ -661,8 +663,8 @@ extern "C" void CL_CDECL CL_Legion_Grab0045c370(void* actor_v, uint8_t* rec) {
   wr_u16(act, 0x1e08U, 0xffffU);
   switch (act[0x1db]) {
     case 0: {
-      float floor_out[4] = {};
-      const uint64_t f_res = CL_Stage_EvalFloor(floor_out, reinterpret_cast<const float*>(act + 0x750U));
+      const uint64_t f_res = CL_Stage_EvalFloor(
+          reinterpret_cast<float*>(act + 0x234U), reinterpret_cast<const float*>(act + 0x750U));
       wr_u32(act, 0x1de8U, static_cast<uint32_t>(f_res & 0xffffffffULL));
       wr_u32(act, 0x1decU, static_cast<uint32_t>((f_res >> 32U) & 0xffffffffULL));
       CL_Vec3_SetLen(reinterpret_cast<float*>(act + 0x234U),
@@ -1310,8 +1312,8 @@ extern "C" void CL_CDECL CL_Legion_MaliceSp7_0045f760(void* actor_v) {
       wr_f32(act, 0x1dd8U, 0.0f);
       if (tgt) {
         float diff[4] = {};
-        CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(tgt + 0x750U),
-                         reinterpret_cast<const float*>(act + 0x750U));
+        CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
+                         reinterpret_cast<const float*>(tgt + 0x750U));
         diff[1] = 0.0f;
         float aim = rd_f32(act, 0x744U);
         if (CL_Vec3_LengthProxy(diff) > 1.0f) {
@@ -1378,14 +1380,14 @@ extern "C" void CL_CDECL CL_Legion_MaliceSp8_0045f9d0(void* actor_v) {
       CL_Cpc_SetMotionClipBlend(act, 0x204U, 20U);
       {
         float diff[4] = {};
-        CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(tgt + 0x750U),
-                         reinterpret_cast<const float*>(act + 0x750U));
+        CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
+                         reinterpret_cast<const float*>(tgt + 0x750U));
         diff[1] = 0.0f;
         const float tyaw = clamp_pi_and_abs_check(diff, rd_f32(act, 0x744U));
         const uint8_t* tdesc = cl_ptr32_decode<const uint8_t>(rd_u32(tgt, 0x1dc8U));
         const float aim_y = (tdesc ? rd_f32(tdesc, 0x74U) : 0.0f) * 0.5f + rd_f32(tgt, 0x754U);
         wr_f32(act, 0x270U, 1.0f);
-        wr_f32(act, 0x264U, rd_f32(tgt, 0x750U) - std::sin(tyaw) * 128.0f);
+        wr_f32(act, 0x264U, rd_f32(act, 0x750U) - std::sin(tyaw) * 128.0f);
         wr_f32(act, 0x268U, aim_y);
         wr_f32(act, 0x26cU, rd_f32(act, 0x758U) - std::cos(tyaw) * 128.0f);
         const float dy = wrap_pi(tyaw - rd_f32(act, 0x744U));
@@ -1401,7 +1403,7 @@ extern "C" void CL_CDECL CL_Legion_MaliceSp8_0045f9d0(void* actor_v) {
       act[0x1da] = 3U;
       return;
     }
-    case 3:
+    case 3: {
       if (tgt) {
         const uint8_t* root_bn = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x314U));
         float v38[4] = {};
@@ -1422,21 +1424,19 @@ extern "C" void CL_CDECL CL_Legion_MaliceSp8_0045f9d0(void* actor_v) {
         float xz_d = CL_Vec3_LengthProxy(aim);
         float pv[4] = { xz_d, aim[1], 0.0f, 0.0f };
         wr_f32(act, 0x740U, wrap_pi(CL_Vec2_Atan2YX(pv)));
-        wr_f32(act, 0x264U, v48[0]);
-        wr_f32(act, 0x268U, v48[1]);
-        wr_f32(act, 0x26cU, v48[2]);
-        wr_f32(act, 0x270U, v48[3]);
-        const float ny = wrap_pi(rd_f32(act, 0x744U) + rd_f32(act, 0x1dd8U));
-        wr_f32(act, 0x278U, ny);
-        wr_f32(act, 0x744U, ny);
-        const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1dcU) - 1);
-        wr_i16(act, 0x1dcU, t);
-        if (t <= 0) {
-          CL_Cpc_SetMotionClipBlend(act, 0x200U, 10U);
-          act[0x1da] = 4U;
-        }
+      }
+      // 0x0045fd1a..0x0045fd8c: always turn, count down, and advance to case 4 even if tgt died.
+      const float ny = wrap_pi(rd_f32(act, 0x744U) + rd_f32(act, 0x1dd8U));
+      wr_f32(act, 0x744U, ny);
+      wr_f32(act, 0x1dd4U, ny);
+      const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1dcU) - 1);
+      wr_i16(act, 0x1dcU, t);
+      if (t <= 0) {
+        CL_Cpc_SetMotionClipBlend(act, 0x200U, 10U);
+        act[0x1da] = 4U;
       }
       return;
+    }
     case 4:
       if (rd_i16(act, 0x6a8U) == 2) {
         CL_Proj_SpawnHomingTrail(reinterpret_cast<uint32_t*>(act),
@@ -1523,12 +1523,12 @@ extern "C" void CL_CDECL CL_Legion_GuiltSp1_004586b0(void* actor_v) {
       const uint8_t* desc = static_cast<const uint8_t*>(CL_Legion_GetActorDesc(rd_u16(act, 0x1ceU)));
       const float* wall_p = desc ? reinterpret_cast<const float*>(desc + 0x90U) : nullptr;
       float checked[4] = {};
-      CL_Stage_CheckWall(checked, reinterpret_cast<const float*>(act + 0x750U), target_pt, wall_p);
+      CL_Stage_CheckWall(checked, cpos, target_pt, wall_p);
       CL_Vec4_Copy(act + 0x750U, checked);
       CL_Vec4_Copy(act + 0x224U, checked);
 
       float dv[4] = {};
-      CL_Vec4_SubProxy(dv, cpos, checked);
+      CL_Vec4_SubProxy(dv, checked, cpos);
       dv[1] = 0.0f;
       if (CL_Vec3_LengthProxy(dv) > 2.0f) {
         wr_f32(act, 0x744U, clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U)));
@@ -1540,7 +1540,8 @@ extern "C" void CL_CDECL CL_Legion_GuiltSp1_004586b0(void* actor_v) {
       return;
     }
     case 2:
-      if (rd_i16(act, 0x6a8U) >= 0x1e) {
+      if (rd_i16(act, 0x6a8U) < 0x1e) return;
+      {
         const int16_t nx = static_cast<int16_t>(rd_i16(act, 0x1dcU) + 1);
         wr_i16(act, 0x1dcU, nx);
         const int16_t max_c = static_cast<int16_t>(mc_u8()[0x2cU] & 0x0fU);
@@ -1549,20 +1550,15 @@ extern "C" void CL_CDECL CL_Legion_GuiltSp1_004586b0(void* actor_v) {
           return;
         }
         act[0x1da] = 3U;
-        [[fallthrough]];
-      } else {
-        return;
       }
+      [[fallthrough]];
     case 3:
-      if (rd_i16(act, 0x6a8U) >= 0x32) {
-        act[0x900] = 0x80U;
-        wr_i16(act, 0x1deU, 6);
-        wr_i16(act, 0x1e2U, 0x80);
-        act[0x1da] = 5U;
-        [[fallthrough]];
-      } else {
-        return;
-      }
+      if (rd_i16(act, 0x6a8U) < 0x32) return;
+      act[0x900] = 0x80U;
+      wr_i16(act, 0x1deU, 6);
+      wr_i16(act, 0x1e2U, 0x80);
+      act[0x1da] = 5U;
+      [[fallthrough]];
     case 5: {
       const int16_t alpha = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1deU));
       wr_i16(act, 0x1e2U, alpha);
@@ -1575,10 +1571,11 @@ extern "C" void CL_CDECL CL_Legion_GuiltSp1_004586b0(void* actor_v) {
       return;
     }
     case 4:
+    default:
+      // 0x004586c9..0x004586cc (cmp eax, 5; ja 0x4589a4) & jump table [4] = 0x4589a4:
+      // both case 4 and case 6 (set by case 5 on fade completion) free the actor and clear lock_8d.
       CL_Enemy_FreeAndDrop(act);
       set_legion_active_mask(act, false);
-      return;
-    default:
       return;
   }
 }
@@ -1609,8 +1606,8 @@ extern "C" void CL_CDECL CL_Legion_GuiltSp7_00459310(void* actor_v) {
     uint8_t* tgt = static_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(act, 0x284U)));
     if (tgt) {
       float dv[4] = {};
-      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                       reinterpret_cast<const float*>(act + 0x750U));
+      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(tgt + 0x750U));
       dv[1] = 0.0f;
       if (CL_Vec3_LengthProxy(dv) > 1.0f) {
         const float y = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
@@ -1673,8 +1670,8 @@ extern "C" void CL_CDECL CL_Legion_GuiltSp8_00459430(void* actor_v) {
         return;
       }
       float dv[4] = {};
-      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                       reinterpret_cast<const float*>(act + 0x750U));
+      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(tgt + 0x750U));
       dv[1] = 0.0f;
       const float ty = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
       wr_f32(act, 0x278U, ty);
@@ -1692,8 +1689,8 @@ extern "C" void CL_CDECL CL_Legion_GuiltSp8_00459430(void* actor_v) {
     case 3: {
       if (rd_i16(act, 0x6a8U) < 10 && tgt != nullptr) {
         float dv[4] = {};
-        CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                         reinterpret_cast<const float*>(act + 0x750U));
+        CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                         reinterpret_cast<const float*>(tgt + 0x750U));
         dv[1] = 0.0f;
         if (CL_Vec3_LengthProxy(dv) > 1.0f) {
           const float y = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
@@ -1757,12 +1754,20 @@ extern "C" void CL_CDECL CL_Legion_HatredSp0_00459b40(void* actor_v) {
       act[0x1df6] = 1U;
       set_legion_active_mask(act, true);
       CL_Legion_DisableBoneTextures(act, 3U);
-      reset_actor_desc_handles(act, 0x21U);
+      {
+        uint8_t* hdesc = static_cast<uint8_t*>(CL_Enemy_GetRelocatedDescByVa(0x005c8a18U));
+        if (hdesc) {
+          wr_u32(act, 0x1dc8U, cl_ptr32_encode(hdesc));
+          wr_u32(act, 0x1e28U, cl_ptr32_encode(hdesc + 0x70U));
+        } else {
+          reset_actor_desc_handles(act, 0x21U);
+        }
+      }
       wr_f32(act, 0x744U, rd_f32(p0_u8(), 0x744U));
       wr_i16(act, 0x190U, 0);
       act[0x900] = 1U;
       wr_i16(act, 0x1e2U, 1);
-      wr_i16(act, 0x1dcU, 0xc);
+      wr_i16(act, 0x1deU, 0xc);
       wr_u32(act, 0x158U, 0U);
       wr_u32(act, 0x1b4U, 0U);
       act[0x188] = 1U;
@@ -1772,7 +1777,7 @@ extern "C" void CL_CDECL CL_Legion_HatredSp0_00459b40(void* actor_v) {
       [[fallthrough]];
     }
     case 1: {
-      int16_t alpha = static_cast<int16_t>(rd_i16(act, 0x1e2U) + rd_i16(act, 0x1dcU));
+      int16_t alpha = static_cast<int16_t>(rd_i16(act, 0x1e2U) + rd_i16(act, 0x1deU));
       if (alpha > 0x80) alpha = 0x80;
       wr_i16(act, 0x1e2U, alpha);
       act[0x900] = static_cast<uint8_t>(alpha);
@@ -1788,11 +1793,11 @@ extern "C" void CL_CDECL CL_Legion_HatredSp0_00459b40(void* actor_v) {
       act[0x188] = 0U;
       act[0x900] = 0x80U;
       wr_i16(act, 0x1e2U, 0x80);
-      wr_i16(act, 0x1dcU, 6);
+      wr_i16(act, 0x1deU, 6);
       act[0x1da] = 4U;
       [[fallthrough]];
     case 4: {
-      int16_t alpha = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1dcU));
+      int16_t alpha = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1deU));
       if (alpha < 1) {
         alpha = 1;
         act[0x1e10] = 2U;
@@ -1822,8 +1827,8 @@ extern "C" void CL_CDECL CL_Legion_HatredSp6_0045d460(void* actor_v) {
       wr_f32(act, 0x1dd8U, 0.0f);
       if (tgt) {
         float diff[4] = {};
-        CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(tgt + 0x750U),
-                         reinterpret_cast<const float*>(act + 0x750U));
+        CL_Vec4_SubProxy(diff, reinterpret_cast<const float*>(act + 0x750U),
+                         reinterpret_cast<const float*>(tgt + 0x750U));
         diff[1] = 0.0f;
         const float aim = clamp_pi_and_abs_check(diff, rd_f32(act, 0x744U));
         const float dy = wrap_pi(aim - rd_f32(act, 0x744U));
@@ -1907,13 +1912,9 @@ extern "C" void CL_CDECL CL_Legion_HatredSp9_0045d870(void* actor_v) {
   uint8_t* tgt = static_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(act, 0x284U)));
   uint8_t* lock_tgt = static_cast<uint8_t*>(CL_Handle_Resolve(rd_u32(menu_slot_u8(0x00ad2ea0U), 0U)));
   if (CL_Player_CheckFall(act) != 0U) {
-    CL_Squad_SetUnitCooldownAndClearTarget(act);
-    CL_Actor_SetState(act, 0U);
     return;
   }
   if (CL_Squad_FormationAdvance(act, 1024.0f, 1U) != 0U) {
-    CL_Squad_SetUnitCooldownAndClearTarget(act);
-    CL_Actor_SetState(act, 0U);
     return;
   }
   if (lock_tgt != nullptr) tgt = lock_tgt;
@@ -1936,13 +1937,15 @@ extern "C" void CL_CDECL CL_Legion_HatredSp9_0045d870(void* actor_v) {
         CL_Actor_SetState(act, 0U);
         return;
       }
-      const int16_t rem = static_cast<int16_t>(rd_i16(act, 0x1e0U) - 1);
+      int16_t rem = static_cast<int16_t>(rd_i16(act, 0x1e0U) - 1);
       wr_i16(act, 0x1e0U, rem);
       if (CL_Enemy_IsSpecialAerialType(tgt) != 0U) {
         if (rem <= 0) {
           act[0x1db] = 2U;
+          return;
         }
-        return;
+        rem = static_cast<int16_t>(rem - 1);
+        wr_i16(act, 0x1e0U, rem);
       }
       if (rem <= 0) {
         act[0x1db] = 2U;
@@ -1953,8 +1956,8 @@ extern "C" void CL_CDECL CL_Legion_HatredSp9_0045d870(void* actor_v) {
         return;
       }
       float dv[4] = {};
-      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                       reinterpret_cast<const float*>(act + 0x750U));
+      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(tgt + 0x750U));
       dv[1] = 0.0f;
       const float ty = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
       wr_f32(act, 0x278U, ty);
@@ -1974,8 +1977,8 @@ extern "C" void CL_CDECL CL_Legion_HatredSp9_0045d870(void* actor_v) {
       wr_i16(act, 0x1e0U, 10);
       if (tgt != nullptr) {
         float dv[4] = {};
-        CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                         reinterpret_cast<const float*>(act + 0x750U));
+        CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                         reinterpret_cast<const float*>(tgt + 0x750U));
         dv[1] = 0.0f;
         const float ty = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
         wr_f32(act, 0x1e60U, ty);
@@ -1994,10 +1997,10 @@ extern "C" void CL_CDECL CL_Legion_HatredSp9_0045d870(void* actor_v) {
       const int16_t fr = rd_i16(act, 0x6a8U);
       if (clip_id == 0x24eU) {
         if (fr == 0x14) CL_Legion_EnableBoneTextures(act, 2U);
-        if (fr == 0x3c) CL_Legion_DisableBoneTextures(act, 1U);
+        if (fr == 0x3c) CL_Legion_DisableBoneTextures(act, 2U);
       } else if (clip_id == 0x250U) {
         if (fr == 1) CL_Legion_EnableBoneTextures(act, 2U);
-        if (fr == 0x32) CL_Legion_DisableBoneTextures(act, 1U);
+        if (fr == 0x32) CL_Legion_DisableBoneTextures(act, 2U);
       } else if (clip_id == 0x252U) {
         if (fr == 10) CL_Legion_EnableBoneTextures(act, 1U);
         if (fr == 0x28) CL_Legion_DisableBoneTextures(act, 1U);
@@ -2114,13 +2117,14 @@ extern "C" void CL_CDECL CL_Legion_HatredSp10_0045dd70(void* actor_v) {
 extern "C" void CL_CDECL CL_Legion_HatredHit2_0045e020(void* actor_v) {
   uint8_t* act = static_cast<uint8_t*>(actor_v);
   if (menu_slot_u8(0x00ad2e8dU)[0] == 0U) {
-    static const FnLegionSub kHit1[10] = {
-      CL_Enemy_Hit0_Init, CL_Enemy_Hit1_Init, CL_Enemy_Hit2_Init, CL_Enemy_Hit3_Init,
-      CL_Enemy_Hit4_Init, CL_Enemy_Hit5_Init, CL_Enemy_Hit6_Init, CL_Enemy_Hit7_Init,
-      CL_Enemy_Hit8_Init, CL_Enemy_Hit9_Init,
+    // 0x0045e037: table 0x00594528 -> CL_Enemy_Hit0..9_Tick
+    static const FnLegionSub kHitTick[10] = {
+      CL_Enemy_Hit0_Tick, CL_Enemy_Hit1_Tick, CL_Enemy_Hit2_Tick, CL_Enemy_Hit3_Tick,
+      CL_Enemy_Hit4_Tick, CL_Enemy_Hit5_Tick, CL_Enemy_Hit6_Tick, CL_Enemy_Hit7_Tick,
+      CL_Enemy_Hit8_Tick, CL_Enemy_Hit9_Tick,
     };
     const uint8_t idx = act[0x1dfb];
-    if (idx < 10U) kHit1[idx](act);
+    if (idx < 10U) kHitTick[idx](act);
     return;
   }
   const int16_t cnt = rd_i16(act, 0x1dcU);
@@ -2139,13 +2143,14 @@ extern "C" void CL_CDECL CL_Legion_HatredHit2_0045e020(void* actor_v) {
 extern "C" void CL_CDECL CL_Legion_HatredHit1_0045e0a0(void* actor_v) {
   uint8_t* act = static_cast<uint8_t*>(actor_v);
   if (menu_slot_u8(0x00ad2e8dU)[0] == 0U) {
-    static const FnLegionSub kHit2[10] = {
-      CL_Enemy_Hit0_Tick, CL_Enemy_Hit1_Tick, CL_Enemy_Hit2_Tick, CL_Enemy_Hit3_Tick,
-      CL_Enemy_Hit4_Tick, CL_Enemy_Hit5_Tick, CL_Enemy_Hit6_Tick, CL_Enemy_Hit7_Tick,
-      CL_Enemy_Hit8_Tick, CL_Enemy_Hit9_Tick,
+    // 0x0045e0be: table 0x00594550 -> CL_Enemy_Hit0..9_Init
+    static const FnLegionSub kHitInit[10] = {
+      CL_Enemy_Hit0_Init, CL_Enemy_Hit1_Init, CL_Enemy_Hit2_Init, CL_Enemy_Hit3_Init,
+      CL_Enemy_Hit4_Init, CL_Enemy_Hit5_Init, CL_Enemy_Hit6_Init, CL_Enemy_Hit7_Init,
+      CL_Enemy_Hit8_Init, CL_Enemy_Hit9_Init,
     };
     const uint8_t idx = act[0x1dfb];
-    if (idx < 10U) kHit2[idx](act);
+    if (idx < 10U) kHitInit[idx](act);
     return;
   }
 
@@ -2168,36 +2173,43 @@ extern "C" void CL_CDECL CL_Legion_HatredHit1_0045e0a0(void* actor_v) {
   wr_u16(act, 0x1e08U, 0xffffU);
   act[0x900] = 0x80U;
   wr_u32(act, 0x284U, 0U);
-  if (attacker != nullptr && attacker[0x1e] == 0U && CL_Legion_CanCounterTarget(act, attacker) != 0U) {
-    act[0x188] = 1U;
-    attacker[0x188] = 1U;
-    act[0x194] = 1U;
-    attacker[0x194] = 1U;
+  if (attacker != nullptr && attacker[0x1e] == 0U) {
+    if (CL_Legion_CanCounterTarget(act, attacker) == 0U) {
+      act[0x1df9] = 9U;
+      CL_Actor_SetState(act, 0x10U);
+      return;
+    }
+    act[0x188] = 0U;
+    attacker[0x188] = 0U;
+    act[0x194] = 0U;
+    attacker[0x194] = 0U;
     attacker[0x1da] = 0xffU;
+    CL_Cpc_DisableLayer(act + 0x2e4U, 0U);
     CL_Cpc_DisableLayer(act + 0x2e4U, 1U);
-    CL_Cpc_DisableLayer(act + 0x2e4U, 1U);
-    CL_Cpc_DisableLayer(attacker + 0x2e4U, 1U);
+    CL_Cpc_DisableLayer(attacker + 0x2e4U, 0U);
     CL_Cpc_DisableLayer(attacker + 0x2e4U, 1U);
     float dv[4] = {};
     CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
                      reinterpret_cast<const float*>(attacker + 0x750U));
     dv[1] = 0.0f;
     if (CL_Vec3_LengthProxy(dv) > 0.009999999776482582f) {
-      const float ay = clamp_pi_and_abs_check(dv, rd_f32(attacker, 0x744U));
-      wr_f32(attacker, 0x744U, ay);
-      wr_f32(attacker, 0x1dd4U, ay);
+      float ay = CL_Vec3_Atan2XZ(dv);
+      if (ay < -kPi) ay = -kPi;
+      else if (ay > kPi) ay = kPi;
+      wr_f32(act, 0x744U, ay);
+      wr_f32(act, 0x1dd4U, ay);
     }
-    wr_u32(act, 0x1b4U, cl_ptr32_encode(attacker));
-    wr_u32(act, 0x158U, rd_u32(attacker, 0U));
-    attacker[0x1df6] = 1U;
+    wr_u32(attacker, 0x1b4U, cl_ptr32_encode(act));
+    wr_u32(attacker, 0x158U, rd_u32(act, 0U));
     act[0x1df6] = 1U;
-    wr_u16(attacker, 0x1e08U, 0xffffU);
+    attacker[0x1df6] = 1U;
     wr_u16(act, 0x1e08U, 0xffffU);
-    CL_Player_ZeroVel(act);
-    wr_i16(attacker, 0x1dcU, 10);
-    wr_u32(attacker, 0x284U, rd_u32(act, 0U));
+    wr_u16(attacker, 0x1e08U, 0xffffU);
+    CL_Player_ZeroVel(attacker);
+    wr_i16(act, 0x1dcU, 10);
+    wr_u32(act, 0x284U, rd_u32(attacker, 0U));
   }
-  if (rd_u32(attacker ? attacker : act, 0x284U) == 0U || attacker == nullptr) {
+  if (rd_u32(act, 0x284U) == 0U) {
     act[0x1df9] = 9U;
     CL_Actor_SetState(act, 0x10U);
   }
@@ -2213,25 +2225,26 @@ extern "C" void CL_CDECL CL_Legion_HatredTickMain0045e3b0(void* actor_v) {
   CL_Enemy_TickMain(act);
 }
 
-// 0x0045dfa0
+// 0x0045dfa0 (fn table 0x005c481c[12], clip table 0x005c484c[12])
 extern "C" void CL_CDECL CL_Legion_HatredSpDisp0045dfa0(void* actor_v) {
-  static const FnLegionSub kFns[11] = {
-    CL_Legion_HatredSp0_00459b40,
-    CL_Enemy_EnterChase0045a3d0,
-    CL_Enemy_SpWaitAnimEnd,
-    CL_Legion_Sp4_FadeOutThunk0045f2b0,
-    CL_Legion_Sp5_TeleportFadeThunk0045f2c0,
-    CL_Legion_GrabExecState0045d160,
-    CL_Legion_HatredSp6_0045d460,
-    CL_Enemy_FadeOutAndClearMask,
-    CL_Legion_HatredSp8_0045d780,
-    CL_Legion_HatredSp9_0045d870,
-    CL_Legion_HatredSp10_0045dd70,
+  static const FnLegionSub kFns[12] = {
+    &CL_Legion_SpawnHoldFloorTick2,          // 0x00463500
+    &CL_Legion_HatredSp0_00459b40,           // 0x00459b40
+    &CL_Enemy_EnterChase0045a3d0,            // 0x0045a3d0
+    &CL_Enemy_SpWaitAnimEnd,                 // 0x00477900
+    &CL_Legion_Sp4_FadeOutThunk0045f2b0,     // 0x0045f2b0
+    &CL_Legion_Sp5_TeleportFadeThunk0045f2c0,// 0x0045f2c0
+    &CL_Legion_GrabExecState0045d160,        // 0x0045d160
+    &CL_Legion_HatredSp6_0045d460,           // 0x0045d460
+    &CL_Enemy_FadeOutAndClearMask,           // 0x0045d6d0
+    &CL_Legion_HatredSp8_0045d780,           // 0x0045d780
+    &CL_Legion_HatredSp9_0045d870,           // 0x0045d870
+    &CL_Legion_HatredSp10_0045dd70,          // 0x0045dd70
   };
-  static const uint16_t kClips[11] = {
-    0x0224U, 0x0212U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x025eU, 0x0000U, 0x0000U, 0x0000U
+  static const uint16_t kClips[12] = {
+    0x0224U, 0x0212U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x0000U, 0x025eU, 0x0000U, 0x0000U, 0x0000U, 0x0000U
   };
-  legion_sp_dispatch_common(actor_v, kFns, kClips, 11U, false);
+  legion_sp_dispatch_common(actor_v, kFns, kClips, 12U, false);
 }
 
 // ===========================================================================
@@ -2252,6 +2265,8 @@ extern "C" void CL_CDECL CL_Legion_FlawedSp0_00460370(void* actor_v) {
       act[0x1df6] = 1U;
       act[0x1da] = 1U;
       wr_u32(act, 0x278U, rd_u32(act, 0x744U));
+      [[fallthrough]];
+    case 1:
       if (menu_slot_u8(0x00ad2e9bU)[0] == 0U) {
         if (act[0x716] != 0U) {
           act[0x1da] = 5U;
@@ -2261,8 +2276,6 @@ extern "C" void CL_CDECL CL_Legion_FlawedSp0_00460370(void* actor_v) {
         act[0x1da] = 6U;
         return;
       }
-      [[fallthrough]];
-    case 1:
       if (rd_i16(act, 0x6a8U) <= 0x1e || CL_Player_CheckFootGround(act) != 0U) return;
       {
         const uint8_t* desc = cl_ptr32_decode<const uint8_t>(rd_u32(act, 0x1dc8U));
@@ -2279,29 +2292,29 @@ extern "C" void CL_CDECL CL_Legion_FlawedSp0_00460370(void* actor_v) {
       return;
     case 2:
       CL_Player_ApplyVelThunk(act);
-      if (act[0x716] != 1U) {
+      if (act[0x716] != 0U) {
         CL_Cpc_SetMotionClip(act, 0x16U);
         act[0x1da] = 4U;
         return;
       }
       if (CL_Player_CheckFootGround(act) == 0U) return;
       wr_u32(act, 0x754U, rd_u32(act, 0x240U));
-      act[0x1df6] = 1U;
+      act[0x1df6] = 0U;
       CL_Player_ZeroVel(act);
       act[0x1da] = 5U;
       return;
     case 3:
+      act[0x1da] = 5U;
+      return;
+    case 4:
+      CL_Player_ApplyVelThunk(act);
+      if (CL_Player_CheckFootGround(act) == 0U) return;
+      wr_u32(act, 0x754U, rd_u32(act, 0x240U));
+      act[0x1df6] = 0U;
       CL_Player_ZeroVel(act);
-      if (CL_Player_CheckFootGround(act) != 0U) {
-        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
-        act[0x1df6] = 1U;
-        CL_Player_ZeroVel(act);
-        CL_Cpc_SetMotionClip(act, 0x18U);
-        CL_Sound_PlayActorCatSe(5U, 1, reinterpret_cast<const float*>(act + 0x750U), act);
-        act[0x1da] = 5U;
-      } else {
-        return;
-      }
+      CL_Cpc_SetMotionClip(act, 0x18U);
+      CL_Sound_PlayActorCatSe(5U, 1, reinterpret_cast<const float*>(act + 0x750U), act);
+      act[0x1da] = 5U;
       [[fallthrough]];
     case 5:
       if (CL_Player_CheckFall(act) != 0U) return;
@@ -2309,18 +2322,7 @@ extern "C" void CL_CDECL CL_Legion_FlawedSp0_00460370(void* actor_v) {
       act[0x1da] = 6U;
       [[fallthrough]];
     case 6:
-      CL_Actor_SetState(act, 1U);
-      return;
-    case 4:
-      CL_Player_ApplyVelThunk(act);
-      if (CL_Player_CheckFootGround(act) != 0U) {
-        wr_u32(act, 0x754U, rd_u32(act, 0x240U));
-        act[0x1df6] = 1U;
-        CL_Player_ZeroVel(act);
-        CL_Cpc_SetMotionClip(act, 0x18U);
-        CL_Sound_PlayActorCatSe(5U, 1, reinterpret_cast<const float*>(act + 0x750U), act);
-        act[0x1da] = 5U;
-      }
+      CL_Actor_SetState(act, 0U);
       return;
     default:
       return;
@@ -2358,31 +2360,24 @@ extern "C" void CL_CDECL CL_Legion_FlawedSp1_00460590(void* actor_v) {
       {
         const int32_t rem_fr = static_cast<int32_t>(rd_u16(act, 0x6a6U)) - static_cast<int32_t>(rd_i16(act, 0x6a8U));
         const int16_t fade_step = (rem_fr != 0) ? static_cast<int16_t>(0x80 / rem_fr) : 0x80;
+        act[0x900] = 0x80U;
         wr_i16(act, 0x1e2U, 0x80);
         wr_i16(act, 0x1deU, fade_step);
-        const int16_t a = static_cast<int16_t>(0x80 - fade_step);
-        wr_i16(act, 0x1e2U, a);
         act[0x1da] = 2U;
-        if (a <= 1) {
-          wr_i16(act, 0x1e2U, 0);
-          act[0x1e10] = 2U;
-          act[0x1da] = 3U;
-          wr_u32(p0_u8(), 0x158U, 0U);
-          wr_u32(p0_u8(), 0x1b4U, 0U);
-        }
-        act[0x900] = static_cast<uint8_t>(rd_u16(act, 0x1e2U));
       }
-      return;
+      [[fallthrough]];
     case 2: {
-      int16_t a = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1deU));
+      // 0x004606c8..0x0046070b: fade down to barrier-active case 3 (NOT case 5).
+      const int16_t a = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1deU));
+      wr_i16(act, 0x1e2U, a);
       if (a <= 1) {
-        a = 0;
+        wr_i16(act, 0x1e2U, 0);
+        act[0x1e10] = 2U;
+        act[0x1da] = 3U;
         wr_u32(p0_u8(), 0x158U, 0U);
         wr_u32(p0_u8(), 0x1b4U, 0U);
-        act[0x1e10] = 2U;
-        act[0x1da] = 5U;
+        return;
       }
-      wr_i16(act, 0x1e2U, a);
       act[0x900] = static_cast<uint8_t>(a);
       return;
     }
@@ -2410,18 +2405,21 @@ extern "C" void CL_CDECL CL_Legion_FlawedSp1_00460590(void* actor_v) {
       if (rd_i16(act, 0x1e2U) > 0) {
         const int16_t t = static_cast<int16_t>(rd_i16(act, 0x1e0U) - 1);
         wr_i16(act, 0x1e0U, t);
-        if (t < 0) {
-          int16_t a = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1deU));
-          if (a <= 1) {
-            a = 0;
-            wr_u32(p0_u8(), 0x158U, 0U);
-            wr_u32(p0_u8(), 0x1b4U, 0U);
-          }
-          wr_i16(act, 0x1e2U, a);
-          act[0x1e10] = 2U;
+        if (t >= 0) {
+          act[0x900] = static_cast<uint8_t>(rd_u16(act, 0x1e2U));
+          return;
         }
+        const int16_t a = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1deU));
+        wr_i16(act, 0x1e2U, a);
+        if (a > 1) {
+          act[0x900] = static_cast<uint8_t>(a);
+          return;
+        }
+        wr_i16(act, 0x1e2U, 0);
+        wr_u32(p0_u8(), 0x158U, 0U);
+        wr_u32(p0_u8(), 0x1b4U, 0U);
       }
-      act[0x900] = static_cast<uint8_t>(rd_u16(act, 0x1e2U));
+      act[0x1e10] = 2U;
       return;
     }
     case 4: {
@@ -2495,8 +2493,8 @@ extern "C" void CL_CDECL CL_Legion_FlawedHit1_004614e0(void* actor_v) {
   }
   if (found != nullptr && found[0x1e] == 0U) {
     float dv[4] = {};
-    CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(found + 0x750U),
-                     reinterpret_cast<const float*>(act + 0x750U));
+    CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                     reinterpret_cast<const float*>(found + 0x750U));
     dv[1] = 0.0f;
     if (CL_Vec3_LengthProxy(dv) > 1.0f) {
       const float y = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
@@ -2555,7 +2553,7 @@ extern "C" void CL_CDECL CL_Legion_BlasphemySp0_00461800(void* actor_v) {
   wr_u16(act, 0x1e08U, 0U);
   CL_Legion_SteerYaw(act, 1);
   if (CL_Squad_FormationAdvance(act, 22500.0f, 0U) != 0U) return;
-  if (CL_Combat_FindTargetInRangeIfTileValid(act, 0.0f, 0.0f, 0.0f) != 0U) return;
+  if (CL_Squad_AutoSelectTarget(act) != 0U) return;
   wr_u16(act, 0x1e08U, 0x3cU);
   switch (act[0x1da]) {
     case 0:
@@ -2655,13 +2653,13 @@ extern "C" void CL_CDECL CL_Legion_BlasphemySp1_004619d0(void* actor_v) {
         wr_f32(act, 0x208U, rd_f32(act, 0x208U) * 0.30000001192092896f);
         act[0x900] = 0xffU;
         wr_i16(act, 0x1e2U, 0xff);
-        wr_i16(act, 0x1dcU, step);
+        wr_i16(act, 0x1deU, step);
         act[0x1da] = 3U;
       }
       [[fallthrough]];
     case 3: {
       CL_Player_ApplyVelThunk(act);
-      int16_t a = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1dcU));
+      int16_t a = static_cast<int16_t>(rd_i16(act, 0x1e2U) - rd_i16(act, 0x1deU));
       if (a <= 1) {
         wr_i16(act, 0x1e2U, 1);
         act[0x1e10] = 2U;
@@ -2867,6 +2865,10 @@ extern "C" void CL_CDECL CL_Legion_BlasphemySp2_00461c10(void* actor_v) {
         CL_Actor_SetState(act, 0U);
       }
       return;
+    case 13:
+      // 0x00462372 (jump table 0x00462384[13]): return to idle after case 11 sets act[0x1da] = 13.
+      CL_Actor_SetState(act, 0U);
+      return;
     default:
       return;
   }
@@ -2918,8 +2920,8 @@ extern "C" void CL_CDECL CL_Legion_BlasphemySp8_00462db0(void* actor_v) {
         return;
       }
       float dv[4] = {};
-      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                       reinterpret_cast<const float*>(act + 0x750U));
+      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(tgt + 0x750U));
       dv[1] = 0.0f;
       const float ty = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
       wr_f32(act, 0x278U, ty);
@@ -2945,8 +2947,8 @@ extern "C" void CL_CDECL CL_Legion_BlasphemySp8_00462db0(void* actor_v) {
     case 3:
       if (rd_i16(act, 0x6a8U) < 10 && tgt != nullptr) {
         float dv[4] = {};
-        CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                         reinterpret_cast<const float*>(act + 0x750U));
+        CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                         reinterpret_cast<const float*>(tgt + 0x750U));
         dv[1] = 0.0f;
         const float y = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
         wr_f32(act, 0x744U, y);
@@ -3012,7 +3014,13 @@ extern "C" void CL_CDECL CL_Legion_ClawSp1_00463610(void* actor_v) {
       const float py = rd_f32(p0_u8(), 0x744U);
       wr_f32(act, 0x1dd4U, py);
       wr_f32(act, 0x744U, py);
-      reset_actor_desc_handles(act, 0x26U);
+      uint8_t* pdesc = static_cast<uint8_t*>(CL_Enemy_GetRelocatedDescByVa(0x005c8ee8U));
+      if (pdesc) {
+        wr_u32(act, 0x1dc8U, cl_ptr32_encode(pdesc));
+        wr_u32(act, 0x1e28U, cl_ptr32_encode(pdesc + 0x70U));
+      } else {
+        reset_actor_desc_handles(act, 0x26U);
+      }
       act[0x188] = 0U;
       CL_Player_ZeroVel(act);
       act[0x1df6] = 1U;
@@ -3026,10 +3034,10 @@ extern "C" void CL_CDECL CL_Legion_ClawSp1_00463610(void* actor_v) {
       CL_TempMat_AddTranslation(reinterpret_cast<const float*>(p0_u8() + 0x750U));
       float target_pt[4] = {};
       CL_TempMat_TransformVec4W(target_pt, avec);
-      const uint8_t* desc = static_cast<const uint8_t*>(CL_Legion_GetActorDesc(0x26U));
+      const uint8_t* desc = pdesc ? pdesc : static_cast<const uint8_t*>(CL_Legion_GetActorDesc(0x26U));
       const float* wall_p = desc ? reinterpret_cast<const float*>(desc + 0x90U) : nullptr;
       float checked[4] = {};
-      CL_Stage_CheckWall(checked, reinterpret_cast<const float*>(act + 0x750U), target_pt, wall_p);
+      CL_Stage_CheckWall(checked, reinterpret_cast<const float*>(p0_u8() + 0x750U), target_pt, wall_p);
       CL_Vec4_Copy(act + 0x750U, checked);
       CL_Cpc_SetMotionClip(act, 0x212U);
       set_legion_active_mask(act, true);
@@ -3055,6 +3063,7 @@ extern "C" void CL_CDECL CL_Legion_ClawSp1_00463610(void* actor_v) {
     }
     case 2:
       CL_Cpc_SetMotionClip(act, 0x214U);
+      CL_Sound_PlayActorCatSe(0x17U, 1, reinterpret_cast<const float*>(act + 0x750U), act);
       act[0x188] = 0U;
       act[0x194] = 1U;
       act[0x18e] = 0U;
@@ -3070,14 +3079,15 @@ extern "C" void CL_CDECL CL_Legion_ClawSp1_00463610(void* actor_v) {
         CL_Player_ApplyVelThunk(act);
         if (act[0x18e] == 0U && rd_u16(act, 0x1e02U) < 2U) {
           if (rd_f32(act, 0x1f8U) < 0.0f) {
-            if (rd_f32(act, 0x240U) > rd_f32(act, 0x268U) - 96.0f) {
+            // 0x004638dd..0x00463930: if floor_y >= start_y - 96.0f, clamp and keep flying;
+            // otherwise (hit raised cliff/ledge), fall through to detonate (case 4).
+            if (rd_f32(act, 0x240U) >= rd_f32(act, 0x268U) - 96.0f) {
               const float nx = rd_f32(act, 0x240U) - 2.0f;
               if (nx <= rd_f32(act, 0x754U)) {
                 wr_f32(act, 0x754U, nx);
-                return;
               }
+              return;
             }
-            return;
           } else {
             if (rd_f32(act, 0x240U) - 3.0f >= rd_f32(act, 0x754U)) return;
           }
@@ -3238,8 +3248,8 @@ extern "C" void CL_CDECL CL_Legion_ClawSp8_00463fc0(void* actor_v) {
         return;
       }
       float dv[4] = {};
-      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(tgt + 0x750U),
-                       reinterpret_cast<const float*>(act + 0x750U));
+      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U),
+                       reinterpret_cast<const float*>(tgt + 0x750U));
       dv[1] = 0.0f;
       const float ty = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
       wr_f32(act, 0x278U, ty);
@@ -3253,7 +3263,15 @@ extern "C" void CL_CDECL CL_Legion_ClawSp8_00463fc0(void* actor_v) {
         return;
       }
       wr_u16(act, 0x1e08U, 0xffffU);
-      reset_actor_desc_handles(act, 0x26U);
+      {
+        uint8_t* pdesc = static_cast<uint8_t*>(CL_Enemy_GetRelocatedDescByVa(0x005c8ee8U));
+        if (pdesc) {
+          wr_u32(act, 0x1dc8U, cl_ptr32_encode(pdesc));
+          wr_u32(act, 0x1e28U, cl_ptr32_encode(pdesc + 0x70U));
+        } else {
+          reset_actor_desc_handles(act, 0x26U);
+        }
+      }
       {
         const uint32_t ci = (CL_Rand16() & 0xffffU) % 3U;
         CL_Cpc_SetMotionClipBlend(act, kClawComboClips[ci], 10U);
@@ -3441,7 +3459,7 @@ extern "C" void CL_CDECL CL_Legion_Than0Sp8_00464ce0(void* actor_v) {
       CL_Vec4_Copy(act + 0x224U, act + 0x750U);
 
       float dv[4] = {};
-      CL_Vec4_SubProxy(dv, bpos, reinterpret_cast<const float*>(act + 0x750U));
+      CL_Vec4_SubProxy(dv, reinterpret_cast<const float*>(act + 0x750U), bpos);
       dv[1] = 0.0f;
       const float ny = clamp_pi_and_abs_check(dv, rd_f32(act, 0x744U));
       wr_f32(act, 0x744U, ny);
