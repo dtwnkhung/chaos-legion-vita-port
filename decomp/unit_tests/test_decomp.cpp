@@ -1083,6 +1083,7 @@ extern "C" float CL_CDECL CL_Player_GetStickYawDiff(const void*, int32_t);
 
 #include "test_ch2_regressions.inc"
 #include "test_r2_dispatch.inc"
+#include "test_bombfx_vertices.inc"
 #if __has_include("test_agy_fidelity.inc")
 #include "test_agy_fidelity.inc"
 #define CL_HAS_AGY_FIDELITY 1
@@ -1120,6 +1121,11 @@ static void CL_CDECL test_extended_state_tick(void* actor) {
 }
 
 int main(int argc, char** argv) {
+  if (argc == 2 && strcmp(argv[1], "--bombfx-vertices") == 0) {
+    test_bombfx_vertices();
+    return 0;
+  }
+
   {
     // 0x00477a93..0x00477a9d indexes the tick table with the full state byte.
     alignas(16) uint8_t actor[0x2000] = {};
@@ -10212,6 +10218,7 @@ int main(int argc, char** argv) {
 #ifdef CL_HAS_AGY_FIDELITY
   test_agy_fidelity();
 #endif
+  test_bombfx_vertices();
   printf("All decomp host tests PASSED!\n");
   for (MockD3DTex* p : g_strict_mock_tex_pool) delete p;
   g_strict_mock_tex_pool.clear();

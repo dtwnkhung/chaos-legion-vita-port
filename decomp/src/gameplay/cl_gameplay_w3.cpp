@@ -15108,13 +15108,42 @@ extern "C" int32_t CL_CDECL CL_Unk004ae1e0(const void* obj, uint32_t tex_sel, ui
   return n3 + n1 + n2;
 }
 
+extern "C" void CL_CDECL CL_Fx_ProjectIntToScreen(float* out4, const int32_t* in4);
+extern "C" void CL_CDECL CL_Fx_AddDrawCount(uint32_t count);
+
+// The translated fourth row of billboard * VP, with the same summation
+// order as CL_Mat4_Mul. Step 1 forces w=1; other billboards retain their w.
+static void cl_fx_billboard_clip_origin(float* out, const float* billboard,
+                                       const float* vp, const float* pos, float w) {
+  const float x = billboard[12] + pos[0];
+  const float y = billboard[13] + pos[1];
+  const float z = billboard[14] + pos[2];
+  for (int32_t k = 0; k < 4; ++k) {
+    out[k] = x * vp[k] + y * vp[4 + k] + z * vp[8 + k] + w * vp[12 + k];
+  }
+}
+
+static void cl_fx_clip_corners_fixed(int32_t* fix, const float* origin,
+                                     const float* offsets, float fixed_scale) {
+  for (int32_t c = 0; c < 2; ++c) {
+    const float* off = offsets + c * 4;
+    const float w = off[3] + origin[3];
+    // CL_Vec3_TransformVec4W leaves xyz undivided for a near-zero w.
+    const float inv_w = std::fabs(w) > 1e-12f ? 1.0f / w : 1.0f;
+    for (int32_t k = 0; k < 3; ++k) {
+      fix[c * 4 + k] = static_cast<int32_t>(((off[k] + origin[k]) * inv_w) * fixed_scale);
+    }
+    fix[c * 4 + 3] = static_cast<int32_t>(w * fixed_scale);
+  }
+}
+
 // 0x004ec260 FUN_004ec260 (CL_Unk004ec260)
 // @verified: emu_ab
 // @vita: yes
 extern "C" uint32_t CL_CDECL CL_Unk004ec260(
     const int16_t* pool, float scale, const float* uv_pts,
     const int32_t* rgba_override, uint32_t /*arg5*/) {
-  int32_t col_pair[8] = {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80};
+  int32_t col[4] = {0x80, 0x80, 0x80, 0x80};
   const float verts[32] = {
       -1.0f, -1.0f, 0.0f, 1.0f,
       1.0f, 1.0f, 0.0f, 1.0f,
@@ -15125,46 +15154,73 @@ extern "C" uint32_t CL_CDECL CL_Unk004ec260(
       -1.0f, 1.0f, 0.0f, 1.0f,
       1.0f, -1.0f, 0.0f, 1.0f,
   };
-  if (rgba_override != nullptr) { // 0x4ec2a2: test %eax,%eax; je 0x4ec3e6
-    col_pair[0] = rgba_override[0];
-    col_pair[1] = rgba_override[1];
-    col_pair[2] = rgba_override[2];
-    col_pair[3] = rgba_override[3];
-    col_pair[4] = rgba_override[0];
-    col_pair[5] = rgba_override[1];
-    col_pair[6] = rgba_override[2];
-    col_pair[7] = rgba_override[3];
+  if (rgba_override != nullptr) {
+    std::memcpy(col, rgba_override, sizeof(col));
   }
   CL_2DPrim_BeginPreset(0x56U);
-  uint32_t res = 0U;
-  const uint8_t* cam = cl_ptr32_decode<const uint8_t>(
-      CL_GLOBAL_VAR(uint32_t, g_ActiveCameraPtr, 0x00ad6408));
   const int32_t max_cnt = static_cast<int32_t>(pool[0]);
-  if (1 < max_cnt + 1) {
-    const int16_t* cur = pool + 0x1e;
-    for (int32_t i = 1; i < max_cnt + 1; ++i) {
-      if (cur[0] != 0) {
-        float scaled[8];
-        const size_t vi = static_cast<size_t>(static_cast<uint32_t>(i) & 3U) * 8U;
-        CL_Vec3_ScaleKeepW(scaled + 0, verts + vi + 0U, scale);
-        CL_Vec3_ScaleKeepW(scaled + 4, verts + vi + 4U, scale);
-        if (cur[0] < (cur[1] >> 1)) {
-          col_pair[3] = (static_cast<int32_t>(cur[0]) << 7) / static_cast<int32_t>(cur[1]);
-        } else {
-          col_pair[3] = 0x80;
+  if (max_cnt > 0) {
+    const uint8_t* cam = cl_ptr32_decode<const uint8_t>(
+        CL_GLOBAL_VAR(uint32_t, g_ActiveCameraPtr, 0x00ad6408));
+    const float* billboard = reinterpret_cast<const float*>(cam + 0x1f0U);
+    const float* vp = reinterpret_cast<const float*>(cam + 0xf0U);
+    // MulRev(vp, billboard) is billboard * vp. Its first three rows
+    // do not depend on a particle's position. Keep the original evaluation
+    // order (including the zero z term) when caching the eight corners.
+    float rotation[16];
+    CL_Mat4_MulRevProxy(rotation, vp, billboard);
+    float offsets[4][8];
+    for (int32_t variant = 0; variant < 4; ++variant) {
+      for (int32_t c = 0; c < 2; ++c) {
+        const float* v = verts + variant * 8 + c * 4;
+        const float x = v[0] * scale, y = v[1] * scale;
+        const float z = v[2] * scale;
+        for (int32_t k = 0; k < 4; ++k) {
+          offsets[variant][c * 4 + k] =
+              rotation[k] * x + rotation[4 + k] * y + rotation[8 + k] * z;
         }
-        col_pair[7] = col_pair[3];
-        float mat[16];
-        CL_Mat4_SetRowsAddPosProxy(mat, reinterpret_cast<const float*>(cam + 0x1f0U),
-                                   reinterpret_cast<const float*>(cur - 0x0e));
-        CL_Mat4_MulRevProxy(mat, reinterpret_cast<const float*>(cam + 0xf0U), mat);
-        res = CL_Fx_EmitSprite2Verts(mat, scaled, uv_pts, col_pair);
       }
-      cur = cur + 0x10;
     }
+    float rgba[4];
+    CL_Color_UnpackIntRgba(rgba, col); // Includes RGB normalisation and alpha override.
+    const bool alpha_override =
+        CL_GLOBAL_VAR(uint32_t, g_RenderAlphaOverrideFlag, 0x00acad5c) != 0U;
+    uint8_t* vb = CL_GLOBAL_PTR(uint8_t, g_2DVertBuf3, 0x00ab0d58);
+    int32_t& count = CL_GLOBAL_VAR(int32_t, g_2DPrimIdxCount, 0x00a5d16c);
+    int32_t* fix = CL_GLOBAL_PTR(int32_t, g_TempFixedVerts_00ac6d58, 0x00ac6d58);
+    const int16_t* cur = pool + 0x1e;
+    for (int32_t i = 1; i < max_cnt + 1; ++i, cur += 0x10) {
+      if (cur[0] == 0) continue;
+      float origin[4];
+      cl_fx_billboard_clip_origin(origin, billboard, vp,
+                                  reinterpret_cast<const float*>(cur - 0x0e), 1.0f);
+      const float* offset = offsets[static_cast<uint32_t>(i) & 3U];
+      cl_fx_clip_corners_fixed(fix, origin, offset, 1.0f);
+      if (CL_Color_CountOverflows(reinterpret_cast<const uint32_t*>(fix), 2LL) != 0ULL) {
+        continue;
+      }
+      if (!alpha_override) {
+        const int32_t alpha = (cur[0] < (cur[1] >> 1))
+            ? (static_cast<int32_t>(cur[0]) << 7) / static_cast<int32_t>(cur[1]) : 0x80;
+        rgba[3] = alpha < 0x81 ? static_cast<float>(alpha) * 0.0078125f : 1.0f;
+      }
+      for (int32_t c = 0; c < 2; ++c) {
+        float proj[4];
+        CL_Fx_ProjectIntToScreen(proj, fix + c * 4);
+        float* dst = reinterpret_cast<float*>(vb + static_cast<size_t>(count + c) * 0x2cU);
+        std::memcpy(dst, proj, 12U);
+        dst[3] = 1.0f;
+        std::memcpy(dst + 4, rgba, sizeof(rgba));
+        dst[8] = uv_pts[c * 4];
+        dst[9] = uv_pts[c * 4 + 1];
+        dst[10] = 1.0f;
+      }
+      count += 2;
+    }
+    CL_Fx_AddDrawCount(static_cast<uint32_t>(count / 2));
   }
   CL_2DPrim_EndPreset();
-  return res;
+  return 0U; // CL_Fx_EmitSprite2Verts also returns zero when culled or emitted.
 }
 
 // 0x004a84e0 FUN_004a84e0 (CL_Unk004a84e0)

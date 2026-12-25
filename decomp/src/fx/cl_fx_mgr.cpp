@@ -5702,6 +5702,11 @@ extern "C" uint32_t CL_CDECL CL_Fx_GetActiveCount(void) {
              : 0U;
 }
 
+// Account for a batch emitted by a specialised sprite loop.
+extern "C" void CL_CDECL CL_Fx_AddDrawCount(uint32_t count) {
+  g_FxDrawCount += count;
+}
+
 // helper: unit-test FX draw call telemetry
 extern "C" uint32_t CL_CDECL CL_Fx_GetDrawCount(void) {
   return g_FxDrawCount;
