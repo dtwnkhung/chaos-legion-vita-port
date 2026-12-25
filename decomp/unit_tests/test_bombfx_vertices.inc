@@ -13,6 +13,21 @@ extern "C" void CL_CDECL CL_Fx_ProjectIntToScreen(float*, const int32_t*);
 extern "C" void CL_CDECL CL_2DPrim_BeginPreset(uint32_t);
 extern "C" void CL_CDECL CL_2DPrim_EndPreset(void);
 
+extern "C" int32_t CL_CDECL CL_Fx_DrawBoneSmokeTrail(uintptr_t, void*, uint8_t*, const uint8_t*, float);
+extern "C" int32_t CL_CDECL CL_Gs_WriteReg(uint32_t, int32_t, uint32_t, uint32_t, uintptr_t);
+extern "C" uintptr_t CL_CDECL CL_D3D_SetActiveTexture(uintptr_t);
+extern "C" void CL_CDECL CL_ScreenVerts_BeginPreset15e(uint32_t);
+extern "C" uint32_t CL_CDECL CL_ScreenVerts_FlushIfReady(void);
+extern "C" void CL_CDECL CL_Mat4_Copy(void*, const void*);
+extern "C" void CL_CDECL CL_Vec4_Copy(void*, const void*);
+extern "C" void CL_CDECL CL_Vec3_Sub(float*, const float*, const float*);
+extern "C" void CL_CDECL CL_Vec3_Scale(float*, const float*, float);
+extern "C" void CL_CDECL CL_Vec3_Add(float*, const float*, const float*);
+extern "C" uint32_t CL_CDECL CL_Actor_GetTargetBoneVec(void*, uint32_t*, int32_t);
+extern "C" uint32_t CL_CDECL CL_Vec_CopyPair32(uint32_t*, const uint32_t*, int32_t);
+extern "C" void CL_CDECL CL_ScreenVerts_AppendTexturedLine2(const float*, const float*, const int32_t*, const int32_t*);
+extern "C" void CL_CDECL CL_Fx_ProjectFixedToScreen(float*, const int32_t*);
+
 namespace bombfx_test {
 using namespace cl_decomp;
 
@@ -73,6 +88,142 @@ static uint32_t reference_sparks(
 }
 
 
+static int32_t reference_flames(
+    uintptr_t pkt_base, void* actor_obj, uint8_t* pool_base,
+    const uint8_t* desc_ptr, float alpha_scale) {
+  static const uint32_t kSmokeUv005957a8[16][8] = {
+      {0x10U, 0x410U, 0U, 0U, 0x1f0U, 0x5f0U, 0U, 0U},
+      {0x210U, 0x410U, 0U, 0U, 0x3f0U, 0x5f0U, 0U, 0U},
+      {0x410U, 0x410U, 0U, 0U, 0x5f0U, 0x5f0U, 0U, 0U},
+      {0x610U, 0x410U, 0U, 0U, 0x7f0U, 0x5f0U, 0U, 0U},
+      {0x810U, 0x410U, 0U, 0U, 0x9f0U, 0x5f0U, 0U, 0U},
+      {0xa10U, 0x410U, 0U, 0U, 0xbf0U, 0x5f0U, 0U, 0U},
+      {0xc10U, 0x410U, 0U, 0U, 0xdf0U, 0x5f0U, 0U, 0U},
+      {0xe10U, 0x410U, 0U, 0U, 0xff0U, 0x5f0U, 0U, 0U},
+      {0x1010U, 0x410U, 0U, 0U, 0x11f0U, 0x5f0U, 0U, 0U},
+      {0x1210U, 0x410U, 0U, 0U, 0x13f0U, 0x5f0U, 0U, 0U},
+      {0x1410U, 0x410U, 0U, 0U, 0x15f0U, 0x5f0U, 0U, 0U},
+      {0x1610U, 0x410U, 0U, 0U, 0x17f0U, 0x5f0U, 0U, 0U},
+      {0x1810U, 0x410U, 0U, 0U, 0x19f0U, 0x5f0U, 0U, 0U},
+      {0x1a10U, 0x410U, 0U, 0U, 0x1bf0U, 0x5f0U, 0U, 0U},
+      {0x1c10U, 0x410U, 0U, 0U, 0x1df0U, 0x5f0U, 0U, 0U},
+      {0x1e10U, 0x410U, 0U, 0U, 0x1ff0U, 0x5f0U, 0U, 0U},
+  };
+  static const int32_t kModeTbl005959a8[4] = {0, 2, 4, 5};
+
+  int32_t q0 = CL_Gs_WriteReg(0x47U, 0U, 0x71001U, 0U, pkt_base);
+  int32_t q1 = CL_Gs_WriteReg(6U, 0U, 0x29443a00U, 0x2006b586U,
+                              pkt_base + static_cast<uintptr_t>(q0) * 0x10U);
+  int32_t q2 = CL_Gs_WriteReg(8U, 0U, 0x807fc00aU, 0x27cU,
+                              pkt_base + static_cast<uintptr_t>(q0 + q1) * 0x10U);
+  int32_t qwc = q0 + q1 + q2;
+  qwc += CL_Gs_WriteReg(0x14U, 0U, 0x60U, 0U,
+                        pkt_base + static_cast<uintptr_t>(qwc) * 0x10U);
+  qwc += CL_Gs_WriteReg(0x42U, 0U, 0x48U, 0x80U,
+                        pkt_base + static_cast<uintptr_t>(qwc) * 0x10U);
+  CL_GLOBAL_VAR(int32_t, g_D3DTexCurH_005d30cc, 0x005d30cc) = 0x80;
+  CL_GLOBAL_VAR(int32_t, g_D3DTexCurW_005d30c8, 0x005d30c8) = 0x200;
+  const uint32_t tex_h = CL_GLOBAL_PTR(uint32_t, g_Unk00a8ed1c, 0x00a8ed1c)[1];
+  CL_D3D_SetActiveTexture(reinterpret_cast<uintptr_t>(cl_ptr32_decode<void>(tex_h)));
+  CL_ScreenVerts_BeginPreset15e(
+      static_cast<uint32_t>(pkt_base + static_cast<uintptr_t>(qwc) * 0x10U));
+
+  uint8_t* cam = cl_ptr32_decode<uint8_t>(
+      CL_GLOBAL_VAR(uint32_t, g_ActiveCameraPtr, 0x00ad6408));
+  float inv_cam[16];
+  CL_Mat4_InvRigid(inv_cam, reinterpret_cast<const float*>(cam + 0x1b0U));
+
+  int32_t count = 0;
+  std::memcpy(&count, desc_ptr + 0x1cU, 4U);
+  if (count > 0) {
+    int32_t idx = 0;
+    uint8_t* slot = pool_base + 0x28U;
+    do {
+      int16_t frame = 0;
+      std::memcpy(&frame, slot + 8U, 2U);
+      if (frame > -1) {
+        const int32_t base_col[4] = {0x50, 0x50, 0x50, 0x80};
+        int32_t col_pair[8];
+        CL_Vec4_Copy(reinterpret_cast<float*>(col_pair + 0),
+                     reinterpret_cast<const float*>(base_col));
+        CL_Vec4_Copy(reinterpret_cast<float*>(col_pair + 4),
+                     reinterpret_cast<const float*>(base_col));
+        float sz = 0.0f;
+        std::memcpy(&sz, slot, 4U);
+        const float v_min[4] = {-sz, -sz, 0.0f, 1.0f};
+        const float v_max[4] = {sz, sz, 0.0f, 1.0f};
+        float quad_pos[8];
+        CL_Vec4_Copy(quad_pos + 0, v_min);
+        CL_Vec4_Copy(quad_pos + 4, v_max);
+
+        int16_t raw_alpha = 0;
+        std::memcpy(&raw_alpha, slot + 0xcU, 2U);
+        const int32_t alpha = static_cast<int32_t>(
+            static_cast<float>(raw_alpha) * alpha_scale);
+        col_pair[3] = alpha;
+        col_pair[7] = alpha;
+
+        float local_e0[16];
+        CL_Mat4_Identity(local_e0);
+        const float z4[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        CL_Vec3_Sub(local_e0 + 4, z4, local_e0 + 4);
+        local_e0[7] = z4[3];
+
+        int32_t bone_idx = 0;
+        std::memcpy(&bone_idx, slot - 8U, 4U);
+        uint32_t bone_pair[2] = {0U, 0U};
+        if (CL_Actor_GetTargetBoneVec(actor_obj, bone_pair, bone_idx) != 0U) {
+          uint8_t* b0 = cl_ptr32_decode<uint8_t>(bone_pair[0]);
+          uint8_t* b1 = cl_ptr32_decode<uint8_t>(bone_pair[1]);
+          float tmp_v[4];
+          if (b0 == nullptr) { // 0x4b95aa: test %eax,%eax; je 0x4b973e
+            CL_Vec4_Copy(local_e0 + 12, reinterpret_cast<const float*>(b1 + 0xe0U));
+          } else {
+            CL_Vec3_Sub(tmp_v, reinterpret_cast<const float*>(b0 + 0xe0U),
+                        reinterpret_cast<const float*>(b1 + 0xe0U));
+            std::memcpy(&tmp_v[3], b0 + 0xecU, 4U);
+            float t_bone = 0.0f;
+            std::memcpy(&t_bone, slot - 4U, 4U);
+            CL_Vec3_Scale(tmp_v, tmp_v, t_bone);
+            CL_Vec3_Add(local_e0 + 12, tmp_v, reinterpret_cast<const float*>(b1 + 0xe0U));
+            local_e0[15] = tmp_v[3];
+          }
+          CL_Vec3_TransformCoordMatFirst(
+              tmp_v, local_e0, reinterpret_cast<const float*>(slot - 0x28U));
+          CL_Vec3_TransformCoordMatFirst(
+              tmp_v, reinterpret_cast<const float*>(cam + 0x1b0U), tmp_v);
+          float z_bias = 0.0f;
+          std::memcpy(&z_bias, desc_ptr + 0x10U, 4U);
+          tmp_v[2] -= z_bias;
+          CL_Vec3_TransformCoordMatFirst(tmp_v, inv_cam, tmp_v);
+          CL_Mat4_Copy(local_e0, reinterpret_cast<const float*>(cam + 0x1f0U));
+          CL_Vec3_Add(local_e0 + 12, local_e0 + 12, tmp_v);
+          CL_Mat4_MulRev(local_e0, reinterpret_cast<const float*>(cam + 0xf0U), local_e0);
+
+          uint32_t uv_idx = static_cast<uint32_t>(static_cast<int32_t>(frame)) & 0x8000000fU;
+          if (static_cast<int32_t>(uv_idx) < 0) {
+            uv_idx = ((uv_idx - 1U) | 0xfffffff0U) + 1U;
+          }
+          int16_t mode_idx = 0;
+          std::memcpy(&mode_idx, slot + 0x10U, 2U);
+          uint32_t uv_dst[8];
+          CL_Vec_CopyPair32(uv_dst, kSmokeUv005957a8[uv_idx & 0xfU],
+                            kModeTbl005959a8[mode_idx & 3]);
+          CL_ScreenVerts_AppendTexturedLine2(
+              local_e0, quad_pos, reinterpret_cast<const int32_t*>(uv_dst), col_pair);
+        }
+      }
+      idx += 1;
+      slot += 0x3cU;
+      std::memcpy(&count, desc_ptr + 0x1cU, 4U);
+    } while (idx < count);
+  }
+
+  const int32_t flushed = static_cast<int32_t>(CL_ScreenVerts_FlushIfReady());
+  return flushed + qwc;
+}
+
+
 template<class T> static void put(void* b, size_t offset, T value) {
   memcpy(static_cast<uint8_t*>(b) + offset, &value, sizeof(value));
 }
@@ -93,7 +244,7 @@ static void camera_setup(uint8_t* camera) {
   CL_Camera_ApplyAndBuildView(camera);
 }
 struct Stats {
-  uint64_t vertices = 0, emitted = 0, different = 0, culled = 0;
+  uint64_t vertices = 0, emitted = 0, different = 0, zero_calls = 0;
   int32_t max_delta = 0;
   void fixed(const int32_t* expected, const int32_t* actual, int n) {
     for (int i = 0; i < n; ++i) {
@@ -110,9 +261,9 @@ struct Stats {
     }
   }
   void report(const char* name) const {
-    printf("[bombfx] %s fixed=%llu emitted=%llu differed=%llu max=%d culled=%llu\n", name,
+    printf("[bombfx] %s fixed=%llu emitted=%llu differed=%llu max=%d zero_calls=%llu\n", name,
         static_cast<unsigned long long>(vertices), static_cast<unsigned long long>(emitted),
-        static_cast<unsigned long long>(different), max_delta, static_cast<unsigned long long>(culled));
+        static_cast<unsigned long long>(different), max_delta, static_cast<unsigned long long>(zero_calls));
     assert(vertices >= 100000 && emitted >= 100000);
     assert(different * 1000 <= vertices); // <=0.1% of vertices, not components
   }
@@ -192,7 +343,7 @@ static void test_sparks() {
       }
     }
     stats.emitted += old_count;
-    stats.culled += old_count == 0;
+    stats.zero_calls += old_count == 0;
   }
   // Zero and sub-epsilon w: the fallback inverse must be 1, not 1/w.
   for (float w : {0.0f, 5e-13f, -5e-13f}) {
@@ -217,5 +368,91 @@ static void test_sparks() {
   cl_globals::g_RenderAlphaOverrideVal = saved_alpha;
   cl_globals::g_D3DDeviceGlobal = saved_device;
 }
+
+static void test_flames() {
+  alignas(16) uint8_t camera[0x300]{}, actor[0x800]{}, bone[0x700]{}, parent[0x700]{};
+  alignas(16) uint8_t pool[4*0x3c]{}, desc[0x28]{};
+  const uint32_t saved_camera = cl_globals::g_ActiveCameraPtr;
+  const uint32_t saved_override = cl_globals::g_RenderAlphaOverrideFlag;
+  const int32_t saved_alpha = cl_globals::g_RenderAlphaOverrideVal;
+  const uintptr_t saved_device = cl_globals::g_D3DDeviceGlobal;
+  cl_globals::g_ActiveCameraPtr = cl_ptr32_encode(camera);
+  cl_globals::g_D3DDeviceGlobal = 0;
+  actor[0x71c] = 1;
+  put(actor, 0x2e4, cl_ptr32_encode(bone));
+  put(bone, 0x1d8, cl_ptr32_encode(parent));
+  put(bone, 0x6e0, 1U); put(parent, 0x6e0, 1U);
+  Stats stats;
+  rng = 0xb2b12026U;
+  for (int trial = 0; trial < 140000; ++trial) {
+    if ((trial & 511) == 0) camera_setup(camera);
+    memset(pool, 0, sizeof(pool));
+    const int n = 1 + trial % 4;
+    const bool batch = trial % 97 == 0;
+    const int count = trial % 211 == 0 ? 0 : (batch ? 4 : n);
+    put(desc, 0x1c, count); put(desc, 0x10, random_range(0,5));
+    float inv[16]; CL_Mat4_InvRigid(inv, reinterpret_cast<const float*>(camera + 0x1b0));
+    const bool has_parent = trial % 2 != 0;
+    bone[0x1d4] = has_parent ? 0x80 : 0;
+    const float bone_w = trial % 11 == 0 ? 0.5f : (trial % 13 == 0 ? 2.0f : 1.0f);
+    float view_pos[4] = {random_range(-100,100),random_range(-100,100),random_range(180,900),bone_w};
+    switch (trial % 20) {
+      case 0: view_pos[0] = -20000; break;
+      case 1: view_pos[0] = 20000; break;
+      case 2: view_pos[1] = -20000; break;
+      case 3: view_pos[1] = 20000; break;
+      case 4: view_pos[2] = -random_range(2,900); break;
+    }
+    float pos[4]; CL_Vec3_TransformCoordMatFirst(pos, inv, view_pos);
+    memcpy(bone + 0xf0, pos, sizeof(pos));
+    pos[0] += 3.0f; pos[1] -= 5.0f; pos[2] += 7.0f;
+    memcpy(parent + 0xf0, pos, sizeof(pos));
+    if (has_parent) put(bone, 0xfc, 0.75f); // interpolation keeps parent's w, not child's
+    for (int i = 0; i < 4; ++i) {
+      uint8_t* slot = pool + i*0x3c;
+      put(slot, 0x30, static_cast<int16_t>(-1));
+      if (!batch && i != n-1) continue;
+      const float local_pos[4] = {random_range(-10,10),random_range(-10,10),random_range(-10,10),1};
+      memcpy(slot, local_pos, 16);
+      put(slot, 0x20, trial % 17 == 0 ? 10 : 0); // failed bone lookup
+      put(slot, 0x24, random_range(0,1));
+      put(slot, 0x28, random_range(0.125f,24));
+      put(slot, 0x30, static_cast<int16_t>(trial % 7 == 0 ? -1 : trial % 48));
+      put(slot, 0x34, static_cast<int16_t>(trial % 340 - 30));
+      put(slot, 0x38, static_cast<int16_t>((trial / 16) & 3));
+    }
+    cl_globals::g_RenderAlphaOverrideFlag = static_cast<uint32_t>(trial % 3 == 0);
+    cl_globals::g_RenderAlphaOverrideVal = trial % 5 == 0 ? 192 : (trial % 128 - 10);
+    const float alpha_scale = random_range(0.25f,2.0f);
+    memset(cl_globals::g_TempFixedVerts_00ac6d58, 0x5a, 32);
+    const int32_t old_ret = reference_flames(0, actor, pool, desc, alpha_scale);
+    const int old_count = cl_globals::g_Unk0079e0bc;
+    alignas(16) uint8_t vertices[4*2*44]; memcpy(vertices, cl_globals::g_D3DScreenVertBuf_0079e120, old_count*44);
+    int32_t fixed[8]; memcpy(fixed, cl_globals::g_TempFixedVerts_00ac6d58,32);
+    memset(cl_globals::g_TempFixedVerts_00ac6d58, 0x5a, 32);
+    const int32_t ret = CL_Fx_DrawBoneSmokeTrail(0, actor, pool, desc, alpha_scale);
+    assert(ret == old_ret && cl_globals::g_Unk0079e0bc == old_count);
+    compare_buffer(vertices, cl_globals::g_D3DScreenVertBuf_0079e120, old_count);
+    if (!batch && fixed[0] != 0x5a5a5a5a) {
+      const int processed = fixed[4] == 0x5a5a5a5a ? 1 : 2;
+      stats.fixed(fixed,cl_globals::g_TempFixedVerts_00ac6d58,processed);
+      for (int c = 0; c < old_count; ++c) {
+        float projected[4];
+        CL_Fx_ProjectFixedToScreen(projected,cl_globals::g_TempFixedVerts_00ac6d58 + c*4);
+        const uint8_t* dst = cl_globals::g_D3DScreenVertBuf_0079e120 + c*44;
+        assert(memcmp(projected,dst,12) == 0);
+        const float rhw = 1.0f / projected[3];
+        assert(memcmp(&rhw,dst+12,4) == 0);
+      }
+    }
+    stats.emitted += old_count;
+    stats.zero_calls += old_count == 0;
+  }
+  stats.report("flames");
+  cl_globals::g_ActiveCameraPtr = saved_camera;
+  cl_globals::g_RenderAlphaOverrideFlag = saved_override;
+  cl_globals::g_RenderAlphaOverrideVal = saved_alpha;
+  cl_globals::g_D3DDeviceGlobal = saved_device;
+}
 } // namespace bombfx_test
-static void test_bombfx_vertices() { bombfx_test::test_sparks(); }
+static void test_bombfx_vertices() { bombfx_test::test_sparks(); bombfx_test::test_flames(); }

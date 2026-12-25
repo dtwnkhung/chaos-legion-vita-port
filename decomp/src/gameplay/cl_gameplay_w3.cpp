@@ -22604,6 +22604,18 @@ extern "C" int32_t CL_CDECL CL_Fx_DrawBoneSmokeTrail(
   float inv_cam[16];
   CL_Mat4_InvRigid(inv_cam, reinterpret_cast<const float*>(cam + 0x1b0U));
 
+  const float* billboard = reinterpret_cast<const float*>(cam + 0x1f0U);
+  const float* vp = reinterpret_cast<const float*>(cam + 0xf0U);
+  float rotation[16];
+  CL_Mat4_MulRev(rotation, vp, billboard);
+  float corner_step[4];
+  for (int32_t k = 0; k < 4; ++k) {
+    corner_step[k] = rotation[k] + rotation[4 + k];
+  }
+  uint8_t* vb = CL_GLOBAL_PTR(uint8_t, g_D3DScreenVertBuf_0079e120, 0x0079e120);
+  int32_t& vertex_count = CL_GLOBAL_VAR(int32_t, g_Unk0079e0bc, 0x0079e0bc);
+  int32_t* fix = CL_GLOBAL_PTR(int32_t, g_TempFixedVerts_00ac6d58, 0x00ac6d58);
+
   int32_t count = 0;
   std::memcpy(&count, desc_ptr + 0x1cU, 4U);
   if (count > 0) {
@@ -22621,12 +22633,6 @@ extern "C" int32_t CL_CDECL CL_Fx_DrawBoneSmokeTrail(
                      reinterpret_cast<const float*>(base_col));
         float sz = 0.0f;
         std::memcpy(&sz, slot, 4U);
-        const float v_min[4] = {-sz, -sz, 0.0f, 1.0f};
-        const float v_max[4] = {sz, sz, 0.0f, 1.0f};
-        float quad_pos[8];
-        CL_Vec4_Copy(quad_pos + 0, v_min);
-        CL_Vec4_Copy(quad_pos + 4, v_max);
-
         int16_t raw_alpha = 0;
         std::memcpy(&raw_alpha, slot + 0xcU, 2U);
         const int32_t alpha = static_cast<int32_t>(
@@ -22661,27 +22667,51 @@ extern "C" int32_t CL_CDECL CL_Fx_DrawBoneSmokeTrail(
           }
           CL_Vec3_TransformCoordMatFirst(
               tmp_v, local_e0, reinterpret_cast<const float*>(slot - 0x28U));
-          CL_Vec3_TransformCoordMatFirst(
-              tmp_v, reinterpret_cast<const float*>(cam + 0x1b0U), tmp_v);
           float z_bias = 0.0f;
           std::memcpy(&z_bias, desc_ptr + 0x10U, 4U);
+          // Row-vector algebra would give p - z_bias * inv_cam.row2 for
+          // an exactly rigid camera. The float round trip does not cancel
+          // accurately enough at fixed16 precision, so retain it verbatim.
+          CL_Vec3_TransformCoordMatFirst(
+              tmp_v, reinterpret_cast<const float*>(cam + 0x1b0U), tmp_v);
           tmp_v[2] -= z_bias;
           CL_Vec3_TransformCoordMatFirst(tmp_v, inv_cam, tmp_v);
-          CL_Mat4_Copy(local_e0, reinterpret_cast<const float*>(cam + 0x1f0U));
-          CL_Vec3_Add(local_e0 + 12, local_e0 + 12, tmp_v);
-          CL_Mat4_MulRev(local_e0, reinterpret_cast<const float*>(cam + 0xf0U), local_e0);
-
-          uint32_t uv_idx = static_cast<uint32_t>(static_cast<int32_t>(frame)) & 0x8000000fU;
-          if (static_cast<int32_t>(uv_idx) < 0) {
-            uv_idx = ((uv_idx - 1U) | 0xfffffff0U) + 1U;
+          float origin[4];
+          cl_fx_billboard_clip_origin(origin, billboard, vp, tmp_v, billboard[15]);
+          float offsets[8];
+          for (int32_t k = 0; k < 4; ++k) {
+            offsets[k] = -sz * corner_step[k];
+            offsets[4 + k] = sz * corner_step[k];
           }
-          int16_t mode_idx = 0;
-          std::memcpy(&mode_idx, slot + 0x10U, 2U);
-          uint32_t uv_dst[8];
-          CL_Vec_CopyPair32(uv_dst, kSmokeUv005957a8[uv_idx & 0xfU],
-                            kModeTbl005959a8[mode_idx & 3]);
-          CL_ScreenVerts_AppendTexturedLine2(
-              local_e0, quad_pos, reinterpret_cast<const int32_t*>(uv_dst), col_pair);
+          cl_fx_clip_corners_fixed(fix, origin, offsets, 16.0f);
+          if (CL_Color_ClassifyOverflowBits(reinterpret_cast<const uint32_t*>(fix)) == 0ULL &&
+              CL_Color_ClassifyOverflowBits(reinterpret_cast<const uint32_t*>(fix + 4)) == 0ULL) {
+            uint32_t uv_idx = static_cast<uint32_t>(static_cast<int32_t>(frame)) & 0x8000000fU;
+            if (static_cast<int32_t>(uv_idx) < 0) {
+              uv_idx = ((uv_idx - 1U) | 0xfffffff0U) + 1U;
+            }
+            int16_t mode_idx = 0;
+            std::memcpy(&mode_idx, slot + 0x10U, 2U);
+            uint32_t uv_dst[8];
+            CL_Vec_CopyPair32(uv_dst, kSmokeUv005957a8[uv_idx & 0xfU],
+                              kModeTbl005959a8[mode_idx & 3]);
+            float rgba[4];
+            CL_Color_UnpackIntRgba(rgba, col_pair);
+            const float tex_w = static_cast<float>(CL_GLOBAL_VAR(int32_t, g_D3DTexCurW_005d30c8, 0x005d30c8));
+            const float tex_h = static_cast<float>(CL_GLOBAL_VAR(int32_t, g_D3DTexCurH_005d30cc, 0x005d30cc));
+            for (int32_t c = 0; c < 2; ++c) {
+              float proj[4];
+              CL_Fx_ProjectFixedToScreen(proj, fix + c * 4);
+              float* dst = reinterpret_cast<float*>(vb + static_cast<size_t>(vertex_count + c) * 0x2cU);
+              std::memcpy(dst, proj, 12U);
+              dst[3] = 1.0f / proj[3];
+              std::memcpy(dst + 4, rgba, sizeof(rgba));
+              dst[8] = static_cast<float>(static_cast<int32_t>(uv_dst[c * 4]) >> 4) / tex_w;
+              dst[9] = static_cast<float>(static_cast<int32_t>(uv_dst[c * 4 + 1]) >> 4) / tex_h;
+              dst[10] = 1.0f;
+            }
+            vertex_count += 2;
+          }
         }
       }
       idx += 1;
