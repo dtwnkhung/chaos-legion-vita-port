@@ -184,6 +184,19 @@ void main(
 }
 )";
 
+// Blended, unskinned vertex-color effects with fog and depth writes disabled.
+// Explicit half4 input preserves the measured SGX543 FP16 pixel throughput.
+inline constexpr const char* kFsBlendedNoFogCg = R"(
+float4 main(
+    half4  v_color : TEXCOORD0,
+    float2 v_uv0   : TEXCOORD1,
+    uniform sampler2D u_tex0 : TEXUNIT0) : COLOR
+{
+    half4 texel = (half4)tex2D(u_tex0, v_uv0);
+    return float4(saturate(texel.rgb * v_color.rgb), texel.a * v_color.a);
+}
+)";
+
 // Ultra-fast opaque/blended native Cg fragment shader with NO discard so SGX543MP4+ TBDR Early-Z / HSR stays active.
 // Always samples u_tex0 (1x1 white texture bound when untextured); color_scale & fog_enable pre-folded in VS.
 // Uniform buffer: 16 B (1 x float4 F32, all 4 lanes live: rgb=fog, w=1.0 alpha scale, strictly 0 mod 16).

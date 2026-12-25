@@ -5,6 +5,15 @@
 
 namespace cl_vita {
 
+/** The fog-free fragment shader is valid only for this blended effects path.
+ *  Cached render states use -1 for unknown; require explicit blend-on/write-off. */
+inline bool d3d8_use_blended_no_fog_shader(bool is_skinned, bool use_vertex_color,
+                                          int fs_kind, float fog_enable,
+                                          int blend, int zwrite) {
+  return !is_skinned && use_vertex_color && fs_kind == 0 && fog_enable == 0.0f &&
+         blend == 1 && zwrite == 0;
+}
+
 /** D3D8-compatible vertex layout matching Chaos Legion FVF streams (44 bytes: UV0 + UV1). */
 struct CLVertex {
   float x, y, z;

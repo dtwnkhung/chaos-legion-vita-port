@@ -7459,6 +7459,25 @@ int main(int argc, char** argv) {
     fflush(stdout);
   }
 
+  // Fog-free blended effects selection: every gate must hold, including known GL states.
+  {
+    using cl_vita::d3d8_use_blended_no_fog_shader;
+    assert(d3d8_use_blended_no_fog_shader(false, true, 0, 0.0f, 1, 0));
+    assert(!d3d8_use_blended_no_fog_shader(true, true, 0, 0.0f, 1, 0));
+    assert(!d3d8_use_blended_no_fog_shader(false, false, 0, 0.0f, 1, 0));
+    for (int fs_kind : {1, 2, 3}) {
+      assert(!d3d8_use_blended_no_fog_shader(false, true, fs_kind, 0.0f, 1, 0));
+    }
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, 1.0f, 1, 0));
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, 0.001f, 1, 0));
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, NAN, 1, 0));
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, 0.0f, 0, 0));
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, 0.0f, -1, 0));
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, 0.0f, 1, 1));
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, 0.0f, 1, -1));
+    assert(!d3d8_use_blended_no_fog_shader(false, true, 0, 0.0f, -1, -1));
+  }
+
   // Real-Vita GPU Hardware Skinning regression suite:
   // Verifies CLSkinnedVertex F32 layout/alignment, native Cg shader invariants,
   // vita_parse_vs_decl, vita_sanitize_bone_vec4_index, and convert_dip_skinned_to_gpu
@@ -7477,6 +7496,18 @@ int main(int argc, char** argv) {
     assert(strstr(cl_vita::kVsStandardCg, "uniform float ") == nullptr);
     assert(strstr(cl_vita::kVsSkinnedCg,  "uniform float ") == nullptr);
     assert(strstr(cl_vita::kFsOpaqueCg,   "uniform float ") == nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "uniform float ") == nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "half4  v_color : TEXCOORD0") != nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "float2 v_uv0   : TEXCOORD1") != nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "uniform sampler2D u_tex0 : TEXUNIT0") != nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "half4 texel = (half4)tex2D(u_tex0, v_uv0)") != nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg,
+                  "return float4(saturate(texel.rgb * v_color.rgb), texel.a * v_color.a)") != nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "v_fog") == nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "u_fog_color") == nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "discard") == nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "attribute ") == nullptr);
+    assert(strstr(cl_vita::kFsBlendedNoFogCg, "gl_FragColor") == nullptr);
     assert(strstr(cl_vita::kFsAlphaGreaterCg, "uniform float ") == nullptr);
     assert(strstr(cl_vita::kFsStandardCg, "uniform float ") == nullptr);
     assert(strstr(cl_vita::kVsStandardCg, "uniform float4   u_vtx_flags") != nullptr);

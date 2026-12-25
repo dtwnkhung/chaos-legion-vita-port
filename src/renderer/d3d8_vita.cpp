@@ -38,7 +38,8 @@ enum ProgVariant : int {
   PROG_SKIN_ALPHA_GT  = 5, // GPU-skinned + fast D3DCMP_GREATER cutout
   PROG_SKIN_ALPHA_GEN = 6, // GPU-skinned + full D3D8 alpha compare + TSS
   PROG_SKIN_TSS_OPAQUE= 7, // GPU-skinned + Stage-1 TSS opaque (no discard -> HSR/Early-Z!)
-  PROG_COUNT          = 8,
+  PROG_STD_BLENDED_NO_FOG = 8, // unskinned blended effects, no fog or depth writes
+  PROG_COUNT          = 9,
 };
 
 struct ShaderProgState {
@@ -82,6 +83,7 @@ static GLuint g_fs_opaque = 0;
 static GLuint g_fs_alpha_gt = 0;
 static GLuint g_fs_alpha_gen = 0;
 static GLuint g_fs_tss_opaque = 0;
+static GLuint g_fs_blended_no_fog = 0;
 static GLuint g_prog_reserved = 0;
 static ShaderProgState g_progs[PROG_COUNT]{};
 
@@ -496,11 +498,13 @@ bool renderer_init(int width, int height) {
   g_fs_alpha_gt = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsAlphaGreaterCg);
   g_fs_alpha_gen = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsStandardCg);
   g_fs_tss_opaque = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsTssOpaqueCg);
+  g_fs_blended_no_fog = compile_shader(GL_CG_FRAGMENT_SHADER_EXT, kFsBlendedNoFogCg);
 
   // Restore safe FP32/INT32 defaults after fragment shader compilation.
   vglSetupRuntimeShaderCompiler(SHARK_OPT_FAST, SHARK_ENABLE, SHARK_DISABLE, SHARK_DISABLE);
 
-  if (!g_vs_std || !g_vs_skin || !g_fs_opaque || !g_fs_alpha_gt || !g_fs_alpha_gen || !g_fs_tss_opaque) {
+  if (!g_vs_std || !g_vs_skin || !g_fs_opaque || !g_fs_alpha_gt || !g_fs_alpha_gen || !g_fs_tss_opaque ||
+      !g_fs_blended_no_fog) {
     return false;
   }
 
@@ -510,6 +514,7 @@ bool renderer_init(int width, int height) {
   log_compiled_shader_gxp_info("fs_alpha_gt", g_fs_alpha_gt);
   log_compiled_shader_gxp_info("fs_alpha_gen", g_fs_alpha_gen);
   log_compiled_shader_gxp_info("fs_tss_opaque", g_fs_tss_opaque);
+  log_compiled_shader_gxp_info("fs_blended_no_fog", g_fs_blended_no_fog);
 
   // Reserve program slot 1 so g_progs[*].prog >= 2 (STRICT_UNIFORMS_COMPLIANCE safe).
   g_prog_reserved = glCreateProgram();
@@ -520,7 +525,8 @@ bool renderer_init(int width, int height) {
       !link_program_variant(g_progs[PROG_SKIN_OPAQUE],     g_vs_skin, g_fs_opaque,     true)  ||
       !link_program_variant(g_progs[PROG_SKIN_ALPHA_GT],   g_vs_skin, g_fs_alpha_gt,   true)  ||
       !link_program_variant(g_progs[PROG_SKIN_ALPHA_GEN],  g_vs_skin, g_fs_alpha_gen,  true)  ||
-      !link_program_variant(g_progs[PROG_SKIN_TSS_OPAQUE], g_vs_skin, g_fs_tss_opaque, true)) {
+      !link_program_variant(g_progs[PROG_SKIN_TSS_OPAQUE], g_vs_skin, g_fs_tss_opaque, true)  ||
+      !link_program_variant(g_progs[PROG_STD_BLENDED_NO_FOG], g_vs_std, g_fs_blended_no_fog, false)) {
     return false;
   }
   glUseProgram(0);
@@ -732,6 +738,7 @@ void renderer_shutdown() {
   if (g_fs_alpha_gt) { glDeleteShader(g_fs_alpha_gt); g_fs_alpha_gt = 0; }
   if (g_fs_alpha_gen) { glDeleteShader(g_fs_alpha_gen); g_fs_alpha_gen = 0; }
   if (g_fs_tss_opaque) { glDeleteShader(g_fs_tss_opaque); g_fs_tss_opaque = 0; }
+  if (g_fs_blended_no_fog) { glDeleteShader(g_fs_blended_no_fog); g_fs_blended_no_fog = 0; }
   glFinish();
 }
 
@@ -1156,7 +1163,9 @@ static void bind_cl_shader_and_attribs(const uint8_t* base_ptr, bool use_vertex_
     ++g_perf_hw_skin_draws;
   }
 
-  const int pidx = (is_skinned ? 4 : 0) + fs_kind;
+  const int pidx = d3d8_use_blended_no_fog_shader(is_skinned, use_vertex_color, fs_kind,
+                                               g_c08_pack[3], g_rs_blend, g_rs_zwrite)
+      ? PROG_STD_BLENDED_NO_FOG : (is_skinned ? 4 : 0) + fs_kind;
   ShaderProgState& p = g_progs[pidx];
   if (g_active_prog_idx != pidx) {
     g_active_prog_idx = pidx;
